@@ -7414,14 +7414,15 @@ export function FootGoal() {
 
   const loadStandings = useCallback(
     async (code: LeagueCode) => {
-      if (standings[code]) return;
+      if (standings[code]?.length) return;
       try {
-        const res = await fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${code}/standings`);
+        const res = await fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${code}/standings`, { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
         const rows = parseStandings(await res.json());
-        setStandings((prev) => ({ ...prev, [code]: rows }));
-      } catch {
-        setStandings((prev) => ({ ...prev, [code]: [] }));
-      }
+        // Only cache a real table: caching [] on a feed hiccup left the
+        // mini-table empty for the whole session with no retry.
+        if (rows.length) setStandings((prev) => ({ ...prev, [code]: rows }));
+      } catch { /* leave uncached so the next view retries */ }
     },
     [standings],
   );
@@ -7437,18 +7438,20 @@ export function FootGoal() {
   useEffect(() => {
     const q = query.trim();
     if (q.length < 2) { setSearchResults([]); return; }
+    let alive = true;
     const t = setTimeout(() => {
       fetch(`https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=12`)
-        .then((r) => r.json())
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
         .then((d) => {
+          if (!alive) return; // a newer keystroke superseded this search
           /* eslint-disable @typescript-eslint/no-explicit-any */
           const items: any[] = d?.items ?? [];
           setSearchResults(items.filter((i: any) => i.sport === "soccer" && (i.type === "team" || i.type === "athlete")).slice(0, 8).map((i: any) => ({ id: String(i.id), name: String(i.displayName ?? ""), type: String(i.type), league: i.league ? String(i.league) : i.defaultLeague?.slug ? String(i.defaultLeague.slug) : undefined })));
           /* eslint-enable @typescript-eslint/no-explicit-any */
         })
-        .catch(() => setSearchResults([]));
+        .catch(() => { if (alive) setSearchResults([]); });
     }, 350);
-    return () => clearTimeout(t);
+    return () => { alive = false; clearTimeout(t); };
   }, [query]);
 
   useEffect(() => {
