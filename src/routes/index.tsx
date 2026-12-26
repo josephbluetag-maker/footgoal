@@ -2329,6 +2329,79 @@ function toggleFollowed(key: string, value: string): string[] {
   return next;
 }
 
+/* ---- Favourite teams (max 2 clubs / countries per user) ---- */
+type FavTeam = { name: string; kind: "club" | "country"; icon: string };
+const KEY_FAV_TEAMS = "footgoal-favourite-teams";
+const POPULAR_FAVS: FavTeam[] = [
+  ...["Arsenal","Chelsea","Liverpool","Manchester City","Manchester United","Tottenham Hotspur","Newcastle United","Aston Villa","Real Madrid","Barcelona","Atlético Madrid","Bayern Munich","Borussia Dortmund","Paris Saint-Germain","Inter Milan","AC Milan","Juventus","Napoli","Ajax","Porto","Benfica","Celtic","Rangers","Al Nassr","Al Hilal","Inter Miami","Enyimba","Rivers United","Remo Stars","Shooting Stars","Kano Pillars","Mamelodi Sundowns","Al Ahly","Orlando Pirates","Kaizer Chiefs"].map((name) => ({ name, kind: "club" as const, icon: "⚽" })),
+  ...([["Nigeria","🇳🇬"],["Ghana","🇬🇭"],["Cameroon","🇨🇲"],["Senegal","🇸🇳"],["Morocco","🇲🇦"],["Egypt","🇪🇬"],["South Africa","🇿🇦"],["Ivory Coast","🇨🇮"],["Algeria","🇩🇿"],["Mali","🇲🇱"],["England","🏴󠁧󠁢󠁥󠁮󠁧󠁿"],["France","🇫🇷"],["Spain","🇪🇸"],["Germany","🇩🇪"],["Portugal","🇵🇹"],["Netherlands","🇳🇱"],["Italy","🇮🇹"],["Belgium","🇧🇪"],["Croatia","🇭🇷"],["Brazil","🇧🇷"],["Argentina","🇦🇷"],["Uruguay","🇺🇾"],["United States","🇺🇸"],["Mexico","🇲🇽"],["Japan","🇯🇵"],["South Korea","🇰🇷"]] as [string,string][]).map(([name, icon]) => ({ name, kind: "country" as const, icon })),
+];
+function loadFavTeams(): FavTeam[] {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(KEY_FAV_TEAMS) ?? "[]") as FavTeam[];
+    return Array.isArray(v) ? v.filter((t) => t && t.name).slice(0, 2) : [];
+  } catch { return []; }
+}
+function isFavTeamName(favs: FavTeam[], name: string): boolean {
+  const n = normTeam(name);
+  return favs.some((f) => {
+    const fn = normTeam(f.name);
+    return fn === n || (fn.length > 3 && (n.startsWith(fn) || fn.startsWith(n)));
+  });
+}
+function FavouritePicker({ favs, onToggle }: { favs: FavTeam[]; onToggle: (t: FavTeam) => void }) {
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<FavTeam[]>([]);
+  useEffect(() => {
+    const query = q.trim();
+    if (query.length < 2) { setFound([]); return; }
+    const t = setTimeout(() => {
+      fetch(`https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(query)}&limit=12`)
+        .then((r) => r.json())
+        .then((d) => {
+          /* eslint-disable @typescript-eslint/no-explicit-any */
+          const items: any[] = d?.items ?? [];
+          setFound(items.filter((i: any) => i.sport === "soccer" && i.type === "team").slice(0, 6).map((i: any) => {
+            const name = String(i.displayName ?? "");
+            const known = POPULAR_FAVS.find((f) => normTeam(f.name) === normTeam(name));
+            return known ?? { name, kind: "club" as const, icon: "⚽" };
+          }).filter((t: FavTeam) => t.name));
+          /* eslint-enable @typescript-eslint/no-explicit-any */
+        })
+        .catch(() => setFound([]));
+    }, 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  const list = q.trim()
+    ? [...new Map([...POPULAR_FAVS.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())), ...found].map((f) => [normTeam(f.name), f])).values()].slice(0, 18)
+    : POPULAR_FAVS;
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1.5">
+        {favs.map((f) => (
+          <button key={f.name} type="button" onClick={() => onToggle(f)} title="Tap to remove" className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-zinc-900">
+            ⭐ {f.icon} {f.name} ✕
+          </button>
+        ))}
+        {favs.length === 0 ? <span className="text-xs font-semibold text-zinc-500">No favourite yet — pick up to 2 clubs or countries for kickoff, goal &amp; missed-penalty sound alerts.</span> : null}
+      </div>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search club or country…" aria-label="Search favourite club or country" className="mt-2 w-full rounded-full border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none" />
+      <div className="mt-2 flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pr-1">
+        {list.map((f) => {
+          const active = favs.some((x) => normTeam(x.name) === normTeam(f.name));
+          return (
+            <button key={`${f.kind}-${f.name}`} type="button" onClick={() => onToggle(f)} className={`rounded-full px-2.5 py-1.5 text-xs font-bold ${active ? "bg-emerald-600 text-white" : "bg-zinc-100 text-zinc-700 hover:bg-emerald-50"}`}>
+              {f.icon} {f.name}{active ? " ⭐" : ""}
+            </button>
+          );
+        })}
+        {list.length === 0 ? <span className="text-xs text-zinc-400">Searching teams…</span> : null}
+      </div>
+      <p className="mt-1.5 text-[11px] font-semibold text-zinc-400">{favs.length}/2 chosen · alerts work while FOOTGOAL is open, sound respects your 🔊/🔇 setting.</p>
+    </div>
+  );
+}
+
 function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpenPlayer, onTeam }: {
   team: TeamRef; favorites: string[]; flashIds: string[];
   onFav: (m: Match) => void; onBack: () => void;
@@ -3760,6 +3833,7 @@ type UserProfile = {
   firstSeen: string;
   lastSeen: string;
   visits: number;
+  favouriteTeams?: FavTeam[];
 };
 function watDate(d = new Date()): string {
   try {
@@ -3805,6 +3879,7 @@ async function sbRecordProfile(user: AuthUser, accessToken: string) {
     firstSeen: existing.firstSeen || now,
     lastSeen: now,
     visits: (typeof existing.visits === "number" ? existing.visits : 0) + 1,
+    favouriteTeams: Array.isArray(existing.favouriteTeams) ? existing.favouriteTeams.slice(0, 2) : loadFavTeams(),
   };
   try {
     await fetch(`${SUPABASE_URL}/rest/v1/profiles?on_conflict=id`, {
@@ -3815,6 +3890,45 @@ async function sbRecordProfile(user: AuthUser, accessToken: string) {
   } catch {
     /* tables not created yet — admin tab explains the one-time setup */
   }
+}
+async function sbSyncFavouriteTeams(user: AuthUser, accessToken: string, favs: FavTeam[]) {
+  if (!SUPABASE_ON || !user.id || !accessToken) return;
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?select=data&id=eq.${encodeURIComponent(user.id)}`,
+      { headers: sbAuthHeaders(accessToken) },
+    );
+    const rows = res.ok ? ((await res.json()) as { data?: Partial<UserProfile> }[]) : [];
+    const existing = (Array.isArray(rows) && rows[0]?.data) || {};
+    const now = new Date().toISOString();
+    const profile: UserProfile = {
+      email: user.email.trim().toLowerCase(),
+      name: user.name || existing.name || user.email.split("@")[0],
+      avatar: user.avatar || existing.avatar || "",
+      firstSeen: existing.firstSeen || now,
+      lastSeen: now,
+      visits: typeof existing.visits === "number" ? existing.visits : 0,
+      favouriteTeams: favs.slice(0, 2),
+    };
+    await fetch(`${SUPABASE_URL}/rest/v1/profiles?on_conflict=id`, {
+      method: "POST",
+      headers: { ...sbAuthHeaders(accessToken), Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ id: user.id, data: profile, updated_at: now }),
+    });
+  } catch { /* best-effort; localStorage copy still works */ }
+}
+async function sbLoadFavouriteTeams(user: AuthUser, accessToken: string): Promise<FavTeam[]> {
+  if (!SUPABASE_ON || !user.id || !accessToken) return [];
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?select=data&id=eq.${encodeURIComponent(user.id)}`,
+      { headers: sbAuthHeaders(accessToken) },
+    );
+    if (!res.ok) return [];
+    const rows = (await res.json()) as { data?: Partial<UserProfile> }[];
+    const favs = Array.isArray(rows) ? rows[0]?.data?.favouriteTeams : undefined;
+    return Array.isArray(favs) ? favs.filter((t) => t && t.name).slice(0, 2) : [];
+  } catch { return []; }
 }
 async function sbRecordVisit() {
   if (!SUPABASE_ON) return;
@@ -4905,6 +5019,11 @@ export function FootGoal() {
   const [standings, setStandings] = useState<Partial<Record<LeagueCode, Row[]>>>({});
   const [scorers, setScorers] = useState<Scorer[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [favTeams, setFavTeams] = useState<FavTeam[]>([]);
+  const [favNotice, setFavNotice] = useState("");
+  const favTeamsRef = useRef<FavTeam[]>([]);
+  favTeamsRef.current = favTeams;
+  const favProfileReadyRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [updated, setUpdated] = useState("");
@@ -5375,6 +5494,55 @@ export function FootGoal() {
     }
   }, []);
 
+  useEffect(() => { setFavTeams(loadFavTeams()); }, []);
+  const toggleFavTeam = useCallback((t: FavTeam) => {
+    interactedRef.current = true;
+    setFavTeams((prev) => {
+      const exists = prev.some((x) => normTeam(x.name) === normTeam(t.name));
+      if (!exists && prev.length >= 2) {
+        setFavNotice("You already have 2 favourites — remove one first to choose another.");
+        window.setTimeout(() => setFavNotice(""), 4000);
+        return prev;
+      }
+      const next = exists ? prev.filter((x) => normTeam(x.name) !== normTeam(t.name)) : [...prev, t].slice(0, 2);
+      try { window.localStorage.setItem(KEY_FAV_TEAMS, JSON.stringify(next)); } catch { /* ignore */ }
+      // Also follow the team so Following/news include it.
+      try {
+        const followed = followedList("footgoal-followed-teams");
+        const key = normTeam(t.name);
+        const nf = exists ? followed.filter((x) => x !== key) : [...new Set([...followed, key])];
+        window.localStorage.setItem("footgoal-followed-teams", JSON.stringify(nf));
+      } catch { /* ignore */ }
+      setFavNotice(exists ? `${t.name} removed from favourites.` : `⭐ ${t.name} is now your favourite — kickoff, goal and missed-penalty alerts on.`);
+      window.setTimeout(() => setFavNotice(""), 4000);
+      return next;
+    });
+  }, []);
+  // Signed in: pull favourites from profile if this device has none, then keep profile in sync.
+  useEffect(() => {
+    favProfileReadyRef.current = false;
+    if (!authUser?.id) return;
+    const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+    if (!saved?.accessToken || saved.user?.id !== authUser.id) return;
+    void (async () => {
+      if (loadFavTeams().length === 0) {
+        const remote = await sbLoadFavouriteTeams(authUser, saved.accessToken);
+        if (remote.length > 0) {
+          setFavTeams(remote);
+          try { window.localStorage.setItem(KEY_FAV_TEAMS, JSON.stringify(remote)); } catch { /* ignore */ }
+        }
+      }
+      favProfileReadyRef.current = true;
+    })();
+  }, [authUser]);
+  useEffect(() => {
+    if (!authUser?.id || !favProfileReadyRef.current) return;
+    const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+    if (!saved?.accessToken || saved.user?.id !== authUser.id) return;
+    const t = window.setTimeout(() => void sbSyncFavouriteTeams(authUser, saved.accessToken, favTeams), 600);
+    return () => window.clearTimeout(t);
+  }, [favTeams, authUser]);
+
   const toggleFav = useCallback((m: Match) => {
     interactedRef.current = true;
     const key = favKey(m);
@@ -5431,35 +5599,42 @@ export function FootGoal() {
           const home = Number(m.home.score ?? 0);
           const away = Number(m.away.score ?? 0);
           const score = `${m.home.name} ${home} - ${away} ${m.away.name}`;
+          const favHome = isFavTeamName(favTeamsRef.current, m.home.name);
+          const favAway = isFavTeamName(favTeamsRef.current, m.away.name);
+          const favMatch = favHome || favAway;
           if (home + away > prev.home + prev.away) {
             const last = m.goals[m.goals.length - 1];
-            pushAlert(
-              "goal",
-              "⚽ GOAL!",
-              last ? `${score} · ${last.player} ${last.minute}` : score,
-              m.id,
-            );
+            const scorerFav = last ? isFavTeamName(favTeamsRef.current, last.team) : false;
+            if (favMatch && scorerFav) {
+              pushAlert("goal", "⭐⚽ GOOAL! YOUR TEAM SCORES!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id);
+            } else if (favMatch) {
+              pushAlert("red", "⚽ Goal against your team", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 1);
+            } else {
+              pushAlert("goal", "⚽ GOAL!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id);
+            }
           }
           if (m.redCards.length > prev.reds) {
             const card = m.redCards[m.redCards.length - 1];
+            const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
             pushAlert(
               "red",
-              "🟥 RED CARD!",
+              favMatch && cardFav ? "🟥 RED CARD — YOUR TEAM!" : "🟥 RED CARD!",
               card ? `${score} · ${card.player} ${card.minute}` : score,
               m.id,
+              favMatch ? 1 : 0,
             );
           }
           const watched =
-            favoritesRef.current.includes(favKey(m)) || matchPageRef.current?.id === m.id;
+            favoritesRef.current.includes(favKey(m)) || matchPageRef.current?.id === m.id || favMatch;
           if (watched && prev.state === "pre" && m.state === "in") {
-            pushAlert("whistle", "🎺 KICKOFF!", `${m.home.name} vs ${m.away.name} has started`, m.id, 1);
+            pushAlert("whistle", favMatch ? "⭐🎺 KICKOFF! YOUR TEAM IS PLAYING" : "🎺 KICKOFF!", `${m.home.name} vs ${m.away.name} has started`, m.id, 1);
           }
           const isHT = (d: string, n: string) => /half ?time|^HT$/i.test(d) || /HALFTIME/i.test(n);
           if (watched && m.state === "in" && isHT(m.detail, m.statusName ?? "") && !isHT(prev.detail, prev.statusName)) {
             pushAlert("whistle", "🎺 HALF-TIME", score, m.id, 2);
           }
           if (prev.state === "in" && m.state === "post") {
-            pushAlert("ft", "🏁 FULL TIME", score, m.id, watched ? 3 : 0);
+            pushAlert("ft", favMatch ? "⭐🏁 FULL TIME — YOUR TEAM" : "🏁 FULL TIME", score, m.id, watched ? 3 : 0);
           }
         }
       }
@@ -5558,7 +5733,7 @@ export function FootGoal() {
       } catch { /* ignore */ }
       const pool = [
         ...new Map(
-          [...followedMatches, ...allMatches.filter((m) => favorites.includes(favKey(m)))]
+          [...followedMatches, ...allMatches.filter((m) => favorites.includes(favKey(m)) || isFavTeamName(favTeams, m.home.name) || isFavTeamName(favTeams, m.away.name))]
             .map((m) => [`${favKey(m)}|${m.date}`, m]),
         ).values(),
       ];
@@ -5586,13 +5761,60 @@ export function FootGoal() {
     check();
     const t = setInterval(check, 10_000);
     return () => clearInterval(t);
-  }, [followedMatches, allMatches, favorites, pushAlert]);
+  }, [followedMatches, allMatches, favorites, favTeams, pushAlert]);
+
+  // Missed-penalty alerts for favourite teams: poll live favourite match
+  // summaries (key events + commentary) while the site is open. Existing
+  // events on first sight of a match are seeded silently so opening the
+  // site mid-match does not replay an old miss.
+  const penaltySeenRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (favTeams.length === 0) return;
+    let alive = true;
+    const check = async () => {
+      const live = allMatches.filter((m) => m.state === "in" && (isFavTeamName(favTeams, m.home.name) || isFavTeamName(favTeams, m.away.name)));
+      for (const m of live) {
+        try {
+          const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${encodeURIComponent(m.eventId ?? m.id)}`);
+          if (!res.ok || !alive) continue;
+          const data = await res.json();
+          /* eslint-disable @typescript-eslint/no-explicit-any */
+          const texts: { minute: string; text: string; teamId: string }[] = [
+            ...((data?.keyEvents ?? []) as any[]).map((e: any) => ({ minute: String(e?.clock?.displayValue ?? ""), text: String(e?.text ?? e?.type?.text ?? ""), teamId: String(e?.team?.id ?? "") })),
+            ...((data?.commentary ?? []) as any[]).map((c: any) => ({ minute: String(c?.time?.displayValue ?? ""), text: String(c?.text ?? ""), teamId: "" })),
+            ...(((data?.header?.competitions?.[0]?.details ?? []) as any[]).map((d: any) => ({ minute: String(d?.clock?.displayValue ?? ""), text: String(d?.type?.text ?? ""), teamId: String(d?.team?.id ?? "") }))),
+          ];
+          /* eslint-enable @typescript-eslint/no-explicit-any */
+          const favSide = isFavTeamName(favTeams, m.home.name) ? m.home : m.away;
+          const missed = texts.filter((t) => /penalty/i.test(t.text) && /(miss|saved|save|post|bar|off target|wide|over)/i.test(t.text)
+            && (t.teamId ? t.teamId === String(favSide.id ?? "") : isFavTeamName(favTeams, t.text) || t.text.toLowerCase().includes(favSide.name.toLowerCase().split(" ")[0])));
+          const firstSight = !penaltySeenRef.current.has(m.id);
+          penaltySeenRef.current.add(m.id);
+          let fired: string[] = [];
+          try { fired = JSON.parse(window.localStorage.getItem("footgoal-penalty-fired") ?? "[]") as string[]; } catch { /* ignore */ }
+          let changed = false;
+          for (const t of missed) {
+            const key = `${m.id}|${t.minute}|${t.text.slice(0, 80)}`;
+            if (fired.includes(key)) continue;
+            fired.push(key); changed = true;
+            if (!firstSight && alive) {
+              pushAlert("red", "⭐❌ PENALTY MISSED — YOUR TEAM!", `${m.home.name} ${m.home.score ?? 0} - ${m.away.score ?? 0} ${m.away.name}${t.minute ? ` · ${t.minute}` : ""} · ${t.text.slice(0, 110)}`, m.id, 2);
+            }
+          }
+          if (changed) { try { window.localStorage.setItem("footgoal-penalty-fired", JSON.stringify(fired.slice(-100))); } catch { /* ignore */ } }
+        } catch { /* feed hiccup — next poll retries */ }
+      }
+    };
+    void check();
+    const t = setInterval(() => void check(), 30_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [allMatches, favTeams, pushAlert]);
 
   const liveCount = allMatches.filter((m) => m.state === "in").length;
   const isFollowingMatch = (m: Match) => {
     const teams = followedList("footgoal-followed-teams");
     const leagues = followedList("footgoal-followed-leagues");
-    return favorites.includes(favKey(m)) || leagues.includes(m.league) || teams.includes(normTeam(m.home.name)) || teams.includes(normTeam(m.away.name));
+    return favorites.includes(favKey(m)) || leagues.includes(m.league) || teams.includes(normTeam(m.home.name)) || teams.includes(normTeam(m.away.name)) || isFavTeamName(favTeams, m.home.name) || isFavTeamName(favTeams, m.away.name);
   };
 
   const counts = useMemo(
@@ -5827,6 +6049,11 @@ export function FootGoal() {
                     ▶ Test
                   </button>
                 </div>
+                <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2.5">
+                  <p className="mb-2 text-sm font-extrabold text-zinc-900">⭐ My Favourite Teams <span className="text-xs font-bold text-zinc-400">(choose 2)</span></p>
+                  <FavouritePicker favs={favTeams} onToggle={toggleFavTeam} />
+                  {favNotice ? <p className="mt-2 text-xs font-bold text-emerald-700">{favNotice}</p> : null}
+                </div>
                 {installPrompt && !appInstalled ? (
                   <button type="button" onClick={() => void installApp()} className="mt-1 flex w-full items-center gap-3 rounded-xl bg-amber-400 px-3 py-2.5 text-left text-sm font-extrabold text-emerald-950 hover:bg-amber-300">
                     <span>📲</span> Install App
@@ -6047,6 +6274,18 @@ export function FootGoal() {
           />
         ) : (
         <main id="matches" className="min-w-0 scroll-mt-24">
+          <section className="mb-3 rounded-2xl bg-white p-3 shadow-sm">
+            <details open={favTeams.length === 0}>
+              <summary className="cursor-pointer text-sm font-extrabold text-zinc-900">
+                ⭐ My Favourite Teams {favTeams.length > 0 ? `· ${favTeams.map((f) => `${f.icon} ${f.name}`).join(" · ")}` : "— choose your club or country"}
+                <span className="ml-1 text-xs font-bold text-zinc-400">({favTeams.length}/2)</span>
+              </summary>
+              <div className="pt-2">
+                <FavouritePicker favs={favTeams} onToggle={toggleFavTeam} />
+                {favNotice ? <p className="mt-2 text-xs font-bold text-emerald-700">{favNotice}</p> : null}
+              </div>
+            </details>
+          </section>
           {/* Date strip */}
           <div className="mb-2.5 grid grid-cols-7 overflow-hidden rounded-2xl bg-white shadow-sm">
             {[-3, -2, -1, 0, 1, 2, 3].map((offset) => {
