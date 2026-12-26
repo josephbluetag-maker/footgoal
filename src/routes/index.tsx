@@ -114,6 +114,7 @@ type Match = {
   detail: string;
   clock?: string;
   clockSeconds?: number;
+  clockReceivedAt?: number;
   home: Team;
   away: Team;
   venue?: string;
@@ -298,7 +299,7 @@ function leagueOf(code: LeagueCode) {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function parseMatches(data: any, league: LeagueCode): Match[] {
+function parseMatches(data: any, league: LeagueCode, receivedAt: number = Date.now()): Match[] {
   const events: any[] = data?.events ?? [];
   return events.map((e) => {
     const comp = e.competitions?.[0] ?? {};
@@ -349,6 +350,7 @@ function parseMatches(data: any, league: LeagueCode): Match[] {
       detail: e.status?.type?.shortDetail ?? e.status?.type?.detail ?? "",
       clock: e.status?.displayClock,
       clockSeconds: typeof e.status?.clock === "number" ? e.status.clock : undefined,
+      clockReceivedAt: receivedAt,
       home: mk(cs.find((c) => c.homeAway === "home") ?? cs[0]),
       away: mk(cs.find((c) => c.homeAway === "away") ?? cs[1]),
       venue: comp.venue?.fullName,
@@ -612,10 +614,11 @@ async function fetchScoreboardQuery(code: LeagueCode, query: string): Promise<Ma
   try {
     const res = await fetch(
       `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard${query}`,
-      { signal: ctrl.signal },
+      { signal: ctrl.signal, cache: "no-store" },
     );
     if (!res.ok) throw new Error(String(res.status));
-    return parseMatches(await res.json(), code);
+    const data = await res.json();
+    return parseMatches(data, code, Date.now());
   } finally {
     clearTimeout(t);
   }
@@ -875,14 +878,38 @@ function TeamLogo({ team, size = 22 }: { team: Team; size?: number }) {
   );
 }
 
-/* Live match clock ticking every second on the device between score
-   fetches (scores themselves refetch about every 5s while live, so ESPN
-   is not hammered every second). Anchored to the feed clock each fetch. */
-function LiveClock({ seconds, fallback, detail, period }: { seconds?: number; fallback?: string; detail?: string; period?: number }) {
-  const halfTime = /half ?time|^HT$/i.test(detail ?? "");
-  const [anchor, setAnchor] = useState({ base: seconds ?? 0, at: Date.now() });
+/* Live match clock ticking every second between score fetches.
+   ESPN's soccer clock is whole minutes only (verified live 2026-12-26:
+   clock 3780 = 63', 3840 = 64', flipping once a minute), so the feed
+   value is the START of the current minute, not the exact second.
+   Re-anchoring to it on every 5s fetch made the seconds jump backwards
+   (63:04 -> 63:00) and lag other apps by up to a minute. Instead the
+   clock is monotonic: it keeps ticking from its anchor (stamped at
+   fetch-receive time, not render time) while the feed minute agrees,
+   jumps forward the moment the feed minute advances past it, and only
+   resets on a period change or a large disagreement (half-time, a
+   stuck feed). Minute shown therefore matches the feed/other apps. */
+function LiveClock({ seconds, fallback, detail, period, receivedAt, statusName }: { seconds?: number; fallback?: string; detail?: string; period?: number; receivedAt?: number; statusName?: string }) {
+  const halfTime = /half ?time|^HT$/i.test(detail ?? "") || /HALFTIME/i.test(statusName ?? "");
+  const anchorRef = useRef({ base: seconds ?? 0, at: receivedAt ?? Date.now(), period });
   const [now, setNow] = useState(Date.now());
-  useEffect(() => { setAnchor({ base: seconds ?? 0, at: Date.now() }); setNow(Date.now()); }, [seconds]);
+  useEffect(() => {
+    if (seconds === undefined) return;
+    const recv = receivedAt ?? Date.now();
+    const cur = anchorRef.current;
+    const extrapolated = cur.base + Math.max(0, (recv - cur.at) / 1000);
+    if (
+      period !== cur.period ||
+      extrapolated < seconds || // feed minute advanced past us: jump forward to it
+      extrapolated >= seconds + 75 || // feed stuck / we drifted far ahead: resync
+      seconds < cur.base - 120 // clock went backwards in feed (new half/period)
+    ) {
+      anchorRef.current = { base: seconds, at: recv, period };
+    }
+    // Otherwise we are inside the feed's current minute: keep ticking
+    // from the existing anchor so the seconds never jump backwards.
+    setNow(Date.now());
+  }, [seconds, receivedAt, period]);
   useEffect(() => {
     if (seconds === undefined || halfTime) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -890,11 +917,14 @@ function LiveClock({ seconds, fallback, detail, period }: { seconds?: number; fa
   }, [seconds, halfTime]);
   if (halfTime) return <>HT</>;
   if (seconds === undefined) return <>{fallback || detail || "LIVE"}</>;
+  const anchor = anchorRef.current;
   const total = anchor.base + Math.max(0, Math.floor((now - anchor.at) / 1000));
   const mins = Math.floor(total / 60);
   const secs = String(total % 60).padStart(2, "0");
   if (period === 1 && mins > 45) return <>{`45+${mins - 45}:${secs}`}</>;
   if (period === 2 && mins > 90) return <>{`90+${mins - 90}:${secs}`}</>;
+  if (period === 3 && mins > 105) return <>{`105+${mins - 105}:${secs}`}</>;
+  if (period === 4 && mins > 120) return <>{`120+${mins - 120}:${secs}`}</>;
   return <>{`${mins}:${secs}`}</>;
 }
 
@@ -936,7 +966,7 @@ function MatchRow({
             {live ? (
               <span className="inline-flex items-center gap-1">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-600" />
-                <LiveClock seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} />
+                <LiveClock seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} receivedAt={m.clockReceivedAt} statusName={m.statusName} />
               </span>
             ) : done ? (
               "FT"
@@ -993,7 +1023,7 @@ function MatchRow({
         <div className="space-y-1 bg-zinc-50 px-4 py-3 text-sm text-zinc-600 sm:px-16">
           <p className="font-semibold text-zinc-800">
             {m.home.name} vs {m.away.name}
-            {live ? <span className="text-red-600"> · LIVE <LiveClock seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} /></span> : null}
+            {live ? <span className="text-red-600"> · LIVE <LiveClock seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} receivedAt={m.clockReceivedAt} statusName={m.statusName} /></span> : null}
             {done ? <span className="text-zinc-400"> · Full time</span> : null}
           </p>
           <p>
@@ -3307,7 +3337,7 @@ function MatchView({
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
   const [playerStats, setPlayerStats] = useState<PlayerStat[]>([]);
-  const [liveScore, setLiveScore] = useState<{ home: string; away: string; clock: string; clockSeconds?: number; state: string; detail?: string; period?: number } | null>(null);
+  const [liveScore, setLiveScore] = useState<{ home: string; away: string; clock: string; clockSeconds?: number; clockReceivedAt?: number; state: string; detail?: string; period?: number; statusName?: string } | null>(null);
   const [venueCity, setVenueCity] = useState("");
   const [venueInfo, setVenueInfo] = useState<{ capacity?: string; surface?: string; weather?: string }>({});
   const [tvChannels, setTvChannels] = useState("");
@@ -3339,10 +3369,12 @@ function MatchView({
     try {
       const res = await fetch(
         `https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league}/summary?event=${encodeURIComponent(eventId)}`,
+        { cache: "no-store" },
       );
       if (!res.ok) return;
       /* eslint-disable @typescript-eslint/no-explicit-any */
       const data: any = await res.json();
+      const receivedAt = Date.now();
       setLineups(parseLineups(data));
       setInjuries(parseInjuries(data));
       setSummaryH2H(parseH2H(data, match));
@@ -3363,6 +3395,8 @@ function MatchView({
           state: String(data?.header?.status?.type?.state ?? hcomp?.status?.type?.state ?? match.state),
           detail: String(data?.header?.status?.type?.shortDetail ?? data?.header?.status?.type?.detail ?? hcomp?.status?.type?.shortDetail ?? ""),
           period: Number(data?.header?.status?.period ?? hcomp?.status?.period) || undefined,
+          clockReceivedAt: receivedAt,
+          statusName: String(data?.header?.status?.type?.name ?? hcomp?.status?.type?.name ?? ""),
         });
       }
       const venue = data?.gameInfo?.venue ?? data?.header?.competitions?.[0]?.venue;
@@ -4014,7 +4048,7 @@ function MatchView({
               <>
                 <p className="text-4xl font-black tabular-nums">{liveScore?.home ?? match.home.score ?? 0} - {liveScore?.away ?? match.away.score ?? 0}</p>
                 <p className={`mt-1 text-sm font-extrabold ${(liveScore?.state ?? match.state) === "in" ? "text-red-300" : "text-emerald-200"}`}>
-                  {(liveScore?.state ?? match.state) === "in" ? <>● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /></> : "Full time"}
+                  {(liveScore?.state ?? match.state) === "in" ? <>● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={liveScore?.detail || match.detail} period={liveScore?.period ?? match.period} receivedAt={liveScore?.clockReceivedAt ?? match.clockReceivedAt} statusName={liveScore?.statusName ?? match.statusName} /></> : "Full time"}
                 </p>
               </>
             )}
@@ -4526,7 +4560,7 @@ function MatchView({
             <Pitch2D
               home={match.home} away={match.away} homeColor={homeColor} awayColor={awayColor}
               lineups={displayLineups} period={period} state={state} halfLabel={halfLabel}
-              clock={state === "in" ? <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /> : state === "post" ? "Full time" : `${fmtTime(match.date)} WAT`}
+              clock={state === "in" ? <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={liveScore?.detail || match.detail} period={liveScore?.period ?? match.period} receivedAt={liveScore?.clockReceivedAt ?? match.clockReceivedAt} statusName={liveScore?.statusName ?? match.statusName} /> : state === "post" ? "Full time" : `${fmtTime(match.date)} WAT`}
               possession={possession ?? undefined}
               phase={phase} phaseIsHome={phaseIsHome} phaseTeamName={phaseTeamName}
               eventLabel={kind?.label} eventIcon={kind?.icon} eventMinute={latest?.minute}
@@ -4538,7 +4572,7 @@ function MatchView({
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
               🎙️ Live commentary
-              {state === "in" ? <span className="ml-2 text-red-600">● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /></span> : null}
+              {state === "in" ? <span className="ml-2 text-red-600">● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={liveScore?.detail || match.detail} period={liveScore?.period ?? match.period} receivedAt={liveScore?.clockReceivedAt ?? match.clockReceivedAt} statusName={liveScore?.statusName ?? match.statusName} /></span> : null}
             </p>
             {commentary.length > 0 ? (
               <div className="space-y-2.5 p-3">
@@ -7162,9 +7196,16 @@ export function FootGoal() {
       enabledLeagues.map(async (l) => {
         const res = await fetch(
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${l.code}/scoreboard?dates=${ymd(day)}`,
+          { cache: "no-store" },
         );
         if (!res.ok) throw new Error(String(res.status));
-        return [l.code, parseMatches(await res.json(), l.code)] as const;
+        const data = await res.json();
+        const matches = parseMatches(data, l.code, Date.now());
+        // Show each league the moment it lands instead of waiting for
+        // the slowest league, so scores/clocks sync with other apps.
+        setByLeague((prev) => ({ ...prev, [l.code]: matches }));
+        setUpdated(fmtTime(new Date().toISOString()));
+        return [l.code, matches] as const;
       }),
     );
     const next: Partial<Record<LeagueCode, Match[]>> = {};
@@ -7383,9 +7424,13 @@ export function FootGoal() {
   // first sight of a match are seeded silently, and every event id is
   // deduped in localStorage, so opening mid-match never replays old subs.
   const summarySeenRef = useRef<Set<string>>(new Set());
+  const summaryPollBusyRef = useRef(false);
   useEffect(() => {
     let alive = true;
     const check = async () => {
+      if (summaryPollBusyRef.current) return; // 5s poll never stacks
+      summaryPollBusyRef.current = true;
+      try {
       const followedTeams = followedList("footgoal-followed-teams");
       const followedLeagues = followedList("footgoal-followed-leagues");
       const live = allMatches.filter((m) => m.state === "in" && (
@@ -7394,10 +7439,10 @@ export function FootGoal() {
         followedLeagues.includes(m.league) ||
         followedTeams.includes(normTeam(m.home.name)) || followedTeams.includes(normTeam(m.away.name))
       )).slice(0, 6);
-      for (const m of live) {
+      await Promise.all(live.map(async (m) => {
         try {
-          const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${encodeURIComponent(m.eventId ?? m.id)}`);
-          if (!res.ok || !alive) continue;
+          const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${encodeURIComponent(m.eventId ?? m.id)}`, { cache: "no-store" });
+          if (!res.ok || !alive) return;
           const data = await res.json();
           /* eslint-disable @typescript-eslint/no-explicit-any */
           const events: any[] = [
@@ -7448,10 +7493,11 @@ export function FootGoal() {
             }
           }
         } catch { /* feed hiccup — next poll retries */ }
-      }
+      }));
+      } finally { summaryPollBusyRef.current = false; }
     };
     void check();
-    const t = setInterval(() => void check(), 20_000);
+    const t = setInterval(() => void check(), 5_000);
     return () => { alive = false; clearInterval(t); };
   }, [allMatches, favTeams, favorites, pushAlert]);
 
