@@ -494,7 +494,7 @@ async function fetchNews(code?: LeagueCode): Promise<Article[]> {
    ESPN standings carries no usable form field, so we derive W/D/L from
    completed scoreboard results ourselves. */
 function normTeam(name: string): string {
-  return name
+  return String(name ?? "")
     .toLowerCase()
     .replace(/\b(football club|fc|afc|cf|sc)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
@@ -2289,11 +2289,14 @@ function toggleFollowed(key: string, value: string): string[] {
   return next;
 }
 
-function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpenPlayer }: {
+function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpenPlayer, onTeam }: {
   team: TeamRef; favorites: string[]; flashIds: string[];
   onFav: (m: Match) => void; onBack: () => void;
   onOpenMatch?: (m: Match) => void; onOpenPlayer?: (p: PlayerRef) => void;
+  onTeam?: (t: TeamRef) => void;
 }) {
+  const teamName = String(team?.name ?? "Team");
+  const teamLeague = (team?.league ?? "eng.1") as LeagueCode;
   const [matches, setMatches] = useState<Match[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [squad, setSquad] = useState<{ id: string; name: string; pos: string; jersey: string; headshot?: string }[]>([]);
@@ -2301,42 +2304,45 @@ function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpe
   const [leaders, setLeaders] = useState<Scorer[]>([]);
   const [news, setNews] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
-  const [following, setFollowing] = useState(() => followedList("footgoal-followed-teams").includes(normTeam(team.name)));
+  const [following, setFollowing] = useState(() => followedList("footgoal-followed-teams").includes(normTeam(teamName)));
   useEffect(() => {
     let alive = true;
     const y = new Date().getFullYear();
     Promise.allSettled([
-      fetchScoreboardQuery(team.league, `?dates=${y}&limit=500`),
-      fetchScoreboardQuery(team.league, `?dates=${y + 1}&limit=500`),
-      fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${team.league}/standings`).then((r) => r.json()),
-      team.id ? fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${team.league}/teams/${team.id}/roster`).then((r) => r.json()) : Promise.reject(new Error("no id")),
-      fetchLeagueLeaders(team.league),
-      fetchNews(team.league),
+      fetchScoreboardQuery(teamLeague, `?dates=${y}&limit=500`),
+      fetchScoreboardQuery(teamLeague, `?dates=${y + 1}&limit=500`),
+      fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${teamLeague}/standings`).then((r) => r.json()),
+      team.id ? fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${teamLeague}/teams/${team.id}/roster`).then((r) => r.json()) : Promise.reject(new Error("no id")),
+      fetchLeagueLeaders(teamLeague),
+      fetchNews(teamLeague),
     ]).then((res) => {
       if (!alive) return;
-      const all = [res[0], res[1]].flatMap((r) => r.status === "fulfilled" ? (r.value as Match[]) : []);
-      setMatches([...new Map(all.filter((m) => normTeam(m.home.name) === normTeam(team.name) || normTeam(m.away.name) === normTeam(team.name)).map((m) => [m.id, m])).values()]);
+      try {
+      const all = [res[0], res[1]].flatMap((r) => r.status === "fulfilled" && Array.isArray(r.value) ? (r.value as Match[]) : []);
+      setMatches([...new Map(all.filter((m) => m?.home && m?.away && (normTeam(m.home.name) === normTeam(teamName) || normTeam(m.away.name) === normTeam(teamName))).map((m) => [m.id, m])).values()]);
       if (res[2].status === "fulfilled") setRows(parseStandings(res[2].value as never));
       if (res[3].status === "fulfilled") {
         /* eslint-disable @typescript-eslint/no-explicit-any */
         const d: any = res[3].value;
         setCoach(String((Array.isArray(d?.coach) ? d.coach[0]?.displayName : d?.coach?.displayName) ?? ""));
-        setSquad(((d?.athletes ?? []) as any[]).map((a: any) => ({
-          id: String(a.id ?? ""), name: String(a.displayName ?? a.fullName ?? ""),
-          pos: String(a.position?.abbreviation ?? a.position?.name ?? ""), jersey: String(a.jersey ?? ""),
-          headshot: a.headshot?.href as string | undefined,
+        const rawAthletes: any[] = Array.isArray(d?.athletes) ? d.athletes : Array.isArray(d?.athletes?.items) ? d.athletes.items : [];
+        setSquad(rawAthletes.filter(Boolean).map((a: any) => ({
+          id: String(a?.id ?? ""), name: String(a?.displayName ?? a?.fullName ?? a?.shortName ?? ""),
+          pos: String(typeof a?.position === "string" ? a.position : (a?.position?.abbreviation ?? a?.position?.name ?? a?.position?.displayName ?? "")), jersey: String(a?.jersey ?? ""),
+          headshot: (typeof a?.headshot === "string" ? a.headshot : a?.headshot?.href) as string | undefined,
         })).filter((x) => x.name));
         /* eslint-enable @typescript-eslint/no-explicit-any */
       }
-      if (res[4].status === "fulfilled") setLeaders((res[4].value as LeagueLeaders).goals.filter((s) => normTeam(s.team) === normTeam(team.name)));
-      if (res[5].status === "fulfilled") setNews((res[5].value as Article[]).filter((a) => `${a.headline} ${a.description}`.toLowerCase().includes(team.name.split(" ")[0].toLowerCase())));
-      setLoading(false);
-    });
+      if (res[4].status === "fulfilled") setLeaders((((res[4].value as LeagueLeaders)?.goals ?? []) as Scorer[]).filter((s) => s && normTeam(s.team) === normTeam(teamName)));
+      if (res[5].status === "fulfilled") setNews((Array.isArray(res[5].value) ? res[5].value as Article[] : []).filter((a) => `${a?.headline ?? ""} ${a?.description ?? ""}`.toLowerCase().includes((teamName.split(" ")[0] ?? "").toLowerCase())));
+      } catch { /* keep whatever loaded; never crash the team page on a feed shape */ }
+      if (alive) setLoading(false);
+    }).catch(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [team.id, team.name, team.league]);
-  const upcoming = matches.filter((m) => m.state !== "post").sort((a, b) => a.date.localeCompare(b.date)).slice(0, 10);
-  const results = matches.filter((m) => m.state === "post").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
-  const row = rows.find((r) => normTeam(r.name) === normTeam(team.name));
+  }, [team.id, teamName, teamLeague]);
+  const upcoming = matches.filter((m) => m?.state !== "post").sort((a, b) => String(a?.date ?? "").localeCompare(String(b?.date ?? ""))).slice(0, 10);
+  const results = matches.filter((m) => m?.state === "post").sort((a, b) => String(b?.date ?? "").localeCompare(String(a?.date ?? ""))).slice(0, 10);
+  const row = rows.find((r) => normTeam(r.name) === normTeam(teamName));
   const matchList = (title: string, list: Match[]) => (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
       <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{title}</p>
@@ -2351,21 +2357,21 @@ function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpe
         <div className="flex flex-wrap items-center gap-4">
           {team.logo ? <img src={team.logo} alt="" className="h-16 w-16 object-contain" /> : <span className="text-5xl">⚽</span>}
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-2xl font-black">{team.name}</h1>
-            <p className="text-sm text-emerald-100">{leagueOf(team.league).flag} {leagueOf(team.league).name}{row ? ` · ${row.pos}th · ${row.pts} pts` : ""}{coach ? ` · Coach: ${coach}` : ""}</p>
+            <h1 className="truncate text-2xl font-black">{teamName}</h1>
+            <p className="text-sm text-emerald-100">{leagueOf(teamLeague).flag} {leagueOf(teamLeague).name}{row ? ` · ${row.pos}th · ${row.pts} pts` : ""}{coach ? ` · Coach: ${coach}` : ""}</p>
           </div>
-          <button type="button" onClick={() => setFollowing(toggleFollowed("footgoal-followed-teams", normTeam(team.name)).includes(normTeam(team.name)))} className="rounded-full bg-amber-400 px-4 py-2 text-sm font-extrabold text-zinc-900">{following ? "★ Following" : "☆ Follow team"}</button>
-          <button type="button" onClick={() => downloadIcs(team.name, upcoming)} className="rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold">📅 Sync fixtures</button>
+          <button type="button" onClick={() => setFollowing(toggleFollowed("footgoal-followed-teams", normTeam(teamName)).includes(normTeam(teamName)))} className="rounded-full bg-amber-400 px-4 py-2 text-sm font-extrabold text-zinc-900">{following ? "★ Following" : "☆ Follow team"}</button>
+          <button type="button" onClick={() => downloadIcs(teamName, upcoming)} className="rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold">📅 Sync fixtures</button>
         </div>
       </section>
       {matchList("Upcoming fixtures", upcoming)}
       {matchList("Recent results", results)}
-      {rows.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">League table</p><StandingsTable rows={rows} highlight={[team.name]} legend leagueCode={team.league} /></section> : null}
+      {rows.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">League table</p><StandingsTable rows={rows} highlight={[teamName]} legend leagueCode={teamLeague} onTeam={onTeam} /></section> : null}
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
           <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Squad</p>
           {squad.length ? squad.map((pl) => (
-            <button key={pl.id || pl.name} type="button" onClick={() => onOpenPlayer?.({ id: pl.id, name: pl.name, team: team.name, league: team.league })} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2 text-left text-sm last:border-b-0 hover:bg-emerald-50/60">
+            <button key={pl.id || pl.name} type="button" onClick={() => onOpenPlayer?.({ id: pl.id, name: pl.name, team: teamName, league: teamLeague })} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2 text-left text-sm last:border-b-0 hover:bg-emerald-50/60">
               <span className="w-7 text-zinc-400 tabular-nums">{pl.jersey || "–"}</span>
               {pl.headshot ? <img src={pl.headshot} alt="" className="h-8 w-8 rounded-full object-cover" loading="lazy" /> : null}
               <span className="flex-1 font-bold text-zinc-800">{pl.name}</span><span className="text-xs font-bold text-zinc-400">{pl.pos}</span>
@@ -2373,7 +2379,7 @@ function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpe
           )) : <p className="px-4 py-6 text-center text-sm text-zinc-400">{loading ? "⚽ Loading squad…" : "Squad not in the feed for this team."}</p>}
         </section>
         <div className="space-y-4">
-          <LeaderCard title="👟 Top scorers" rows={leaders} unit="Goals" onPlayer={onOpenPlayer} league={team.league} />
+          <LeaderCard title="👟 Top scorers" rows={leaders} unit="Goals" onPlayer={onOpenPlayer} league={teamLeague} />
           {news.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Team news</p><NewsList articles={news} /></section> : null}
         </div>
       </div>
@@ -5477,7 +5483,7 @@ export function FootGoal() {
         {playerPage ? (
           <PlayerView key={playerPage.id ?? playerPage.name} player={playerPage} onBack={() => setPlayerPage(null)} />
         ) : teamPage ? (
-          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => setTeamPage(null)} onOpenMatch={openMatch} onOpenPlayer={openPlayer} />
+          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => setTeamPage(null)} onOpenMatch={openMatch} onOpenPlayer={openPlayer} onTeam={openTeam} />
         ) : matchPage ? (
           <MatchView
             key={matchPage.id}
