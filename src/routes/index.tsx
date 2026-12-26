@@ -3786,12 +3786,14 @@ function MatchView({
             </div>
           </div>
         ) : null}
-        <p className="px-4 pb-4 text-center text-xs text-emerald-100">
-          📅 {fmtDay(new Date(match.date))} · {fmtTime(match.date)} WAT
-          {match.venue ? ` · 🏟️ ${match.venue}${venueCity ? `, ${venueCity}` : ""}` : ""}
-          {match.broadcast ? ` · 📺 ${match.broadcast}` : ""}
-          {referee ? ` · Referee: ${referee}` : ""}
-        </p>
+        {(liveScore?.state ?? match.state) === "pre" ? (
+          <p className="px-4 pb-4 text-center text-xs text-emerald-100">
+            📅 {fmtDay(new Date(match.date))} · {fmtTime(match.date)} WAT
+            {match.venue ? ` · 🏟️ ${match.venue}${venueCity ? `, ${venueCity}` : ""}` : ""}
+            {match.broadcast ? ` · 📺 ${match.broadcast}` : ""}
+            {referee ? ` · Referee: ${referee}` : ""}
+          </p>
+        ) : null}
         <div className="flex gap-1 overflow-x-auto bg-black/25 px-3 pt-2">
           {([
             ["facts", "Facts"],
