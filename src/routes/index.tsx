@@ -3587,9 +3587,9 @@ export function FootGoal() {
         <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}`}</style>
       ) : null}
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
-          <button type="button" onClick={goHome} className="flex items-center gap-2 text-2xl font-extrabold tracking-tight">
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-lg">⚽</span>
+        <div className="mx-auto flex max-w-7xl flex-nowrap items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+          <button type="button" onClick={goHome} className="flex shrink-0 items-center gap-1.5 text-xl font-extrabold tracking-tight sm:gap-2 sm:text-2xl">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-base sm:h-9 sm:w-9 sm:text-lg">⚽</span>
             <span>
               <span className="text-emerald-300">FOOT</span>GOAL
             </span>
@@ -3605,9 +3605,9 @@ export function FootGoal() {
               About
             </button>
           </nav>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-3">
             {liveCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1 text-xs font-bold">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2 py-1 text-[10px] font-bold sm:gap-1.5 sm:px-3 sm:text-xs">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
                 {liveCount} LIVE
               </span>
@@ -3615,19 +3615,20 @@ export function FootGoal() {
             <button
               type="button"
               onClick={() => void enableNotifications()}
-              className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+              aria-label="Goal alerts"
+              className={`shrink-0 rounded-full px-2 py-1.5 text-xs font-bold sm:px-3 ${
                 notifPerm === "granted"
                   ? "bg-emerald-500 text-white"
                   : "bg-white/10 text-white hover:bg-white/20"
               }`}
             >
-              🔔 {notifPerm === "granted" ? "Alerts on" : "Goal alerts"}
+              🔔<span className="hidden sm:inline"> {notifPerm === "granted" ? "Alerts on" : "Goal alerts"}</span>
             </button>
             {installPrompt && !appInstalled ? (
               <button
                 type="button"
                 onClick={() => void installApp()}
-                className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-amber-300"
+                className="hidden shrink-0 rounded-full bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-amber-300 sm:block"
               >
                 📲 Install App
               </button>
@@ -3652,7 +3653,7 @@ export function FootGoal() {
                 <button
                   type="button"
                   onClick={() => void signOut()}
-                  className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
+                  className="shrink-0 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-white/20 sm:px-3"
                 >
                   Sign out
                 </button>
@@ -3661,7 +3662,7 @@ export function FootGoal() {
               <button
                 type="button"
                 onClick={signInWithGmail}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-800 hover:bg-emerald-50"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1.5 text-xs font-extrabold text-zinc-800 hover:bg-emerald-50 sm:px-3"
               >
                 <span className="font-black text-red-600">G</span> Sign in
               </button>
@@ -3670,7 +3671,7 @@ export function FootGoal() {
               type="button"
               onClick={toggleSound}
               aria-label={soundOn ? "Mute goal sound" : "Unmute goal sound"}
-              className="rounded-full bg-white/10 px-2.5 py-1.5 text-sm hover:bg-white/20"
+              className="shrink-0 rounded-full bg-white/10 px-2 py-1.5 text-sm hover:bg-white/20 sm:px-2.5"
             >
               {soundOn ? "🔊" : "🔇"}
             </button>
@@ -3687,7 +3688,7 @@ export function FootGoal() {
                 interactedRef.current = true;
                 testGoalSound(v);
               }}
-              className="max-w-[7.5rem] rounded-full border border-white/20 bg-white/10 px-2 py-1.5 text-xs font-bold text-white focus:outline-none [&>option]:text-zinc-900"
+              className="hidden max-w-[7.5rem] rounded-full border border-white/20 bg-white/10 px-2 py-1.5 text-xs font-bold text-white focus:outline-none sm:block [&>option]:text-zinc-900"
             >
               {GOAL_SOUNDS.map((gs) => (
                 <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
@@ -3697,17 +3698,47 @@ export function FootGoal() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="🔍 Search team…"
-              className="hidden w-52 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm text-white placeholder:text-emerald-100/70 focus:border-emerald-300 focus:outline-none sm:block"
+              className="hidden w-52 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm text-white placeholder:text-emerald-100/70 focus:border-emerald-300 focus:outline-none lg:block"
             />
           </div>
         </div>
-        <div className="px-4 pb-3 sm:hidden">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 pb-2.5 sm:px-4 lg:hidden">
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="🔍 Search team… e.g. Arsenal"
-            className="w-full rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm text-white placeholder:text-emerald-100/70 focus:border-emerald-300 focus:outline-none"
+            className="min-w-0 flex-1 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm text-white placeholder:text-emerald-100/70 focus:border-emerald-300 focus:outline-none"
           />
+          <select
+            value={effectiveGoalSound}
+            aria-label="Goal sound"
+            title="Goal sound"
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setVisitorGoalSound(v);
+              try { window.localStorage.setItem("footgoal-goal-sound", String(v)); } catch { /* ignore */ }
+              setSoundOn(true);
+              try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
+              interactedRef.current = true;
+              testGoalSound(v);
+            }}
+            className="w-[6.5rem] shrink-0 rounded-full border border-white/20 bg-white/10 px-2 py-2 text-xs font-bold text-white focus:outline-none sm:hidden [&>option]:text-zinc-900"
+          >
+            {GOAL_SOUNDS.map((gs) => (
+              <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
+            ))}
+          </select>
+          {installPrompt && !appInstalled ? (
+            <button
+              type="button"
+              onClick={() => void installApp()}
+              aria-label="Install App"
+              title="Install App"
+              className="shrink-0 rounded-full bg-amber-400 px-2.5 py-2 text-xs font-extrabold text-emerald-950 hover:bg-amber-300 sm:hidden"
+            >
+              📲
+            </button>
+          ) : null}
         </div>
       </header>
 
