@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const DESCRIPTION =
   "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every minute.";
@@ -1575,13 +1575,344 @@ type SiteSettings = {
   goalSound: number; // admin default: 1 Crowd Cheer, 2 Whistle+Horn, 3 Stadium Roar
   disabledLeagues: string[];
   adminPasswordHash?: string; // synced via Supabase site_settings
+  // Monetization (synced via Supabase site_settings, set in Admin > Settings)
+  adsEnabled?: boolean;
+  adsensePublisherId?: string; // e.g. ca-pub-1234567890123456
+  affiliateLink?: string;
+  affiliateBannerText?: string;
 };
-const DEFAULT_SETTINGS: SiteSettings = { refreshSeconds: 10, soundDefault: true, goalSound: 1, disabledLeagues: [] };
+const DEFAULT_SETTINGS: SiteSettings = {
+  refreshSeconds: 10,
+  soundDefault: true,
+  goalSound: 1,
+  disabledLeagues: [],
+  adsEnabled: true,
+  adsensePublisherId: "",
+  affiliateLink: "",
+  affiliateBannerText: "",
+};
 const GOAL_SOUNDS = [
   { id: 1, name: "Crowd Cheer", icon: "🎉" },
   { id: 2, name: "Whistle+Horn", icon: "📯" },
   { id: 3, name: "Stadium Roar", icon: "🏟️" },
 ];
+
+/* ---------------- Monetization: ad slots + info pages ----------------
+   Slots are always labelled "Advertisement". With no AdSense publisher ID
+   and no affiliate banner set in Admin > Settings they show a placeholder.
+   With a publisher ID they load Google AdSense; the in-feed slot prefers
+   the affiliate banner when one is set. */
+function AdSlot({
+  variant,
+  settings,
+}: {
+  variant: "header" | "sidebar" | "in-feed";
+  settings: SiteSettings;
+}) {
+  const pub = (settings.adsensePublisherId ?? "").trim();
+  const client = pub ? (pub.startsWith("ca-") ? pub : `ca-${pub}`) : "";
+  const affiliateLink = (settings.affiliateLink ?? "").trim();
+  const affiliateText = (settings.affiliateBannerText ?? "").trim();
+  const showAffiliate = Boolean(affiliateLink && affiliateText) && (variant === "in-feed" || !client);
+  const enabled = settings.adsEnabled !== false;
+
+  useEffect(() => {
+    if (!enabled || !client || showAffiliate) return;
+    try {
+      const w = window as unknown as { adsbygoogle?: unknown[] };
+      if (!document.getElementById("footgoal-adsense")) {
+        const script = document.createElement("script");
+        script.id = "footgoal-adsense";
+        script.async = true;
+        script.crossOrigin = "anonymous";
+        script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(client)}`;
+        document.head.appendChild(script);
+      }
+      w.adsbygoogle = w.adsbygoogle ?? [];
+      w.adsbygoogle.push({});
+    } catch {
+      /* placeholder text stays if AdSense cannot load */
+    }
+  }, [enabled, client, showAffiliate]);
+
+  if (!enabled) return null;
+  const sizeHint =
+    variant === "header" ? "728 × 90 banner" : variant === "sidebar" ? "300 × 250" : "in-feed";
+  return (
+    <div
+      aria-label="Advertisement"
+      className="overflow-hidden rounded-2xl border border-dashed border-zinc-300 bg-white px-4 py-3 text-center shadow-sm"
+    >
+      <p className="text-[10px] font-extrabold tracking-[0.2em] text-zinc-400 uppercase">
+        Advertisement
+      </p>
+      {showAffiliate ? (
+        <a
+          href={affiliateLink}
+          target="_blank"
+          rel="sponsored noopener noreferrer"
+          className="mt-2 block rounded-xl bg-[#0a3d2a] px-4 py-4 text-base font-extrabold text-white hover:bg-emerald-800"
+        >
+          {affiliateText}
+        </a>
+      ) : client ? (
+        <ins
+          className="adsbygoogle mt-2 block min-h-[90px] w-full"
+          style={{ display: "block" }}
+          data-ad-client={client}
+          data-ad-format="auto"
+          data-full-width-responsive="true"
+        />
+      ) : (
+        <div
+          className={`mt-2 flex items-center justify-center rounded-xl bg-zinc-50 px-4 font-bold text-zinc-400 ${
+            variant === "sidebar" ? "min-h-[180px]" : "min-h-[72px]"
+          }`}
+        >
+          ⚽ Your ad here · {sizeHint}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type InfoPageKey = "about" | "contact" | "privacy" | "terms";
+
+function InfoPage({
+  page,
+  onBack,
+  onNavigate,
+}: {
+  page: InfoPageKey;
+  onBack: () => void;
+  onNavigate: (p: InfoPageKey) => void;
+}) {
+  const titles: Record<InfoPageKey, string> = {
+    about: "About FOOTGOAL",
+    contact: "Contact Us",
+    privacy: "Privacy Policy",
+    terms: "Terms of Use",
+  };
+  const h = "mt-6 text-lg font-extrabold text-zinc-900";
+  const para = "mt-2 leading-relaxed text-zinc-600";
+  return (
+    <main className="mx-auto max-w-3xl px-3 py-6 sm:px-4">
+      <article className="rounded-2xl bg-white p-6 shadow-sm sm:p-8">
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-sm font-extrabold text-emerald-700 hover:underline"
+        >
+          ← Back to matches
+        </button>
+        <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-zinc-900">
+          {titles[page]}
+        </h1>
+        <p className="mt-1 text-xs font-semibold text-zinc-400">
+          FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS · Last updated 26 December 2026
+        </p>
+
+        {page === "about" ? (
+          <>
+            <p className={para}>
+              FOOTGOAL is a football livescore website built for fans in Nigeria and everywhere
+              football is loved. We bring you live scores, fixtures, results, league tables,
+              player stats, transfers and football news — all shown in Nigeria time (WAT), with
+              goal, red-card and full-time alerts so you never miss a big moment.
+            </p>
+            <h2 className={h}>What you will find here</h2>
+            <p className={para}>
+              Premier League, Champions League, LaLiga, Bundesliga, Serie A, Europa League,
+              Ligue 1, FIFA World Cup, NPFL and FA Cup coverage, plus our own FOOTGOAL news
+              stories written for our readers. Star your favourite matches, follow your leagues,
+              pick your goal sound, and install FOOTGOAL as an app from your browser.
+            </p>
+            <h2 className={h}>Who runs FOOTGOAL</h2>
+            <p className={para}>
+              FOOTGOAL is powered by JOETECH SOLUTIONS. Match data is provided through public
+              sports data feeds and may occasionally be delayed or corrected by the provider;
+              our original news and features are written by the FOOTGOAL team.
+            </p>
+            <h2 className={h}>How FOOTGOAL is supported</h2>
+            <p className={para}>
+              FOOTGOAL is free to use. The site is supported by advertising and affiliate links,
+              always labelled “Advertisement”. If you click an affiliate link and sign up or buy,
+              we may earn a commission at no extra cost to you. Thank you for supporting us.
+            </p>
+          </>
+        ) : page === "contact" ? (
+          <>
+            <p className={para}>
+              Questions, corrections, advertising enquiries or partnership ideas? We would love to
+              hear from you.
+            </p>
+            <h2 className={h}>Email</h2>
+            <p className={para}>
+              <a
+                href="mailto:josephbluetag@gmail.com"
+                className="font-extrabold text-emerald-700 hover:underline"
+              >
+                josephbluetag@gmail.com
+              </a>
+            </p>
+            <h2 className={h}>Corrections</h2>
+            <p className={para}>
+              Spotted a wrong score, scorer or transfer story? Email us with the match or story
+              name and what should be corrected, and we will check it quickly.
+            </p>
+            <h2 className={h}>Advertise with FOOTGOAL</h2>
+            <p className={para}>
+              Want your brand in front of football fans on match day? Email us with the subject
+              “Advertise on FOOTGOAL” and tell us what you would like to promote.
+            </p>
+            <h2 className={h}>Newsletter</h2>
+            <p className={para}>
+              You can also join the FOOTGOAL newsletter from the footer of the homepage for
+              headlines and big-match alerts.
+            </p>
+          </>
+        ) : page === "privacy" ? (
+          <>
+            <p className={para}>
+              This Privacy Policy explains what information FOOTGOAL collects, how we use it, and
+              the choices you have. By using FOOTGOAL you agree to this policy.
+            </p>
+            <h2 className={h}>Information we collect</h2>
+            <p className={para}>
+              FOOTGOAL works without an account. If you sign in with Gmail, we receive your name,
+              email address and profile picture from Google through our sign-in provider
+              (Supabase) so we can show you as signed in. If you join our newsletter, we store the
+              email address you give us. Your favourites, followed leagues, goal-sound choice and
+              display settings are saved on your own device in your browser storage.
+            </p>
+            <h2 className={h}>Cookies and advertising</h2>
+            <p className={para}>
+              We and our advertising partners (including Google AdSense, when enabled) may use
+              cookies and similar technologies to show ads, measure how ads perform, and
+              personalise advertising based on your visits to this and other websites. Google’s
+              use of advertising cookies enables it and its partners to serve ads based on your
+              visits. You can opt out of personalised advertising in your Google Ads Settings,
+              and you can block or delete cookies in your browser settings.
+            </p>
+            <h2 className={h}>Affiliate links</h2>
+            <p className={para}>
+              Some links on FOOTGOAL are affiliate links, labelled as advertising. If you click
+              one, the partner site may set cookies to record that you came from FOOTGOAL so we
+              can be credited. We do not receive your payment details from those partners.
+            </p>
+            <h2 className={h}>How we use information</h2>
+            <p className={para}>
+              We use information to run and improve FOOTGOAL, show live scores and alerts, send
+              the newsletter you asked for, understand which leagues and stories fans enjoy, and
+              keep the site secure. We do not sell your personal information.
+            </p>
+            <h2 className={h}>Third-party services</h2>
+            <p className={para}>
+              FOOTGOAL uses services such as Supabase (sign-in and site data), Cloudflare
+              (hosting), Google (sign-in and advertising) and public sports data feeds for match
+              information. Each provider handles data under its own privacy policy.
+            </p>
+            <h2 className={h}>Children</h2>
+            <p className={para}>
+              FOOTGOAL is intended for a general football audience and is not directed at children
+              under 13. We do not knowingly collect personal information from children.
+            </p>
+            <h2 className={h}>Your choices and contact</h2>
+            <p className={para}>
+              You can sign out at any time, clear your browser storage to remove saved settings,
+              and ask us to delete your newsletter email by contacting us. For any privacy
+              question, email{" "}
+              <a
+                href="mailto:josephbluetag@gmail.com"
+                className="font-extrabold text-emerald-700 hover:underline"
+              >
+                josephbluetag@gmail.com
+              </a>
+              . We may update this policy and will change the date at the top when we do.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className={para}>
+              By using FOOTGOAL you agree to these Terms of Use. If you do not agree, please do
+              not use the site.
+            </p>
+            <h2 className={h}>The service</h2>
+            <p className={para}>
+              FOOTGOAL provides live football scores, fixtures, results, tables, statistics,
+              transfers and news for information and entertainment. Scores and statistics come
+              from third-party data feeds and, while we work to keep them fast and accurate, we
+              cannot guarantee that every score, minute or statistic is complete, current or
+              error-free. Always confirm important information with the official competition
+              source.
+            </p>
+            <h2 className={h}>No betting advice</h2>
+            <p className={para}>
+              Nothing on FOOTGOAL is betting, financial or professional advice, and no result is
+              ever guaranteed. If you choose to bet, you do so at your own risk and must be of
+              legal age in your location. Please gamble responsibly.
+            </p>
+            <h2 className={h}>Advertising and affiliate links</h2>
+            <p className={para}>
+              FOOTGOAL carries advertising and affiliate links, labelled “Advertisement”. We may
+              earn money when you view or click ads or sign up through an affiliate link. We are
+              not responsible for the products, services or content of advertisers or partner
+              sites.
+            </p>
+            <h2 className={h}>Acceptable use</h2>
+            <p className={para}>
+              Please do not misuse FOOTGOAL: no attempts to break, overload or scrape the site in
+              a way that harms other fans, no impersonation, and no unlawful use. We may restrict
+              access for misuse.
+            </p>
+            <h2 className={h}>Content and trademarks</h2>
+            <p className={para}>
+              FOOTGOAL’s name, logo and original stories belong to JOETECH SOLUTIONS. Team,
+              league and competition names and badges belong to their respective owners and are
+              used only to identify the football being reported. News headlines from third
+              parties link to their original publishers.
+            </p>
+            <h2 className={h}>Availability and liability</h2>
+            <p className={para}>
+              FOOTGOAL is provided “as is” and may change, pause or end at any time. To the
+              fullest extent allowed by law, JOETECH SOLUTIONS is not liable for losses arising
+              from use of, or inability to use, the site or from reliance on scores or content.
+            </p>
+            <h2 className={h}>Changes and contact</h2>
+            <p className={para}>
+              We may update these terms and will change the date at the top when we do. Questions?
+              Email{" "}
+              <a
+                href="mailto:josephbluetag@gmail.com"
+                className="font-extrabold text-emerald-700 hover:underline"
+              >
+                josephbluetag@gmail.com
+              </a>
+              .
+            </p>
+          </>
+        )}
+
+        <nav className="mt-8 flex flex-wrap gap-2 border-t border-zinc-100 pt-5 text-sm font-extrabold">
+          {(Object.keys(titles) as InfoPageKey[]).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => onNavigate(k)}
+              className={`rounded-full px-4 py-2 ${
+                k === page
+                  ? "bg-[#0a3d2a] text-white"
+                  : "bg-zinc-100 text-zinc-700 hover:bg-emerald-50"
+              }`}
+            >
+              {titles[k]}
+            </button>
+          ))}
+        </nav>
+      </article>
+    </main>
+  );
+}
 
 /* Proper GOAL celebration sounds, all synthesized with WebAudio (no files):
    1 Crowd Cheer  - filtered crowd-noise swell + claps
@@ -2391,6 +2722,49 @@ function AdminView({
                   </div>
                 ))}
               </div>
+              <p className="mt-5 text-sm font-extrabold text-zinc-800">💰 Monetization</p>
+              <label className="mt-3 flex items-center gap-2 text-sm font-bold text-zinc-700">
+                <input
+                  type="checkbox"
+                  checked={settings.adsEnabled !== false}
+                  onChange={(e) => onSettings({ ...settings, adsEnabled: e.target.checked })}
+                  className="h-5 w-5 accent-emerald-600"
+                />
+                Show ad slots (labelled “Advertisement”)
+              </label>
+              <label className="mt-3 block text-sm font-bold text-zinc-700">
+                Google AdSense publisher ID
+                <input
+                  value={settings.adsensePublisherId ?? ""}
+                  onChange={(e) => onSettings({ ...settings, adsensePublisherId: e.target.value })}
+                  placeholder="ca-pub-1234567890123456"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <label className="mt-3 block text-sm font-bold text-zinc-700">
+                Affiliate link
+                <input
+                  value={settings.affiliateLink ?? ""}
+                  onChange={(e) => onSettings({ ...settings, affiliateLink: e.target.value })}
+                  placeholder="https://partner.example/?ref=footgoal"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <label className="mt-3 block text-sm font-bold text-zinc-700">
+                Affiliate banner text
+                <input
+                  value={settings.affiliateBannerText ?? ""}
+                  onChange={(e) => onSettings({ ...settings, affiliateBannerText: e.target.value })}
+                  placeholder="e.g. 🔥 Bet on tonight's big match — join here"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                Saved automatically and synced to every visitor via Supabase. Until an AdSense ID
+                or affiliate banner is added, slots show an “Advertisement / Your ad here”
+                placeholder. The in-feed slot prefers the affiliate banner. Never click your own
+                ads.
+              </p>
               <p className="mt-5 text-sm font-extrabold text-zinc-800">Leagues on homepage</p>
               <div className="mt-2 space-y-1.5">
                 {LEAGUES.map((l) => {
@@ -2550,6 +2924,7 @@ export function FootGoal() {
   const [news, setNews] = useState<Article[]>([]);
   const [leaguePage, setLeaguePage] = useState<{ code: LeagueCode; tab: LeagueTab } | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [page, setPage] = useState<InfoPageKey | null>(null);
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterDone, setNewsletterDone] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
@@ -3166,7 +3541,14 @@ export function FootGoal() {
   const scrollTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  const openPage = (p: InfoPageKey) => {
+    setPage(p);
+    setLeaguePage(null);
+    setMoreOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
   const pickLeague = (code: LeagueCode | null) => {
+    setPage(null);
     if (code) {
       setLeaguePage({ code, tab: "overview" });
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3177,6 +3559,7 @@ export function FootGoal() {
     }
   };
   const goHome = () => {
+    setPage(null);
     setLeaguePage(null);
     setFocusLeague(null);
     window.setTimeout(() => scrollTo("matches"), 60);
@@ -3215,10 +3598,10 @@ export function FootGoal() {
             <button type="button" onClick={goHome} className="rounded-full px-3 py-1.5 hover:bg-white/10">
               Matches
             </button>
-            <button type="button" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("news"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
+            <button type="button" onClick={() => { setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
               News
             </button>
-            <button type="button" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("about"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
+            <button type="button" onClick={() => openPage("about")} className="rounded-full px-3 py-1.5 hover:bg-white/10">
               About
             </button>
           </nav>
@@ -3381,6 +3764,12 @@ export function FootGoal() {
         </div>
       ) : null}
 
+      {!showAdmin ? (
+        <div className="mx-auto max-w-7xl px-3 pt-4 sm:px-4">
+          <AdSlot variant="header" settings={settings} />
+        </div>
+      ) : null}
+
       {showAdmin ? (
         <AdminView
           onClose={closeAdmin}
@@ -3394,6 +3783,8 @@ export function FootGoal() {
           settings={settings}
           onSettings={updateSettings}
         />
+      ) : page ? (
+        <InfoPage page={page} onBack={goHome} onNavigate={openPage} />
       ) : (
       <div className="mx-auto grid max-w-7xl gap-4 px-3 py-4 sm:px-4 lg:grid-cols-[220px_minmax(0,1fr)_300px]">
         {/* Left sidebar — popular leagues */}
@@ -3568,9 +3959,9 @@ export function FootGoal() {
             </div>
           ) : (
             <div className="space-y-4">
-              {sections.map(({ league: l, matches }) => (
+              {sections.map(({ league: l, matches }, sectionIdx) => (
+                <Fragment key={l.code}>
                 <section
-                  key={l.code}
                   id={`league-${l.code}`}
                   className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm"
                 >
@@ -3612,6 +4003,8 @@ export function FootGoal() {
                     </div>
                   ) : null}
                 </section>
+                {sectionIdx === 0 ? <AdSlot variant="in-feed" settings={settings} /> : null}
+                </Fragment>
               ))}
             </div>
           )}
@@ -3635,6 +4028,7 @@ export function FootGoal() {
               </div>
               <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : mergedNews} featured />
             </section>
+            <AdSlot variant="sidebar" settings={settings} />
             <section id="pl-table" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                 🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League
@@ -3696,13 +4090,16 @@ export function FootGoal() {
           </div>
           <nav className="grid content-start gap-2 font-semibold text-zinc-700">
             <button type="button" className="text-left hover:text-emerald-700" onClick={goHome}>Matches</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("news"), 60); }}>News</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Transfer Center</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Rumors</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }}>News</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Transfer Center</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Rumors</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("tv")}>TV schedules</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => scrollTo("about")}>About</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("about")}>About</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("contact")}>Contact</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("privacy")}>Privacy Policy</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("terms")}>Terms</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("faq")}>FAQ</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("newsletter")}>Newsletter</button>
             {installPrompt && !appInstalled ? (
@@ -3726,7 +4123,7 @@ export function FootGoal() {
           return (
             <button key={item.key} type="button" onClick={() => {
               if (item.key === "more") { setMoreOpen(true); return; }
-              setMoreOpen(false); setMobileView(item.key);
+              setMoreOpen(false); setPage(null); setMobileView(item.key);
               if (item.key === "matches") goHome();
               if (item.key === "news") setLeaguePage(null);
               window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3774,6 +4171,11 @@ export function FootGoal() {
                 </select>
               </label>
             ))}
+            <div className="mt-5 grid grid-cols-2 gap-2 text-sm font-extrabold">
+              {([["about", "About"], ["contact", "Contact"], ["privacy", "Privacy Policy"], ["terms", "Terms"]] as const).map(([k, label]) => (
+                <button key={k} type="button" onClick={() => openPage(k)} className="rounded-2xl bg-zinc-100 py-3 text-zinc-700">{label}</button>
+              ))}
+            </div>
             <p className="mt-4 text-center text-xs text-zinc-400">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
           </div>
         </div>
