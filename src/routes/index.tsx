@@ -2250,6 +2250,13 @@ type AuthSession = {
   user: AuthUser;
 };
 const KEY_AUTH_SESSION = "footgoal_auth_session";
+/* The owner's Gmail: signing in with this address automatically opens
+   the admin dashboard (no admin password needed) and shows an Admin
+   button. Every other signed-in visitor is a normal visitor. */
+const ADMIN_EMAIL = "josephbluetag@gmail.com";
+function isAdminEmail(email: string | null | undefined): boolean {
+  return (email ?? "").trim().toLowerCase() === ADMIN_EMAIL;
+}
 function authUserFrom(raw: Record<string, unknown>): AuthUser {
   const meta = (raw.user_metadata ?? {}) as Record<string, unknown>;
   const email = typeof raw.email === "string" ? raw.email : "";
@@ -2322,6 +2329,8 @@ function downloadFile(name: string, content: string, type: string) {
 
 function AdminView({
   onClose,
+  gmailAdmin,
+  onGmailSignOut,
   matchCount,
   liveCount,
   favoritesCount,
@@ -2333,6 +2342,8 @@ function AdminView({
   onSettings,
 }: {
   onClose: () => void;
+  gmailAdmin: boolean;
+  onGmailSignOut: () => void;
   matchCount: number;
   liveCount: number;
   favoritesCount: number;
@@ -2415,6 +2426,12 @@ function AdminView({
       /* ignore */
     }
     setAuthed(false);
+    if (gmailAdmin) {
+      // Signed in with the admin Gmail: logging out signs out of Gmail
+      // too, otherwise the dashboard would reopen straight away.
+      onGmailSignOut();
+      onClose();
+    }
   };
 
   const saveNews = () => {
@@ -2522,7 +2539,7 @@ function AdminView({
     "w-full rounded-xl border border-zinc-200 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none";
   const cardCls = "rounded-2xl bg-white p-5 shadow-sm";
 
-  if (!authed) {
+  if (!authed && !gmailAdmin) {
     return (
       <div className="mx-auto max-w-md px-4 py-14">
         <div className={cardCls}>
@@ -2593,6 +2610,7 @@ function AdminView({
 
       <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-relaxed font-semibold text-amber-900">
         ✅ Connected to Supabase — admin news, transfers, settings and your admin password now sync for everybody, on every device.
+        {gmailAdmin ? " You are signed in with the admin Gmail, so no admin password was needed." : ""}
       </p>
       {notice ? (
         <p className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">{notice}</p>
@@ -3060,6 +3078,7 @@ export function FootGoal() {
   } | null>(null);
   const [appInstalled, setAppInstalled] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const isGmailAdmin = isAdminEmail(authUser?.email);
   const [authNotice, setAuthNotice] = useState("");
   const [mobileView, setMobileView] = useState<"matches" | "leagues" | "news">("matches");
   const [moreOpen, setMoreOpen] = useState(false);
@@ -3172,7 +3191,13 @@ export function FootGoal() {
               Math.floor(Date.now() / 1000) + (Number(hash.get("expires_in")) || 3600),
             user,
           });
-          setAuthNotice(`Welcome, ${user.name}! You are signed in with Gmail.`);
+          if (isAdminEmail(user.email)) {
+            // Owner's Gmail: go straight into the admin dashboard.
+            setShowAdmin(true);
+            setAuthNotice(`Welcome, ${user.name}! Admin dashboard opened — no password needed.`);
+          } else {
+            setAuthNotice(`Welcome, ${user.name}! You are signed in with Gmail.`);
+          }
           return;
         }
         const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
@@ -3211,6 +3236,7 @@ export function FootGoal() {
       /* ignore */
     }
     setAuthUser(null);
+    setShowAdmin(false);
     setAuthNotice("You have signed out. See you at the next match!");
     if (SUPABASE_ON && saved?.accessToken) {
       try {
@@ -3768,6 +3794,15 @@ export function FootGoal() {
                 <span className="hidden max-w-[8rem] truncate text-xs font-bold sm:inline">
                   {authUser.name}
                 </span>
+                {isGmailAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAdmin(true)}
+                    className="shrink-0 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-amber-300 sm:px-3"
+                  >
+                    ⚙️ Admin
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void signOut()}
@@ -3922,6 +3957,8 @@ export function FootGoal() {
       {showAdmin ? (
         <AdminView
           onClose={closeAdmin}
+          gmailAdmin={isGmailAdmin}
+          onGmailSignOut={() => void signOut()}
           matchCount={allMatches.length}
           liveCount={liveCount}
           favoritesCount={favorites.length}
@@ -4320,6 +4357,11 @@ export function FootGoal() {
                 <span className="font-black text-red-600">G</span> Sign in with Gmail
               </button>
             )}
+            {isGmailAdmin ? (
+              <button type="button" onClick={() => { setMoreOpen(false); setShowAdmin(true); }} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 py-3 font-extrabold text-emerald-950 shadow-sm">
+                ⚙️ Open Admin Dashboard
+              </button>
+            ) : null}
             <p className="mt-5 text-xs font-extrabold tracking-wide text-zinc-400 uppercase">Theme</p>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {(["light", "dark"] as const).map((t) => (
