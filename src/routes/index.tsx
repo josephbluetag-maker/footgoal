@@ -1,9 +1,9 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { Heart, MessageCircle, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 
-import amara from "@/assets/samples/amara.jpg.asset.json";
-import daniel from "@/assets/samples/daniel.jpg.asset.json";
-import robin from "@/assets/samples/robin.jpg.asset.json";
+import amaraImg from "@/assets/images/sample_amara_1798244663681.jpg";
+import danielImg from "@/assets/images/sample_daniel_single_1798244678943.jpg";
+import robinImg from "@/assets/images/sample_robin_1798244664332.jpg";
 import { AuthButtons } from "@/components/auth-buttons";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
@@ -155,9 +155,9 @@ function Landing() {
 
           <div className="relative mx-auto aspect-[5/6] w-full max-w-md">
             <div className="absolute inset-[8%] rounded-full bg-warm opacity-20 blur-3xl" />
-            <HeroCard src={daniel.url} name="Daniel, 33" detail="Lisbon" className="left-0 top-[14%] -rotate-6" />
-            <HeroCard src={robin.url} name="Robin, 30" detail="Amsterdam" className="right-0 top-[6%] rotate-6" />
-            <HeroCard src={amara.url} name="Amara, 29" detail="Lagos" className="left-[21%] top-[20%]" priority />
+            <HeroCard src={danielImg} name="Daniel, 33" detail="Lisbon" className="left-0 top-[14%] -rotate-6" />
+            <HeroCard src={robinImg} name="Robin, 30" detail="Amsterdam" className="right-0 top-[6%] rotate-6" />
+            <HeroCard src={amaraImg} name="Amara, 29" detail="Lagos" className="left-[21%] top-[20%]" priority />
             <div className="absolute bottom-[4%] left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-card px-5 py-3 shadow-card">
               <Heart className="size-5 fill-primary text-primary" />
               <span className="whitespace-nowrap text-sm font-semibold">It is a match</span>
