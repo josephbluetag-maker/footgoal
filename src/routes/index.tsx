@@ -413,6 +413,50 @@ function parseStandings(data: any): Row[] {
     };
   });
 }
+/* Home/Away table splits. ESPN's soccer standings usually publish no
+   home/away split stats (the old dropdown options were disabled and the
+   Away table came out empty), so compute the split from this season's
+   results: each team's most recent `p` finished matches (p = played in
+   the standings) are exactly its current-season games, whatever month
+   the league's season starts. Falls back to a standings split when the
+   feed does publish one and no results are loaded yet. */
+function splitTableRows(rows: Row[], matches: Match[], split: "home" | "away"): Row[] {
+  const finished = matches
+    .filter((m) => m.state === "post" && m.home.score !== undefined && m.away.score !== undefined)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  return rows
+    .map((r) => {
+      const key = normTeam(r.name);
+      const played = Number(r.p) || 0;
+      const mine = finished
+        .filter((m) => normTeam(m.home.name) === key || normTeam(m.away.name) === key)
+        .slice(0, played);
+      const venueGames = mine.filter((m) =>
+        split === "home" ? normTeam(m.home.name) === key : normTeam(m.away.name) === key,
+      );
+      if (venueGames.length === 0 && mine.length === 0) {
+        const sp = split === "home" ? r.home : r.away;
+        if (!sp) return { ...r, p: "0", w: "0", d: "0", l: "0", gf: "0", ga: "0", gd: "0", pts: "0" };
+        const gd = Number(sp.gf || 0) - Number(sp.ga || 0);
+        return { ...r, p: sp.p, w: sp.w, d: sp.d, l: sp.l, gf: sp.gf, ga: sp.ga, gd: String(gd), pts: String(Number(sp.w || 0) * 3 + Number(sp.d || 0)) };
+      }
+      let w = 0, d = 0, l = 0, gf = 0, ga = 0;
+      for (const m of venueGames) {
+        const isHome = normTeam(m.home.name) === key;
+        const f = Number(isHome ? m.home.score : m.away.score) || 0;
+        const a = Number(isHome ? m.away.score : m.home.score) || 0;
+        gf += f; ga += a;
+        if (f > a) w++; else if (f === a) d++; else l++;
+      }
+      return {
+        ...r,
+        p: String(venueGames.length), w: String(w), d: String(d), l: String(l),
+        gf: String(gf), ga: String(ga), gd: String(gf - ga), pts: String(w * 3 + d),
+      };
+    })
+    .sort((a, b) => Number(b.pts) - Number(a.pts) || Number(b.gd) - Number(a.gd) || Number(b.gf) - Number(a.gf) || a.name.localeCompare(b.name))
+    .map((r, i) => ({ ...r, pos: i + 1 }));
+}
 function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
   const cats: any[] = Array.isArray(data?.categories)
     ? data.categories
@@ -1502,7 +1546,8 @@ function LeagueView({
   const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(code));
   const [news, setNews] = useState<Article[]>([]);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
-  const [split, setSplit] = useState<"all" | "home" | "away">("all");
+  const [split, setSplit] = useState<"all" | "home" | "away" | "xg">("all");
+  const [seasonResults, setSeasonResults] = useState<Match[]>([]);
   const [following, setFollowing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [formMap, setFormMap] = useState<Record<string, string>>(() => FORM_CACHE.get(code) ?? {});
@@ -1608,6 +1653,22 @@ function LeagueView({
     };
   }, [code]);
 
+  // Season results for computing Home/Away splits (standings carry none).
+  useEffect(() => {
+    if ((split !== "home" && split !== "away") || seasonResults.length > 0) return;
+    let alive = true;
+    const y = new Date().getFullYear();
+    void Promise.allSettled([
+      fetchScoreboardQuery(code, `?dates=${y}&limit=500`),
+      fetchScoreboardQuery(code, `?dates=${y - 1}&limit=500`),
+    ]).then((results) => {
+      if (!alive) return;
+      const all = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+      setSeasonResults([...new Map(all.map((m) => [m.id, m])).values()]);
+    });
+    return () => { alive = false; };
+  }, [code, split, seasonResults.length]);
+
   useEffect(() => {
     let alive = true;
     if (!LEADERS_CACHE.has(code)) setLeadersLoading(true);
@@ -1651,28 +1712,14 @@ function LeagueView({
     }
   };
 
-  const hasSplit = rows.some((r) => r.home && r.away);
   const splitRows: Row[] =
     split === "all"
       ? rowsWithForm
-      : rowsWithForm
-          .map((r) => {
-            const s = split === "home" ? r.home : r.away;
-            if (!s) return r;
-            return {
-              ...r,
-              p: s.p,
-              w: s.w,
-              d: s.d,
-              l: s.l,
-              gf: s.gf,
-              ga: s.ga,
-              gd: String(Number(s.gf || 0) - Number(s.ga || 0)),
-              pts: String(Number(s.w || 0) * 3 + Number(s.d || 0)),
-            };
-          })
-          .sort((a, b) => Number(b.pts) - Number(a.pts) || Number(b.gd) - Number(a.gd))
-          .map((r, i) => ({ ...r, pos: i + 1 }));
+      : split === "xg"
+        ? [...rowsWithForm]
+            .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
+            .map((r, i) => ({ ...r, pos: i + 1 }))
+        : splitTableRows(rowsWithForm, seasonResults, split);
 
   const perMatch = (pick: (r: Row) => string, asc = false) =>
     rows
@@ -1809,21 +1856,20 @@ function LeagueView({
           ) : (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="flex gap-2 border-b border-zinc-100 px-4 py-3" role="group" aria-label="Table view">
-              {([["all", "All table"], ["home", "Home"], ["away", "Away"]] as const).map(([k, label]) => (
+              {([["all", "All table"], ["home", "Home"], ["away", "Away"], ["xg", "xG"]] as const).map(([k, label]) => (
                 <button
                   key={k}
                   type="button"
-                  disabled={k !== "all" && !hasSplit}
                   onClick={() => setSplit(k)}
                   className={`rounded-full px-4 py-1.5 text-sm font-bold ${
                     split === k ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600"
-                  } disabled:opacity-40`}
+                  }`}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            <StandingsTable rows={splitRows} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} />
+            <StandingsTable rows={splitRows} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} xg={split === "xg"} />
           </section>
           )
         ) : tab === "fixtures" ? (
@@ -3106,6 +3152,7 @@ function MatchView({
   const [keyEvents, setKeyEvents] = useState<KeyEvent[]>([]);
   const [tableMode, setTableMode] = useState<"short" | "full" | "form">("full");
   const [tableSplit, setTableSplit] = useState<"overall" | "home" | "away" | "xg">("overall");
+  const [tableSplitOpen, setTableSplitOpen] = useState(false);
   const [h2hHomeOnly, setH2hHomeOnly] = useState(false);
   const [h2hLeagueOnly, setH2hLeagueOnly] = useState(false);
   const [h2hAll, setH2hAll] = useState(false);
@@ -3609,17 +3656,8 @@ function MatchView({
   const rowsWithForm: Row[] = rows.map((r) => r.form ? r : { ...r, form: formStr(lastFive(seasonMatches, r.name, match.date), r.name) });
   const splitRows: Row[] = tableSplit === "overall" ? rowsWithForm : tableSplit === "xg" ? [...rowsWithForm]
     .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
-    .map((r, i) => ({ ...r, pos: i + 1 })) : rowsWithForm
-    .map((r) => {
-      const sp = tableSplit === "home" ? r.home : r.away;
-      if (!sp) return null;
-      const pts = Number(sp.w) * 3 + Number(sp.d);
-      const gd = Number(sp.gf) - Number(sp.ga);
-      return { ...r, p: sp.p, w: sp.w, d: sp.d, l: sp.l, gf: sp.gf, ga: sp.ga, gd: String(gd), pts: String(pts) };
-    })
-    .filter(Boolean)
-    .sort((a, b) => Number((b as Row).pts) - Number((a as Row).pts) || Number((b as Row).gd) - Number((a as Row).gd) || Number((b as Row).gf) - Number((a as Row).gf))
-    .map((r, i) => ({ ...(r as Row), pos: i + 1 }));
+    .map((r, i) => ({ ...r, pos: i + 1 }))
+    : splitTableRows(rowsWithForm, seasonMatches, tableSplit);
   const shortRows: Row[] = (() => {
     const idxs = splitRows.map((r, i) => [match.home.name, match.away.name].some((t) => normTeam(t) === normTeam(r.name)) ? i : -1).filter((i) => i >= 0);
     if (idxs.length === 0) return splitRows.slice(0, 10);
@@ -4195,12 +4233,41 @@ function MatchView({
                   <button key={key} type="button" onClick={() => setTableMode(key)} className={`rounded-full px-4 py-1.5 text-sm font-extrabold ${tableMode === key ? "bg-[#0a3d2a] text-white" : "text-zinc-600"}`}>{label}</button>
                 ))}
               </div>
-              <select aria-label="Table split" value={tableSplit} onChange={(e) => setTableSplit(e.target.value as "overall" | "home" | "away" | "xg")} className="ml-auto rounded-full bg-zinc-200 px-3 py-2 text-sm font-extrabold text-zinc-700">
-                <option value="overall">Overall</option>
-                <option value="home" disabled={!rows.some((r) => r.home)}>Home</option>
-                <option value="away" disabled={!rows.some((r) => r.away)}>Away</option>
-                <option value="xg">xG</option>
-              </select>
+              {/* Custom dark dropdown: the native select rendered as a huge
+                  brown picker on phones and its Away option was disabled. */}
+              <div className="relative ml-auto">
+                <button
+                  type="button"
+                  aria-label="Table split"
+                  aria-haspopup="listbox"
+                  aria-expanded={tableSplitOpen}
+                  onClick={() => setTableSplitOpen((v) => !v)}
+                  className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 text-sm font-extrabold text-white shadow-sm active:bg-zinc-700"
+                >
+                  {tableSplit === "overall" ? "Overall" : tableSplit === "home" ? "Home" : tableSplit === "away" ? "Away" : "xG"}
+                  <span aria-hidden className={`text-[10px] transition-transform ${tableSplitOpen ? "rotate-180" : ""}`}>▼</span>
+                </button>
+                {tableSplitOpen ? (
+                  <>
+                    <button type="button" aria-label="Close table split menu" onClick={() => setTableSplitOpen(false)} className="fixed inset-0 z-20 cursor-default bg-black/30" />
+                    <div role="listbox" aria-label="Table split" className="absolute right-0 z-30 mt-2 w-44 overflow-hidden rounded-2xl bg-zinc-900 p-1.5 shadow-2xl ring-1 ring-white/10">
+                      {([["overall", "Overall"], ["home", "Home"], ["away", "Away"], ["xg", "xG"]] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          role="option"
+                          aria-selected={tableSplit === key}
+                          onClick={() => { setTableSplit(key); setTableSplitOpen(false); }}
+                          className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-extrabold ${tableSplit === key ? "bg-emerald-600 text-white" : "text-zinc-200 active:bg-zinc-700"}`}
+                        >
+                          {label}
+                          {tableSplit === key ? <span aria-hidden>✓</span> : null}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+              </div>
             </div>
             <p className="flex items-center gap-2 px-4 pt-3 text-sm font-extrabold text-zinc-800">
               {league.flag} {league.name}
