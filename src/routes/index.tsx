@@ -5010,14 +5010,6 @@ export function FootGoal() {
   const [today] = useState<Date>(() => new Date());
   const [day, setDay] = useState<Date>(() => new Date());
   const [filter, setFilter] = useState<Filter>("all");
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const toggleFilters = (open?: boolean) => {
-    setFiltersOpen((prev) => {
-      const next = open ?? !prev;
-      try { window.localStorage.setItem("footgoal-filters-open", next ? "1" : "0"); } catch { /* ignore */ }
-      return next;
-    });
-  };
   const [query, setQuery] = useState("");
   const [focusLeague, setFocusLeague] = useState<LeagueCode | null>(null);
   const [byLeague, setByLeague] = useState<Partial<Record<LeagueCode, Match[]>>>({});
@@ -5075,7 +5067,6 @@ export function FootGoal() {
     try {
       const raw = window.localStorage.getItem("footgoal-prefs");
       if (raw) setPrefs((prev) => ({ ...prev, ...(JSON.parse(raw) as typeof prev) }));
-      if (window.localStorage.getItem("footgoal-filters-open") === "1") setFiltersOpen(true);
     } catch { /* ignore */ }
   }, []);
   const updatePrefs = (patch: Partial<typeof prefs>) => {
@@ -6064,6 +6055,30 @@ export function FootGoal() {
                     {favNotice ? <p className="mt-2 text-xs font-bold text-emerald-700">{favNotice}</p> : null}
                   </div>
                 </details>
+                <details className="group mt-2 rounded-xl bg-zinc-50 px-3 py-2.5">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-extrabold text-zinc-900 [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0 flex-1 truncate">⚙ Filters <span className="font-semibold text-zinc-500">· {leagueLabel} · {filterLabel} <span className="text-[11px] tabular-nums opacity-70">{counts[filter]}</span></span></span>
+                    <span aria-hidden="true" className="shrink-0 text-zinc-400 transition-transform group-open:rotate-180">▼</span>
+                  </summary>
+                  <div className="space-y-2.5 pt-2.5">
+                    <div className="relative">
+                      <div className="flex snap-x gap-1.5 overflow-x-auto px-0.5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        <button type="button" onClick={() => { setFocusLeague(null); setMenuOpen(false); setPage(null); setTeamPage(null); setPlayerPage(null); setMatchPage(null); setLeaguePage(null); setMobileView("matches"); }} className={`shrink-0 snap-start rounded-full px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap shadow-sm ${focusLeague === null ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-700"}`}>🌍 All</button>
+                        {enabledLeagues.map((l) => (
+                          <button key={l.code} type="button" onClick={() => { setFocusLeague(l.code); setMenuOpen(false); setPage(null); setTeamPage(null); setPlayerPage(null); setMatchPage(null); setLeaguePage(null); setMobileView("matches"); }} className={`shrink-0 snap-start rounded-full px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap shadow-sm ${focusLeague === l.code ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-700"}`}>{l.flag} {l.name}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {FILTERS.map((f) => (
+                        <button key={f.key} type="button" onClick={() => { setFilter(f.key); setMenuOpen(false); setPage(null); setTeamPage(null); setPlayerPage(null); setMatchPage(null); setLeaguePage(null); setMobileView("matches"); }} className={`rounded-full px-3 py-1.5 text-[13px] font-bold whitespace-nowrap shadow-sm ${filter === f.key ? (f.key === "live" ? "bg-red-600 text-white" : "bg-emerald-600 text-white") : "bg-zinc-100 text-zinc-600 hover:bg-emerald-50"}`}>
+                          {f.label}<span className="ml-1 text-[11px] font-semibold tabular-nums opacity-70">{counts[f.key]}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-zinc-400">{fmtDay(day)}{updated ? ` · updated ${updated} WAT` : ""}</p>
+                  </div>
+                </details>
                 {installPrompt && !appInstalled ? (
                   <button type="button" onClick={() => void installApp()} className="mt-1 flex w-full items-center gap-3 rounded-xl bg-amber-400 px-3 py-2.5 text-left text-sm font-extrabold text-emerald-950 hover:bg-amber-300">
                     <span>📲</span> Install App
@@ -6314,97 +6329,6 @@ export function FootGoal() {
                 </button>
               );
             })}
-          </div>
-
-          {/* Filters dropdown — league chips + status filters hidden inside */}
-          <div className="mb-3">
-            <button
-              type="button"
-              aria-expanded={filtersOpen}
-              onClick={() => toggleFilters()}
-              className="flex w-full min-w-0 items-center gap-2 rounded-full bg-white px-3.5 py-2 text-left text-[13px] font-bold text-zinc-700 shadow-sm hover:bg-emerald-50 sm:text-sm"
-            >
-              <span className="shrink-0">⚙ Filters</span>
-              <span className="min-w-0 flex-1 truncate font-semibold text-zinc-500">
-                · {leagueLabel} · {filterLabel}
-                <span className="ml-1 text-[11px] tabular-nums opacity-70">{counts[filter]}</span>
-              </span>
-              {updated ? (
-                <span className="hidden shrink-0 text-[11px] font-semibold text-zinc-400 min-[480px]:inline">
-                  updated {updated} WAT
-                </span>
-              ) : null}
-              <span aria-hidden="true" className={`shrink-0 text-zinc-400 transition-transform ${filtersOpen ? "rotate-180" : ""}`}>▼</span>
-            </button>
-            {filtersOpen ? (
-              <div className="mt-1.5 space-y-2.5 rounded-2xl bg-white p-2.5 shadow-sm">
-                {/* League chips (mobile/tablet; desktop uses sidebar) */}
-                <div className="relative lg:hidden">
-                  <div className="flex snap-x gap-1.5 overflow-x-auto px-0.5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    <button
-                      type="button"
-                      onClick={() => { setFocusLeague(null); toggleFilters(false); }}
-                      className={`shrink-0 snap-start rounded-full px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap shadow-sm ${
-                        focusLeague === null ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-700"
-                      }`}
-                    >
-                      🌍 All
-                    </button>
-                    {enabledLeagues.map((l) => (
-                      <button
-                        key={l.code}
-                        type="button"
-                        onClick={() => { setFocusLeague(l.code); toggleFilters(false); }}
-                        className={`shrink-0 snap-start rounded-full px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap shadow-sm ${
-                          focusLeague === l.code ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-700"
-                        }`}
-                      >
-                        {l.flag} {l.name}
-                      </button>
-                    ))}
-                  </div>
-                  <span aria-hidden="true" className="pointer-events-none absolute top-0 right-0 h-[calc(100%-4px)] w-9 bg-gradient-to-l from-white via-white/70 to-transparent" />
-                </div>
-                {/* Status filters */}
-                <div className="flex flex-wrap gap-1.5 sm:gap-2">
-                  {FILTERS.filter((f) => f.key !== "favorites").map((f) => (
-                    <button
-                      key={f.key}
-                      type="button"
-                      onClick={() => { setFilter(f.key); toggleFilters(false); }}
-                      className={`min-w-0 truncate rounded-full px-1 py-1.5 text-xs font-bold whitespace-nowrap shadow-sm min-[400px]:text-[13px] sm:px-3.5 sm:text-sm ${
-                        filter === f.key
-                          ? f.key === "live"
-                            ? "bg-red-600 text-white"
-                            : "bg-emerald-600 text-white"
-                          : "bg-zinc-100 text-zinc-600 hover:bg-emerald-50"
-                      }`}
-                    >
-                      {f.label}
-                      <span className="ml-1 text-[11px] font-semibold tabular-nums opacity-70 sm:ml-1.5 sm:text-xs">
-                        {counts[f.key]}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => { setFilter("favorites"); toggleFilters(false); }}
-                    className={`shrink-0 rounded-full px-3 py-1.5 text-[13px] font-bold whitespace-nowrap shadow-sm sm:px-3.5 sm:text-sm ${
-                      filter === "favorites" ? "bg-emerald-600 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-emerald-50"
-                    }`}
-                  >
-                    ★ Favorites
-                    <span className="ml-1 text-[11px] font-semibold tabular-nums opacity-70 sm:ml-1.5 sm:text-xs">{counts.favorites}</span>
-                  </button>
-                  <span className="truncate text-right text-[11px] text-zinc-400 sm:text-xs">
-                    {fmtDay(day)}
-                    {updated ? ` · updated ${updated} WAT` : ""}
-                  </span>
-                </div>
-              </div>
-            ) : null}
           </div>
 
           {loading && allMatches.length === 0 ? (
