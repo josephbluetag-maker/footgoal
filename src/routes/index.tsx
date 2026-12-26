@@ -1692,22 +1692,21 @@ function LeagueView({
             cupCard
           ) : (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-            {hasSplit ? (
-              <div className="flex gap-2 border-b border-zinc-100 px-4 py-3">
-                {(["all", "home", "away"] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setSplit(k)}
-                    className={`rounded-full px-4 py-1.5 text-sm font-bold capitalize ${
-                      split === k ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600"
-                    }`}
-                  >
-                    {k}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <div className="flex gap-2 border-b border-zinc-100 px-4 py-3" role="group" aria-label="Table view">
+              {([["all", "All table"], ["home", "Home"], ["away", "Away"]] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  disabled={k !== "all" && !hasSplit}
+                  onClick={() => setSplit(k)}
+                  className={`rounded-full px-4 py-1.5 text-sm font-bold ${
+                    split === k ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600"
+                  } disabled:opacity-40`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <StandingsTable rows={splitRows} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} />
           </section>
           )
@@ -4332,7 +4331,6 @@ export function FootGoal() {
   const [byLeague, setByLeague] = useState<Partial<Record<LeagueCode, Match[]>>>({});
   const [standings, setStandings] = useState<Partial<Record<LeagueCode, Row[]>>>({});
   const [scorers, setScorers] = useState<Scorer[]>([]);
-  const [openTable, setOpenTable] = useState<LeagueCode | null>(null);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -5052,8 +5050,8 @@ export function FootGoal() {
           ),
         };
       })
-      .filter((s) => s.matches.length > 0 || openTable === s.league.code);
-  }, [byLeague, filter, query, favorites, focusLeague, openTable, enabledLeagues, teamPage, leaguePage]); // eslint-disable-line react-hooks/exhaustive-deps
+      .filter((s) => s.matches.length > 0);
+  }, [byLeague, filter, query, favorites, focusLeague, enabledLeagues, teamPage, leaguePage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mergedNews = useMemo<Article[]>(
     () => [
@@ -5116,14 +5114,6 @@ export function FootGoal() {
     setLeaguePage(null);
     setFocusLeague(null);
     window.setTimeout(() => scrollTo("matches"), 60);
-  };
-  const toggleTable = (code: LeagueCode) => {
-    if (openTable === code) {
-      setOpenTable(null);
-    } else {
-      setOpenTable(code);
-      void loadStandings(code);
-    }
   };
 
   const filterLabel =
@@ -5682,17 +5672,6 @@ export function FootGoal() {
                         LIVE
                       </span>
                     ) : null}
-                    <button
-                      type="button"
-                      onClick={() => toggleTable(l.code)}
-                      className={`rounded-full px-3 py-1 text-xs font-bold ${
-                        openTable === l.code
-                          ? "bg-[#0a3d2a] text-white"
-                          : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                      }`}
-                    >
-                      Table {openTable === l.code ? "▲" : "▾"}
-                    </button>
                   </div>
                   {matches.map((m) => (
                     <MatchRow
@@ -5705,11 +5684,6 @@ export function FootGoal() {
                       onTeam={openTeam}
                     />
                   ))}
-                  {openTable === l.code ? (
-                    <div className="border-t border-zinc-100">
-                      <StandingsTable rows={standings[l.code] ?? []} leagueCode={l.code} onTeam={openTeam} />
-                    </div>
-                  ) : null}
                 </section>
                 {sectionIdx === 0 ? <AdSlot variant="in-feed" settings={settings} /> : null}
                 </Fragment>
