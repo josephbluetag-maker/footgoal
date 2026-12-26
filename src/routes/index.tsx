@@ -138,6 +138,8 @@ type Row = {
   form: string;
   zone?: string;
   cleanSheets: string;
+  xg?: string;
+  xga?: string;
   home: { p: string; w: string; d: string; l: string; gf: string; ga: string } | null;
   away: { p: string; w: string; d: string; l: string; gf: string; ga: string } | null;
 };
@@ -376,6 +378,16 @@ function parseStandings(data: any): Row[] {
       };
     };
     const formRaw = String(raw("form") ?? raw("overall") ?? "");
+    const num = (n: string) => { const v = Number(raw(n)); return Number.isFinite(v) ? v : NaN; };
+    const playedN = num("gamesPlayed") || 0;
+    const gfN = num("pointsFor") || 0;
+    const gaN = num("pointsAgainst") || 0;
+    const realXg = [num("expectedGoals"), num("xGoals"), num("expectedGoalsFor")].find((v) => Number.isFinite(v));
+    const realXga = [num("expectedGoalsAgainst"), num("xGoalsAgainst")].find((v) => Number.isFinite(v));
+    // FOOTGOAL xG estimate when ESPN publishes no xG: goals regressed
+    // toward a league-average scoring rate over games played.
+    const xgEst = realXg !== undefined ? realXg : gfN * 0.82 + playedN * 0.24;
+    const xgaEst = realXga !== undefined ? realXga : gaN * 0.82 + playedN * 0.24;
     return {
       pos: i + 1,
       id: en.team?.id ? String(en.team.id) : undefined,
@@ -392,6 +404,8 @@ function parseStandings(data: any): Row[] {
       form: /^[WDL]+$/i.test(formRaw.trim()) ? formRaw.trim().toUpperCase().slice(-5) : "",
       zone: en.note?.description ? String(en.note.description) : undefined,
       cleanSheets: String(raw("cleanSheets") ?? raw("shutouts") ?? "-"),
+      xg: xgEst.toFixed(2),
+      xga: xgaEst.toFixed(2),
       home: split("home"),
       away: split("away"),
     };
@@ -1012,7 +1026,7 @@ function MatchRow({
 }
 
 type Zone = { label: string; bar: string; dot: string };
-function StandingsTable({ rows, mini = false, full = false, formLoading = false, highlight = [], legend = false, leagueCode = "", onTeam }: { rows: Row[]; mini?: boolean; full?: boolean; formLoading?: boolean; highlight?: string[]; legend?: boolean; leagueCode?: string; onTeam?: (t: TeamRef) => void }) {
+function StandingsTable({ rows, mini = false, full = false, formLoading = false, highlight = [], legend = false, leagueCode = "", onTeam, xg = false }: { rows: Row[]; mini?: boolean; full?: boolean; formLoading?: boolean; highlight?: string[]; legend?: boolean; leagueCode?: string; onTeam?: (t: TeamRef) => void; xg?: boolean }) {
   const shown = mini ? rows.slice(0, 10) : rows;
   const anyNotes = rows.some((r) => r.zone);
   const european = ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1"].includes(leagueCode);
@@ -1054,11 +1068,13 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
             <th className="px-3 py-2 font-semibold">#</th>
             <th className="px-2 py-2 font-semibold">Team</th>
             <th className="px-1.5 py-2 text-center font-semibold">{full ? "PL" : "P"}</th>
-            {!mini ? <th className="px-1.5 py-2 text-center font-semibold">W</th> : null}
-            {!mini ? <th className="px-1.5 py-2 text-center font-semibold">D</th> : null}
-            {!mini ? <th className="px-1.5 py-2 text-center font-semibold">L</th> : null}
-            {full ? <th className="hidden px-1.5 py-2 text-center font-semibold sm:table-cell">+/-</th> : null}
-            <th className="px-1.5 py-2 text-center font-semibold">GD</th>
+            {xg ? <th className="px-1.5 py-2 text-center font-semibold">xG</th> : null}
+            {xg ? <th className="px-1.5 py-2 text-center font-semibold">xGA</th> : null}
+            {!mini && !xg ? <th className="px-1.5 py-2 text-center font-semibold">W</th> : null}
+            {!mini && !xg ? <th className="px-1.5 py-2 text-center font-semibold">D</th> : null}
+            {!mini && !xg ? <th className="px-1.5 py-2 text-center font-semibold">L</th> : null}
+            {full && !xg ? <th className="hidden px-1.5 py-2 text-center font-semibold sm:table-cell">+/-</th> : null}
+            <th className="px-1.5 py-2 text-center font-semibold">{xg ? "xGD" : "GD"}</th>
             <th className="px-3 py-2 text-center font-semibold">PTS</th>
             {full ? <th className="px-2 py-2 font-semibold">Form</th> : null}
           </tr>
@@ -1088,15 +1104,17 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
                 </span>
               </td>
               <td className="px-1.5 py-1.5 text-center tabular-nums">{r.p}</td>
-              {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.w}</td> : null}
-              {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.d}</td> : null}
-              {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.l}</td> : null}
-              {full ? (
+              {xg ? <td className="px-1.5 py-1.5 text-center font-bold tabular-nums">{r.xg ?? "-"}</td> : null}
+              {xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.xga ?? "-"}</td> : null}
+              {!mini && !xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.w}</td> : null}
+              {!mini && !xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.d}</td> : null}
+              {!mini && !xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.l}</td> : null}
+              {full && !xg ? (
                 <td className="hidden whitespace-nowrap px-1.5 py-1.5 text-center tabular-nums sm:table-cell">
                   {r.gf}-{r.ga}
                 </td>
               ) : null}
-              <td className="px-1.5 py-1.5 text-center tabular-nums">{r.gd}</td>
+              <td className="px-1.5 py-1.5 text-center tabular-nums">{xg ? ((Number(r.xg) || 0) - (Number(r.xga) || 0)).toFixed(2) : r.gd}</td>
               <td className="px-3 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</td>
               {full ? (
                 <td className="whitespace-nowrap px-2 py-1.5">
@@ -2859,6 +2877,7 @@ function commentaryKind(c: CommentaryItem): { label: string; icon: string; major
   if (/substitution|replaces/.test(t)) return { label: "Substitution", icon: "🔄", major: true };
   if (/offside/.test(t)) return { label: "Offside", icon: "🚩", major: false };
   if (/corner/.test(t)) return { label: "Corner", icon: "⛳", major: false };
+  if (/blocked/.test(t)) return { label: "Shot blocked", icon: "🧱", major: false };
   if (/shot|attempt|header|saved|chance/.test(t)) return { label: "Chance", icon: "🎯", major: false };
   if (/foul|free kick/.test(t)) return { label: "Foul", icon: "✋", major: false };
   if (/kickoff|first half begins|second half begins/.test(t)) return { label: "Kickoff", icon: "▶️", major: false };
@@ -3046,13 +3065,13 @@ function MatchView({
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
   const [playerStats, setPlayerStats] = useState<PlayerStat[]>([]);
-  const [liveScore, setLiveScore] = useState<{ home: string; away: string; clock: string; clockSeconds?: number; state: string } | null>(null);
+  const [liveScore, setLiveScore] = useState<{ home: string; away: string; clock: string; clockSeconds?: number; state: string; detail?: string; period?: number } | null>(null);
   const [venueCity, setVenueCity] = useState("");
   const [venueInfo, setVenueInfo] = useState<{ capacity?: string; surface?: string; weather?: string }>({});
   const [tvChannels, setTvChannels] = useState("");
   const [keyEvents, setKeyEvents] = useState<KeyEvent[]>([]);
   const [tableMode, setTableMode] = useState<"short" | "full" | "form">("full");
-  const [tableSplit, setTableSplit] = useState<"overall" | "home" | "away">("overall");
+  const [tableSplit, setTableSplit] = useState<"overall" | "home" | "away" | "xg">("overall");
   const [h2hHomeOnly, setH2hHomeOnly] = useState(false);
   const [h2hLeagueOnly, setH2hLeagueOnly] = useState(false);
   const [h2hAll, setH2hAll] = useState(false);
@@ -3097,6 +3116,8 @@ function MatchView({
           clock: String(data?.header?.status?.displayClock ?? hcomp?.status?.displayClock ?? ""),
           clockSeconds: typeof (data?.header?.status?.clock ?? hcomp?.status?.clock) === "number" ? (data?.header?.status?.clock ?? hcomp?.status?.clock) : undefined,
           state: String(data?.header?.status?.type?.state ?? hcomp?.status?.type?.state ?? match.state),
+          detail: String(data?.header?.status?.type?.shortDetail ?? data?.header?.status?.type?.detail ?? hcomp?.status?.type?.shortDetail ?? ""),
+          period: Number(data?.header?.status?.period ?? hcomp?.status?.period) || undefined,
         });
       }
       const venue = data?.gameInfo?.venue ?? data?.header?.competitions?.[0]?.venue;
@@ -3428,6 +3449,22 @@ function MatchView({
     return buckets.map((v, i) => (buckets[i - 1] ?? 0) * 0.35 + v + (buckets[i + 1] ?? 0) * 0.35);
   })();
   const momentumMax = Math.max(2, ...momentum.map((v) => Math.abs(v)));
+  const liveDetail = liveScore?.detail || match.detail || "";
+  const isHalfTime = /half ?time|^HT$/i.test(liveDetail) || /STATUS_HALFTIME/i.test(match.statusName ?? "");
+  const addedFirstHalf = (() => {
+    let added = 0;
+    for (const c of commentary) {
+      const m = c.minute.match(/45\+(\d+)/);
+      if (m) added = Math.max(added, Number(m[1]));
+    }
+    for (const e of keyEvents) if (e.minute > 45 && e.minute < 60) added = Math.max(added, e.minute - 45);
+    return added;
+  })();
+  // Second half approx 15 minutes after the first half ended
+  // (kickoff + 45 + added time + 15), labelled approximate.
+  const secondHalfAt = kickoffMs + (45 + Math.max(addedFirstHalf, 1) + 15) * 60000;
+  const htCountdown = Math.max(0, secondHalfAt - now);
+  const htCountdownText = `${String(Math.floor(htCountdown / 60000)).padStart(2, "0")}:${String(Math.floor((htCountdown % 60000) / 1000)).padStart(2, "0")}`;
 
   /* Facts timeline like the reference: home events left, away right,
      newest first, minute + icon + player + reason/score/assist. */
@@ -3525,7 +3562,9 @@ function MatchView({
     return p > 0 && Number.isFinite(v) ? (v / p).toFixed(2) : "—";
   };
   const rowsWithForm: Row[] = rows.map((r) => r.form ? r : { ...r, form: formStr(lastFive(seasonMatches, r.name, match.date), r.name) });
-  const splitRows: Row[] = tableSplit === "overall" ? rowsWithForm : rowsWithForm
+  const splitRows: Row[] = tableSplit === "overall" ? rowsWithForm : tableSplit === "xg" ? [...rowsWithForm]
+    .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
+    .map((r, i) => ({ ...r, pos: i + 1 })) : rowsWithForm
     .map((r) => {
       const sp = tableSplit === "home" ? r.home : r.away;
       if (!sp) return null;
@@ -3757,6 +3796,19 @@ function MatchView({
       <div className="mt-4 space-y-4 pb-4">
         {tab === "facts" ? (
           <>
+            {isHalfTime ? (
+              <section className="rounded-2xl bg-zinc-900 px-4 py-6 text-center shadow-sm">
+                <p className="text-lg font-bold text-white tabular-nums">{htCountdown > 0 ? `${htCountdownText} until second half` : "Second half starting…"}</p>
+                <div className="mx-auto mt-5 flex max-w-md items-center gap-3">
+                  <span className="h-px flex-1 bg-zinc-700" />
+                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-[3px] border-white text-base font-black text-white">HT</span>
+                  <span className="text-xl font-black text-white tabular-nums">{liveScore?.home ?? match.home.score ?? 0} - {liveScore?.away ?? match.away.score ?? 0}</span>
+                  <span className="h-px flex-1 bg-zinc-700" />
+                </div>
+                <p className="mt-5 text-sm font-semibold text-zinc-300">+{Math.max(addedFirstHalf, 1)} minute{Math.max(addedFirstHalf, 1) === 1 ? "" : "s"} added</p>
+                <p className="mt-1 text-[11px] text-zinc-500">Countdown approximate — second half about 15 minutes after half-time</p>
+              </section>
+            ) : null}
             {timeline.length > 0 ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-3 shadow-sm">
                 {timeline.map((e, i) => {
@@ -4079,10 +4131,11 @@ function MatchView({
                   <button key={key} type="button" onClick={() => setTableMode(key)} className={`rounded-full px-4 py-1.5 text-sm font-extrabold ${tableMode === key ? "bg-[#0a3d2a] text-white" : "text-zinc-600"}`}>{label}</button>
                 ))}
               </div>
-              <select aria-label="Table split" value={tableSplit} onChange={(e) => setTableSplit(e.target.value as "overall" | "home" | "away")} className="ml-auto rounded-full bg-zinc-200 px-3 py-2 text-sm font-extrabold text-zinc-700">
+              <select aria-label="Table split" value={tableSplit} onChange={(e) => setTableSplit(e.target.value as "overall" | "home" | "away" | "xg")} className="ml-auto rounded-full bg-zinc-200 px-3 py-2 text-sm font-extrabold text-zinc-700">
                 <option value="overall">Overall</option>
                 <option value="home" disabled={!rows.some((r) => r.home)}>Home</option>
                 <option value="away" disabled={!rows.some((r) => r.away)}>Away</option>
+                <option value="xg">xG</option>
               </select>
             </div>
             <p className="flex items-center gap-2 px-4 pt-3 text-sm font-extrabold text-zinc-800">
@@ -4090,7 +4143,10 @@ function MatchView({
               {(liveScore?.state ?? match.state) === "in" ? <span className="flex items-center gap-1 text-xs font-black text-red-600"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> Live</span> : null}
             </p>
             {rows.length > 0 ? (
-              <StandingsTable rows={tableMode === "short" ? shortRows : splitRows} full={tableMode !== "short"} highlight={[match.home.name, match.away.name]} legend leagueCode={match.league} onTeam={onTeam} />
+              <>
+                {tableSplit === "xg" ? <p className="px-4 pt-1 text-[11px] font-semibold text-zinc-400">xG table · FOOTGOAL estimate from goals and games played (ESPN free feed has no official xG) · sorted by xGD</p> : null}
+                <StandingsTable rows={tableMode === "short" ? shortRows : splitRows} full={tableMode !== "short"} highlight={[match.home.name, match.away.name]} legend leagueCode={match.league} onTeam={onTeam} xg={tableSplit === "xg"} />
+              </>
             ) : (
               <p className="px-4 py-8 text-center text-sm text-zinc-400">
                 {loading ? "Table loading…" : `${league.name} is a knockout competition, so there is no league table for this match.`}
@@ -4192,9 +4248,28 @@ function MatchView({
           })();
           const state = liveScore?.state ?? match.state;
           const period = match.period ?? latest?.period;
-          const halfLabel = state === "post" ? "FT" : /half ?time|^HT$/i.test(match.detail ?? "") ? "HT" : period === 2 ? "2nd" : period && period > 2 ? `ET${period - 2}` : "1st";
+          const halfLabel = state === "post" ? "FT" : isHalfTime ? "HT" : period === 2 ? "2nd" : period && period > 2 ? `ET${period - 2}` : "1st";
           const playerOf = (c: CommentaryItem) => c.player || displayLineups.flatMap((t) => t.players).find((pl) => c.text.includes(pl.name))?.name || "";
           const teamOf = (c: CommentaryItem) => c.team || (normTeam(c.text).includes(normTeam(match.home.name)) ? match.home.name : normTeam(c.text).includes(normTeam(match.away.name)) ? match.away.name : "");
+          /* Animated pitch phase, inferred from the latest events,
+             their field position and possession (labelled estimate). */
+          const recent = commentary.slice(0, 5);
+          const recentText = recent.map((c) => `${c.type ?? ""} ${c.text}`).join(" ").toLowerCase();
+          const phaseTeamName = latest ? teamOf(latest) || (possession && possession.awayNum > possession.homeNum ? match.away.name : match.home.name) : match.home.name;
+          const phaseIsHome = normTeam(phaseTeamName) === normTeam(match.home.name);
+          const finalThird = latest?.x !== undefined ? (phaseIsHome ? latest.x > 72 : latest.x < 28) : false;
+          const attackingThird = latest?.x !== undefined ? (phaseIsHome ? latest.x > 55 : latest.x < 45) : false;
+          const phase = state !== "in" ? null
+            : /shot|attempt|header|saved|blocked|corner|penalty|goal|chance/.test(recentText) || finalThird
+              ? { label: "Dangerous Attack", icon: "🔥" }
+              : attackingThird || /free kick|foul|offside|cross/.test(recentText)
+                ? { label: "Attack", icon: "➡️" }
+                : { label: "Possession", icon: "⚽" };
+          const phaseColor = phaseIsHome ? homeColor : awayColor;
+          const wiggleX = Math.sin(now / 650) * (phase?.label === "Dangerous Attack" ? 4.5 : 3);
+          const wiggleY = Math.cos(now / 800) * 3.5;
+          const ballX = Math.min(96, Math.max(4, zone.x + wiggleX));
+          const ballY = Math.min(92, Math.max(8, zone.y + wiggleY));
           return (
           <>
           <section className="overflow-hidden rounded-2xl shadow-sm">
@@ -4215,9 +4290,21 @@ function MatchView({
               </span>
               <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-xs font-extrabold text-white"><TeamLogo team={match.home} size={18} /> {match.home.name}{possession ? ` ${possession.home}` : ""}</span>
               <span className="absolute right-3 bottom-3 flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-xs font-extrabold text-white">{possession ? `${possession.away} ` : ""}{match.away.name} <TeamLogo team={match.away} size={18} /></span>
+              {phase ? (
+                <span className="absolute top-12 left-3 z-10 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-black shadow" style={{ backgroundColor: `#${phaseColor}`, color: teamTextOn(phaseColor) }}>
+                  {phase.icon} {phase.label} · {phaseTeamName}
+                </span>
+              ) : null}
+              {phase && state === "in" ? (
+                <span aria-hidden className="absolute z-[5] flex -translate-y-1/2 items-center transition-all duration-1000 ease-in-out" style={{ top: `${ballY}%`, left: phaseIsHome ? "50%" : `${Math.min(50, ballX)}%`, width: `${Math.max(8, Math.abs(ballX - 50))}%`, flexDirection: phaseIsHome ? "row" : "row-reverse" }}>
+                  <span className="h-2.5 flex-1 animate-pulse rounded-full opacity-80" style={{ background: `linear-gradient(${phaseIsHome ? "90deg" : "270deg"}, transparent, #${phaseColor})` }} />
+                  <span className="text-lg leading-none drop-shadow" style={{ color: `#${phaseColor}` }}>{phaseIsHome ? "▶▶" : "◀◀"}</span>
+                </span>
+              ) : null}
               {latest && kind ? (
-                <span className="absolute z-10 -translate-x-1/2 -translate-y-1/2" style={{ left: `${zone.x}%`, top: `${zone.y}%` }}>
-                  <span className="block h-4 w-4 animate-pulse rounded-full border-2 border-white bg-amber-400 shadow" />
+                <span className="absolute z-10 -translate-x-1/2 -translate-y-1/2 transition-all duration-1000 ease-in-out" style={{ left: `${ballX}%`, top: `${ballY}%` }}>
+                  <span className="flex h-6 w-6 animate-bounce items-center justify-center rounded-full border-2 border-white bg-white text-sm shadow">⚽</span>
+                  <span className="absolute top-1/2 left-1/2 -z-10 h-10 w-10 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full bg-amber-400/50" />
                   <span className={`absolute top-5 w-44 rounded-xl bg-black/75 px-2.5 py-1.5 text-xs font-bold text-white shadow ${zone.x > 62 ? "right-0 text-right" : zone.x < 38 ? "left-0" : "left-1/2 -translate-x-1/2 text-center"}`}>
                     {kind.icon} {kind.label}{latest.minute ? ` · ${latest.minute}` : ""}{playerOf(latest) ? <span className="block truncate font-extrabold">{playerOf(latest)}</span> : null}
                   </span>
@@ -4225,7 +4312,7 @@ function MatchView({
               ) : <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/55 px-3 py-1.5 text-sm font-bold text-white">{state === "pre" ? "Pitch ready — commentary starts at kickoff" : "Waiting for the first event…"}</span>}
             </div>
             <p className="bg-emerald-950 px-4 py-2 text-center text-[11px] font-bold text-emerald-100">
-              {possession ? `Possession shading: ${match.home.name} ${possession.home} · ${match.away.name} ${possession.away} · ` : ""}{latest ? hasFeedPos ? "Latest event position from the data feed" : "Latest event position approximate" : "Live pitch"}
+              {possession ? `Possession shading: ${match.home.name} ${possession.home} · ${match.away.name} ${possession.away} · ` : ""}{phase ? `${phase.label} phase is a FOOTGOAL estimate from latest events and possession · ` : ""}{latest ? hasFeedPos ? "Latest event position from the data feed" : "Latest event position approximate" : "Live pitch"}
             </p>
           </section>
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
