@@ -100,7 +100,8 @@ type Filter = "all" | "live" | "finished" | "upcoming" | "favorites" | "followin
 
 type Team = { id?: string; name: string; logo?: string; score?: string; winner?: boolean };
 type Goal = { minute: string; player: string; team: string };
-type Alert = { id: number; kind: "goal" | "red" | "ft" | "whistle" | "kickoff"; title: string; body: string };
+type Alert = { id: number; kind: "goal" | "red" | "yellow" | "ft" | "whistle" | "kickoff"; title: string; body: string };
+type NotifEvent = "goal" | "missedPenalty" | "halfTime" | "fullTime" | "yellowCard" | "redCard";
 type Match = {
   id: string;
   eventId?: string;
@@ -117,6 +118,7 @@ type Match = {
   venue?: string;
   broadcast?: string;
   goals: Goal[];
+  yellowCards: Goal[];
   redCards: Goal[];
 };
 type Row = {
@@ -312,6 +314,13 @@ function parseMatches(data: any, league: LeagueCode): Match[] {
         player: x.athletesInvolved?.[0]?.displayName ?? "Goal",
         team: cs.find((c) => c.team?.id === x.team?.id)?.team?.displayName ?? "",
       }));
+    const yellowCards: Goal[] = (comp.details ?? [])
+      .filter((x: any) => x.yellowCard || /yellow card/i.test(String(x.type?.text ?? "")))
+      .map((x: any) => ({
+        minute: x.clock?.displayValue ?? "",
+        player: x.athletesInvolved?.[0]?.displayName ?? "Player",
+        team: cs.find((c) => c.team?.id === x.team?.id)?.team?.displayName ?? "",
+      }));
     const redCards: Goal[] = (comp.details ?? [])
       .filter((x: any) => x.redCard || /red card/i.test(String(x.type?.text ?? "")))
       .map((x: any) => ({
@@ -335,6 +344,7 @@ function parseMatches(data: any, league: LeagueCode): Match[] {
       venue: comp.venue?.fullName,
       broadcast: [...new Set([...(comp.geoBroadcasts ?? []), ...(comp.broadcasts ?? [])].map((b: any) => String(b?.media?.shortName ?? b?.media?.name ?? b?.names?.[0] ?? b?.name ?? "")).filter(Boolean))].join(", ") || undefined,
       goals,
+      yellowCards,
       redCards,
     };
   });
@@ -1957,6 +1967,20 @@ const GOAL_SOUNDS = [
   { id: 7, name: "Referee Whistle", icon: "🏁" },
   { id: 8, name: "Vuvuzela", icon: "📣" },
 ];
+/* Per-event notification sounds the visitor picks in the ☰ menu.
+   Defaults: goal = Crowd Shouting, missed penalty / cards = Whistle+Horn,
+   half/full-time = Referee Whistle. Saved in localStorage. */
+const NOTIF_EVENTS: { key: NotifEvent; label: string; icon: string; def: number }[] = [
+  { key: "goal", label: "Goal scored", icon: "⚽", def: 4 },
+  { key: "missedPenalty", label: "Missed penalty", icon: "❌", def: 2 },
+  { key: "halfTime", label: "Half-time whistle", icon: "⏱️", def: 7 },
+  { key: "fullTime", label: "Full-time whistle", icon: "🏁", def: 7 },
+  { key: "yellowCard", label: "Yellow card", icon: "🟨", def: 2 },
+  { key: "redCard", label: "Red card", icon: "🟥", def: 2 },
+];
+const DEFAULT_NOTIF_SOUNDS: Record<NotifEvent, number> = Object.fromEntries(
+  NOTIF_EVENTS.map((e) => [e.key, e.def]),
+) as Record<NotifEvent, number>;
 
 /* ---------------- Monetization: ad slots + info pages ----------------
    Slots are always labelled "Advertisement". With no AdSense publisher ID
@@ -3125,10 +3149,13 @@ function MatchView({
       <div className="mt-4 space-y-4 pb-4">
         {tab === "preview" ? (
           <>
-            {(match.goals.length > 0 || match.redCards.length > 0) ? (
+            {(match.goals.length > 0 || (match.yellowCards ?? []).length > 0 || match.redCards.length > 0) ? (
               <section className="rounded-2xl bg-white px-4 py-3 shadow-sm">
                 {match.goals.map((g, i) => (
                   <p key={`g${i}`} className="py-0.5 text-sm text-zinc-700">⚽ {g.minute} {g.player}{g.team ? ` (${g.team})` : ""}</p>
+                ))}
+                {(match.yellowCards ?? []).map((g, i) => (
+                  <p key={`y${i}`} className="py-0.5 text-sm font-semibold text-amber-600">🟨 {g.minute} {g.player}{g.team ? ` (${g.team})` : ""}</p>
                 ))}
                 {match.redCards.map((g, i) => (
                   <p key={`r${i}`} className="py-0.5 text-sm font-semibold text-red-600">🟥 {g.minute} {g.player}{g.team ? ` (${g.team})` : ""}</p>
@@ -3368,6 +3395,19 @@ function MatchView({
                     );
                   })}
                 </div>
+                {((match.yellowCards ?? []).length > 0 || match.redCards.length > 0) ? (
+                  <div className="border-t border-zinc-100 px-4 py-4">
+                    <p className="text-sm font-extrabold text-zinc-800">🟨🟥 Cards</p>
+                    <div className="mt-2 space-y-1">
+                      {(match.yellowCards ?? []).map((g, i) => (
+                        <p key={`sy${i}`} className="text-sm font-semibold text-amber-600">🟨 Yellow card · {g.minute} {g.player}{g.team ? ` (${g.team})` : ""}</p>
+                      ))}
+                      {match.redCards.map((g, i) => (
+                        <p key={`sr${i}`} className="text-sm font-semibold text-red-600">🟥 Red card · {g.minute} {g.player}{g.team ? ` (${g.team})` : ""}</p>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 {playerStats.length > 0 ? (
                   <div className="border-t border-zinc-100 px-4 py-4">
                     <p className="text-sm font-extrabold text-zinc-800">Player stats</p>
@@ -5036,6 +5076,8 @@ export function FootGoal() {
   const [newsletterDone, setNewsletterDone] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [visitorGoalSound, setVisitorGoalSound] = useState<number | null>(null);
+  const [notifSounds, setNotifSounds] = useState<Record<NotifEvent, number>>(DEFAULT_NOTIF_SOUNDS);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [customNews, setCustomNews] = useState<CustomNews[]>([]);
   const [announcement, setAnnouncement] = useState<Announcement>(DEFAULT_ANNOUNCEMENT);
@@ -5245,7 +5287,7 @@ export function FootGoal() {
     }
   }, []);
 
-  const prevRef = useRef<Map<string, { home: number; away: number; state: string; reds: number; detail: string; statusName: string }>>(
+  const prevRef = useRef<Map<string, { home: number; away: number; state: string; yellows: number; reds: number; detail: string; statusName: string }>>(
     new Map(),
   );
   const prevDayRef = useRef<string>("");
@@ -5255,6 +5297,8 @@ export function FootGoal() {
   soundRef.current = soundOn;
   const goalSoundRef = useRef(1);
   goalSoundRef.current = effectiveGoalSound;
+  const notifSoundsRef = useRef<Record<NotifEvent, number>>(DEFAULT_NOTIF_SOUNDS);
+  notifSoundsRef.current = notifSounds;
   const favoritesRef = useRef<string[]>([]);
   favoritesRef.current = favorites;
   const matchPageRef = useRef<Match | null>(null);
@@ -5342,6 +5386,17 @@ export function FootGoal() {
     try {
       const gs = Number(window.localStorage.getItem("footgoal-goal-sound"));
       if (GOAL_SOUNDS.some((s) => s.id === gs)) setVisitorGoalSound(gs);
+      const savedNotif = JSON.parse(window.localStorage.getItem("footgoal-notification-sounds") ?? "{}") as Partial<Record<NotifEvent, number>>;
+      setNotifSounds(() => {
+        const next = { ...DEFAULT_NOTIF_SOUNDS };
+        for (const e of NOTIF_EVENTS) {
+          const v = Number(savedNotif[e.key]);
+          if (GOAL_SOUNDS.some((x) => x.id === v)) next[e.key] = v;
+        }
+        // Carry an older single goal-sound choice into the goal event.
+        if (!savedNotif.goal && GOAL_SOUNDS.some((x) => x.id === gs)) next.goal = gs;
+        return next;
+      });
       const snd = window.localStorage.getItem("footgoal-sound");
       if (snd === "off" || (snd === null && !st.soundDefault)) setSoundOn(false);
     } catch {
@@ -5419,7 +5474,7 @@ export function FootGoal() {
     };
   }, []);
 
-  const beep = useCallback((whistleBlows = 0) => {
+  const beep = useCallback((whistleBlows = 0, event?: NotifEvent) => {
     if (!soundRef.current || !interactedRef.current) return;
     try {
       const Ctx =
@@ -5429,7 +5484,8 @@ export function FootGoal() {
       audioRef.current = audioRef.current ?? new Ctx();
       const ctx = audioRef.current;
       void ctx.resume();
-      if (whistleBlows > 0) playWhistle(ctx, whistleBlows);
+      if (event) playGoalSound(ctx, notifSoundsRef.current[event] ?? goalSoundRef.current);
+      else if (whistleBlows > 0) playWhistle(ctx, whistleBlows);
       else playGoalSound(ctx, goalSoundRef.current);
     } catch {
       /* ignore */
@@ -5437,7 +5493,7 @@ export function FootGoal() {
   }, []);
 
   const pushAlert = useCallback(
-    (kind: Alert["kind"], title: string, body: string, matchId: string, whistleBlows = 0) => {
+    (kind: Alert["kind"], title: string, body: string, matchId: string, whistleBlows = 0, event?: NotifEvent) => {
       const id = Date.now() + Math.random();
       setAlerts((prev) => [{ id, kind, title, body }, ...prev].slice(0, 4));
       window.setTimeout(() => setAlerts((prev) => prev.filter((a) => a.id !== id)), 12_000);
@@ -5446,7 +5502,7 @@ export function FootGoal() {
         () => setFlashIds((prev) => prev.filter((x) => x !== matchId)),
         12_000,
       );
-      beep(whistleBlows);
+      beep(whistleBlows, event);
       try {
         if ("Notification" in window && Notification.permission === "granted") {
           new Notification(`FOOTGOAL ${title}`, { body });
@@ -5602,12 +5658,24 @@ export function FootGoal() {
             const last = m.goals[m.goals.length - 1];
             const scorerFav = last ? isFavTeamName(favTeamsRef.current, last.team) : false;
             if (favMatch && scorerFav) {
-              pushAlert("goal", "⭐⚽ GOOAL! YOUR TEAM SCORES!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id);
+              pushAlert("goal", "⭐⚽ GOOAL! YOUR TEAM SCORES!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal");
             } else if (favMatch) {
-              pushAlert("red", "⚽ Goal against your team", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 1);
+              pushAlert("red", "⚽ Goal against your team", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal");
             } else {
-              pushAlert("goal", "⚽ GOAL!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id);
+              pushAlert("goal", "⚽ GOAL!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal");
             }
+          }
+          if (m.yellowCards.length > prev.yellows) {
+            const card = m.yellowCards[m.yellowCards.length - 1];
+            const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
+            pushAlert(
+              "yellow",
+              favMatch && cardFav ? "🟨 YELLOW CARD — YOUR TEAM!" : "🟨 YELLOW CARD!",
+              card ? `${score} · ${card.player} ${card.minute}` : score,
+              m.id,
+              0,
+              "yellowCard",
+            );
           }
           if (m.redCards.length > prev.reds) {
             const card = m.redCards[m.redCards.length - 1];
@@ -5617,7 +5685,8 @@ export function FootGoal() {
               favMatch && cardFav ? "🟥 RED CARD — YOUR TEAM!" : "🟥 RED CARD!",
               card ? `${score} · ${card.player} ${card.minute}` : score,
               m.id,
-              favMatch ? 1 : 0,
+              0,
+              "redCard",
             );
           }
           const watched =
@@ -5627,10 +5696,10 @@ export function FootGoal() {
           }
           const isHT = (d: string, n: string) => /half ?time|^HT$/i.test(d) || /HALFTIME/i.test(n);
           if (watched && m.state === "in" && isHT(m.detail, m.statusName ?? "") && !isHT(prev.detail, prev.statusName)) {
-            pushAlert("whistle", "🎺 HALF-TIME", score, m.id, 2);
+            pushAlert("whistle", "🎺 HALF-TIME", score, m.id, 0, "halfTime");
           }
           if (prev.state === "in" && m.state === "post") {
-            pushAlert("ft", favMatch ? "⭐🏁 FULL TIME — YOUR TEAM" : "🏁 FULL TIME", score, m.id, watched ? 3 : 0);
+            pushAlert("ft", favMatch ? "⭐🏁 FULL TIME — YOUR TEAM" : "🏁 FULL TIME", score, m.id, 0, "fullTime");
           }
         }
       }
@@ -5642,6 +5711,7 @@ export function FootGoal() {
             home: Number(m.home.score ?? 0),
             away: Number(m.away.score ?? 0),
             state: m.state,
+            yellows: m.yellowCards.length,
             reds: m.redCards.length,
             detail: m.detail,
             statusName: m.statusName ?? "",
@@ -5794,7 +5864,7 @@ export function FootGoal() {
             if (fired.includes(key)) continue;
             fired.push(key); changed = true;
             if (!firstSight && alive) {
-              pushAlert("red", "⭐❌ PENALTY MISSED — YOUR TEAM!", `${m.home.name} ${m.home.score ?? 0} - ${m.away.score ?? 0} ${m.away.name}${t.minute ? ` · ${t.minute}` : ""} · ${t.text.slice(0, 110)}`, m.id, 2);
+              pushAlert("red", "⭐❌ PENALTY MISSED — YOUR TEAM!", `${m.home.name} ${m.home.score ?? 0} - ${m.away.score ?? 0} ${m.away.name}${t.minute ? ` · ${t.minute}` : ""} · ${t.text.slice(0, 110)}`, m.id, 0, "missedPenalty");
             }
           }
           if (changed) { try { window.localStorage.setItem("footgoal-penalty-fired", JSON.stringify(fired.slice(-100))); } catch { /* ignore */ } }
@@ -5942,7 +6012,7 @@ export function FootGoal() {
   return (
     <div className={`min-h-dvh bg-zinc-100 font-sans text-zinc-900 ${prefs.theme === "dark" ? "fg-dark" : ""}`}>
       {prefs.theme === "dark" ? (
-        <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}`}</style>
+        <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
       ) : null}
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
         <div className="mx-auto flex max-w-7xl flex-nowrap items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
@@ -5983,12 +6053,12 @@ export function FootGoal() {
                 />
                 <button
                   type="button"
-                  onClick={() => void enableNotifications()}
+                  onClick={() => { void enableNotifications(); setNotifOpen((v) => !v); }}
                   className={`mt-2 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold ${notifPerm === "granted" ? "bg-emerald-600 text-white" : "hover:bg-emerald-50"}`}
                 >
                   <span>🔔</span>
                   <span className="flex-1">Notifications</span>
-                  <span className="text-xs font-extrabold">{notifPerm === "granted" ? "Alerts on" : "Goal alerts"}</span>
+                  <span className="text-xs font-extrabold">{notifPerm === "granted" ? "Alerts on" : "Goal alerts"} {notifOpen ? "▲" : "▼"}</span>
                 </button>
                 {authUser ? (
                   <div className="mt-1 rounded-xl px-3 py-2">
@@ -6002,7 +6072,7 @@ export function FootGoal() {
                       <button type="button" onClick={() => void signOut()} className="shrink-0 rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-bold hover:bg-zinc-200">Sign out</button>
                     </div>
                     {isGmailAdmin ? (
-                      <button type="button" onClick={() => { setMenuOpen(false); setShowAdmin(true); }} className="mt-2 w-full rounded-full bg-amber-400 px-3 py-2 text-xs font-extrabold text-emerald-950 hover:bg-amber-300">⚙️ Admin</button>
+                      <button type="button" onClick={() => { setMenuOpen(false); setShowAdmin(true); }} className="mt-2 w-full rounded-full bg-amber-400 px-3 py-2 text-sm font-black text-zinc-900 ring-1 ring-amber-600 hover:bg-amber-300">⚙️ Admin</button>
                     ) : null}
                   </div>
                 ) : (
@@ -6011,41 +6081,47 @@ export function FootGoal() {
                     Sign in
                   </button>
                 )}
-                <div className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2">
-                  <button type="button" onClick={toggleSound} aria-label={soundOn ? "Mute goal sound" : "Unmute goal sound"} className="flex items-center gap-3 text-sm font-bold">
-                    <span>{soundOn ? "🔊" : "🔇"}</span>
-                    <span>Sound {soundOn ? "on" : "off"}</span>
-                  </button>
-                  <select
-                    value={effectiveGoalSound}
-                    aria-label="Goal sound"
-                    title="Goal sound"
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setVisitorGoalSound(v);
-                      try { window.localStorage.setItem("footgoal-goal-sound", String(v)); } catch { /* ignore */ }
-                      setSoundOn(true);
-                      try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
-                      interactedRef.current = true;
-                      testGoalSound(v);
-                    }}
-                    className="ml-auto min-w-0 flex-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs font-bold text-zinc-800 focus:outline-none"
-                  >
-                    {GOAL_SOUNDS.map((gs) => (
-                      <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    aria-label="Test goal sound"
-                    title="Test goal sound"
-                    onClick={() => { setSoundOn(true); interactedRef.current = true; testGoalSound(effectiveGoalSound); }}
-                    className="shrink-0 rounded-full bg-emerald-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500"
-                  >
-                    ▶ Test
-                  </button>
+                <div className="mt-1 rounded-xl bg-zinc-50 px-3 py-2.5">
+                  {notifOpen ? (
+                    <div className="space-y-2 pt-2.5">
+                      <button type="button" onClick={toggleSound} aria-label={soundOn ? "Mute notifications" : "Unmute notifications"} className="flex w-full items-center gap-2 rounded-lg bg-zinc-100 px-2.5 py-2 text-left text-xs font-extrabold text-zinc-800">
+                        <span>{soundOn ? "🔊" : "🔇"}</span>
+                        <span>Notification sound {soundOn ? "on" : "off"} — tap to {soundOn ? "mute" : "unmute"}</span>
+                      </button>
+                      {NOTIF_EVENTS.map((ev) => (
+                        <label key={ev.key} className="flex items-center gap-2 text-xs font-bold text-zinc-800">
+                          <span className="w-32 shrink-0">{ev.icon} {ev.label}</span>
+                          <select
+                            value={notifSounds[ev.key]}
+                            aria-label={`${ev.label} notification sound`}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              setNotifSounds((prev) => {
+                                const next = { ...prev, [ev.key]: v };
+                                try { window.localStorage.setItem("footgoal-notification-sounds", JSON.stringify(next)); } catch { /* ignore */ }
+                                return next;
+                              });
+                              if (ev.key === "goal") {
+                                setVisitorGoalSound(v);
+                                try { window.localStorage.setItem("footgoal-goal-sound", String(v)); } catch { /* ignore */ }
+                              }
+                              setSoundOn(true);
+                              try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
+                              interactedRef.current = true;
+                            }}
+                            className="min-w-0 flex-1 rounded-full border border-zinc-300 bg-white px-2 py-1.5 text-xs font-bold text-zinc-900 focus:outline-none"
+                          >
+                            {GOAL_SOUNDS.map((gs) => (
+                              <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                      <p className="text-[11px] font-semibold text-zinc-500">Pick a sound for each event. Alerts play while FOOTGOAL is open.</p>
+                    </div>
+                  ) : null}
                 </div>
-                <details className="group mt-2 rounded-xl bg-amber-50 px-3 py-2.5">
+                <details className="group mt-2 rounded-xl bg-amber-100 px-3 py-2.5 ring-1 ring-amber-300">
                   <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-extrabold text-zinc-900 [&::-webkit-details-marker]:hidden">
                     <span className="min-w-0 flex-1 truncate">⭐ My Favourite Teams{favTeams.length > 0 ? ` · ${favTeams.map((f) => `${f.icon} ${f.name}`).join(" · ")}` : ""} <span className="text-xs font-bold text-zinc-400">({favTeams.length}/2)</span></span>
                     <span aria-hidden="true" className="shrink-0 text-zinc-400 transition-transform group-open:rotate-180">▼</span>
@@ -6080,7 +6156,7 @@ export function FootGoal() {
                   </div>
                 </details>
                 {installPrompt && !appInstalled ? (
-                  <button type="button" onClick={() => void installApp()} className="mt-1 flex w-full items-center gap-3 rounded-xl bg-amber-400 px-3 py-2.5 text-left text-sm font-extrabold text-emerald-950 hover:bg-amber-300">
+                  <button type="button" onClick={() => void installApp()} className="mt-1 flex w-full items-center gap-3 rounded-xl bg-amber-400 px-3 py-2.5 text-left text-sm font-black text-zinc-900 ring-1 ring-amber-600 hover:bg-amber-300">
                     <span>📲</span> Install App
                   </button>
                 ) : null}
@@ -6146,6 +6222,8 @@ export function FootGoal() {
                   ? "animate-bounce bg-emerald-600"
                   : a.kind === "red"
                     ? "bg-red-600"
+                    : a.kind === "yellow"
+                      ? "bg-amber-500 text-zinc-900"
                     : a.kind === "kickoff"
                       ? "bg-amber-500"
                       : a.kind === "whistle"
@@ -6559,7 +6637,7 @@ export function FootGoal() {
               </button>
             )}
             {isGmailAdmin ? (
-              <button type="button" onClick={() => { setMoreOpen(false); setShowAdmin(true); }} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 py-3 font-extrabold text-emerald-950 shadow-sm">
+              <button type="button" onClick={() => { setMoreOpen(false); setShowAdmin(true); }} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 py-3 font-black text-zinc-900 ring-1 ring-amber-600 shadow-sm">
                 ⚙️ Open Admin Dashboard
               </button>
             ) : null}
