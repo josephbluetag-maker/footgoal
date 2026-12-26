@@ -4,10 +4,15 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 const DESCRIPTION =
   "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every minute.";
 
-/* Supabase (optional): set VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY in
-   Cloudflare Pages env vars. Without them FOOTGOAL runs localStorage-only. */
+/* Supabase: FOOTGOAL's own project (Google sign-in + tables live there).
+   The repo .env VITE_SUPABASE_URL points at Lovable Cloud's project, so only
+   trust the env URL when it is this project; otherwise use the fallback.
+   The publishable anon key comes from VITE_SUPABASE_ANON_KEY (set in
+   Cloudflare Pages; Lovable needs the same env var for sign-in there). */
 const SB_ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-const SUPABASE_URL = (SB_ENV.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
+const SUPABASE_FALLBACK_URL = "https://jjwzefxkdggatxugxlkn.supabase.co";
+const SB_ENV_URL = (SB_ENV.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
+const SUPABASE_URL = SB_ENV_URL.includes("jjwzefxkdggatxugxlkn") ? SB_ENV_URL : SUPABASE_FALLBACK_URL;
 const SUPABASE_ANON_KEY = SB_ENV.VITE_SUPABASE_ANON_KEY ?? "";
 const SUPABASE_ON = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
