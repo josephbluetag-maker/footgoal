@@ -2622,7 +2622,7 @@ type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; st
 type TeamLineup = { team: string; id?: string; logo?: string; color?: string; altColor?: string; formation: string; coach: string; players: LineupPlayer[]; predicted?: boolean; source?: string };
 type H2HGame = { date: string; home: string; away: string; homeScore: string; awayScore: string; league: string; state: string };
 type Injury = { team: string; player: string; status: string; detail: string; id?: string; headshot?: string; age?: number };
-type CommentaryItem = { minute: string; text: string; seq: number };
+type CommentaryItem = { minute: string; text: string; seq: number; type?: string; team?: string; player?: string; x?: number; y?: number; period?: number };
 type MatchStat = { label: string; home: string; away: string; homeNum: number; awayNum: number; group: string };
 type PlayerStat = { id?: string; name: string; team: string; jersey: string; pos: string; starter: boolean; subbedIn: boolean; subbedOut: boolean; goals: number; assists: number; shots: number; onTarget: number; saves: number; conceded: number; fouls: number; fouled: number; offsides: number; yellow: number; red: number; ownGoals: number; rating: number | null };
 type KeyEvent = { minute: number; clock: string; type: string; teamId: string; team: string; x?: number; scoring: boolean };
@@ -2820,22 +2820,41 @@ function parseH2H(data: any, m: Match): H2HGame[] {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function parseCommentary(data: any): CommentaryItem[] {
+  const enrich = (e: any, minute: string, text: string, seq: number): CommentaryItem => ({
+    minute, text, seq,
+    type: String(e?.type?.text ?? e?.type?.type ?? "") || undefined,
+    team: String(e?.team?.displayName ?? "") || undefined,
+    player: String(e?.participants?.[0]?.athlete?.displayName ?? "") || undefined,
+    x: Number.isFinite(Number(e?.fieldPositionX)) && e?.fieldPositionX != null ? Number(e.fieldPositionX) : undefined,
+    y: Number.isFinite(Number(e?.fieldPositionY)) && e?.fieldPositionY != null ? Number(e.fieldPositionY) : undefined,
+    period: Number(e?.period?.number) || undefined,
+  });
   const items: CommentaryItem[] = ((data?.commentary ?? []) as any[])
-    .map((c: any, i: number) => ({
-      minute: String(c?.time?.displayValue ?? ""),
-      text: String(c?.text ?? "").trim(),
-      seq: Number(c?.sequence ?? i),
-    }))
+    .map((c: any, i: number) => enrich(c?.play ?? {}, String(c?.time?.displayValue ?? c?.play?.clock?.displayValue ?? ""), String(c?.text ?? "").trim(), Number(c?.sequence ?? i)))
     .filter((c: CommentaryItem) => c.text);
   if (items.length > 0) return items.sort((a, b) => b.seq - a.seq);
   return ((data?.keyEvents ?? []) as any[])
-    .map((e: any, i: number) => ({
-      minute: String(e?.clock?.displayValue ?? ""),
-      text: String(e?.text ?? e?.type?.text ?? "").trim(),
-      seq: i,
-    }))
+    .map((e: any, i: number) => enrich(e, String(e?.clock?.displayValue ?? ""), String(e?.text ?? e?.type?.text ?? "").trim(), i))
     .filter((c: CommentaryItem) => c.text)
     .sort((a, b) => b.seq - a.seq);
+}
+function commentaryKind(c: CommentaryItem): { label: string; icon: string; major: boolean } {
+  const t = `${c.type ?? ""} ${c.text}`.toLowerCase();
+  if (/own goal/.test(t)) return { label: "Own goal", icon: "🥅", major: true };
+  if (/penalty.*(miss|saved|wide|post|bar)|missed penalty/.test(t)) return { label: "Missed penalty", icon: "❌", major: true };
+  if (/penalty/.test(t)) return { label: "Penalty", icon: "🎯", major: true };
+  if (/goal/.test(t)) return { label: "Goal", icon: "⚽", major: true };
+  if (/red card|sent off/.test(t)) return { label: "Red card", icon: "🟥", major: true };
+  if (/yellow card/.test(t)) return { label: "Yellow card", icon: "🟨", major: true };
+  if (/substitution|replaces/.test(t)) return { label: "Substitution", icon: "🔄", major: true };
+  if (/offside/.test(t)) return { label: "Offside", icon: "🚩", major: false };
+  if (/corner/.test(t)) return { label: "Corner", icon: "⛳", major: false };
+  if (/shot|attempt|header|saved|chance/.test(t)) return { label: "Chance", icon: "🎯", major: false };
+  if (/foul|free kick/.test(t)) return { label: "Foul", icon: "✋", major: false };
+  if (/kickoff|first half begins|second half begins/.test(t)) return { label: "Kickoff", icon: "▶️", major: false };
+  if (/half time|halftime/.test(t)) return { label: "Half-time", icon: "⏱️", major: true };
+  if (/full time|match ends|second half ends/.test(t)) return { label: "Full-time", icon: "🏁", major: true };
+  return { label: c.type || "Update", icon: "•", major: false };
 }
 function parseMatchStats(data: any, m: Match): MatchStat[] {
   const teams: any[] = data?.boxscore?.teams ?? [];
@@ -3311,7 +3330,7 @@ function MatchView({
   // Real player photos: ESPN publishes headshots for only ~1-2 players
   // per squad, so batch-fetch Wikipedia page thumbnails for everyone in
   // the lineups/injuries (one API call, CORS via origin=*).
-  const picNames = [...lineups, ...predicted].flatMap((t) => t.players.map((p) => p.name)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name));
+  const picNames = [...lineups, ...predicted].flatMap((t) => t.players.map((p) => p.name)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name), commentary.map((c) => c.player ?? "").filter(Boolean));
   const picKey = [...new Set(picNames)].sort().join("|");
   useEffect(() => {
     const names = picKey ? picKey.split("|").filter((n) => n && !wikiPics[normTeam(n)]) : [];
@@ -4029,19 +4048,87 @@ function MatchView({
           </>
         ) : null}
 
-        {tab === "commentary" ? (
+        {tab === "commentary" ? (() => {
+          const latest = commentary[0];
+          const kind = latest ? commentaryKind(latest) : null;
+          const isHomeEvent = latest?.team ? normTeam(latest.team) === normTeam(match.home.name) : true;
+          const hasFeedPos = latest?.x !== undefined && latest?.y !== undefined;
+          const zone = (() => {
+            if (!latest || !kind) return { x: 50, y: 50 };
+            if (hasFeedPos) return { x: Math.min(96, Math.max(4, latest.x ?? 50)), y: Math.min(92, Math.max(8, latest.y ?? 50)) };
+            const att = isHomeEvent ? 88 : 12;
+            const def = isHomeEvent ? 12 : 88;
+            if (/Goal|Penalty|Chance/.test(kind.label)) return { x: att, y: 50 };
+            if (kind.label === "Corner") return { x: isHomeEvent ? 96 : 4, y: 10 };
+            if (kind.label === "Offside") return { x: isHomeEvent ? 78 : 22, y: 42 };
+            if (kind.label === "Substitution") return { x: 50, y: 94 };
+            if (/card|Foul/.test(kind.label)) return { x: 50, y: 50 };
+            void def;
+            return { x: 50, y: 50 };
+          })();
+          const state = liveScore?.state ?? match.state;
+          const period = match.period ?? latest?.period;
+          const halfLabel = state === "post" ? "FT" : /half ?time|^HT$/i.test(match.detail ?? "") ? "HT" : period === 2 ? "2nd" : period && period > 2 ? `ET${period - 2}` : "1st";
+          const playerOf = (c: CommentaryItem) => c.player || displayLineups.flatMap((t) => t.players).find((pl) => c.text.includes(pl.name))?.name || "";
+          const teamOf = (c: CommentaryItem) => c.team || (normTeam(c.text).includes(normTeam(match.home.name)) ? match.home.name : normTeam(c.text).includes(normTeam(match.away.name)) ? match.away.name : "");
+          return (
+          <>
+          <section className="overflow-hidden rounded-2xl shadow-sm">
+            <div className="relative h-64 overflow-hidden bg-emerald-700 sm:h-72" style={{ backgroundImage: "repeating-linear-gradient(90deg, rgba(255,255,255,0.07) 0 56px, rgba(0,0,0,0.05) 56px 112px)" }}>
+              {possession ? <>
+                <span className="absolute inset-y-0 left-0 opacity-25" style={{ width: `${possession.homeNum}%`, backgroundColor: `#${homeColor}` }} />
+                <span className="absolute inset-y-0 right-0 opacity-25" style={{ width: `${possession.awayNum}%`, backgroundColor: `#${awayColor}` }} />
+              </> : null}
+              <span className="absolute inset-3 rounded-sm border-2 border-white/70" />
+              <span className="absolute inset-y-3 left-1/2 w-0.5 -translate-x-1/2 bg-white/70" />
+              <span className="absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/70" />
+              <span className="absolute top-1/2 left-3 h-32 w-14 -translate-y-1/2 border-2 border-l-0 border-white/70" />
+              <span className="absolute top-1/2 right-3 h-32 w-14 -translate-y-1/2 border-2 border-r-0 border-white/70" />
+              <span className="absolute top-1/2 left-3 h-16 w-6 -translate-y-1/2 border-2 border-l-0 border-white/70" />
+              <span className="absolute top-1/2 right-3 h-16 w-6 -translate-y-1/2 border-2 border-r-0 border-white/70" />
+              <span className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-sm font-black text-white tabular-nums">
+                {halfLabel} | {state === "in" ? <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /> : state === "post" ? "Full time" : `${fmtTime(match.date)} WAT`}
+              </span>
+              <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-xs font-extrabold text-white"><TeamLogo team={match.home} size={18} /> {match.home.name}{possession ? ` ${possession.home}` : ""}</span>
+              <span className="absolute right-3 bottom-3 flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-xs font-extrabold text-white">{possession ? `${possession.away} ` : ""}{match.away.name} <TeamLogo team={match.away} size={18} /></span>
+              {latest && kind ? (
+                <span className="absolute z-10 -translate-x-1/2 -translate-y-1/2" style={{ left: `${zone.x}%`, top: `${zone.y}%` }}>
+                  <span className="block h-4 w-4 animate-pulse rounded-full border-2 border-white bg-amber-400 shadow" />
+                  <span className={`absolute top-5 w-44 rounded-xl bg-black/75 px-2.5 py-1.5 text-xs font-bold text-white shadow ${zone.x > 62 ? "right-0 text-right" : zone.x < 38 ? "left-0" : "left-1/2 -translate-x-1/2 text-center"}`}>
+                    {kind.icon} {kind.label}{latest.minute ? ` · ${latest.minute}` : ""}{playerOf(latest) ? <span className="block truncate font-extrabold">{playerOf(latest)}</span> : null}
+                  </span>
+                </span>
+              ) : <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/55 px-3 py-1.5 text-sm font-bold text-white">{state === "pre" ? "Pitch ready — commentary starts at kickoff" : "Waiting for the first event…"}</span>}
+            </div>
+            <p className="bg-emerald-950 px-4 py-2 text-center text-[11px] font-bold text-emerald-100">
+              {possession ? `Possession shading: ${match.home.name} ${possession.home} · ${match.away.name} ${possession.away} · ` : ""}{latest ? hasFeedPos ? "Latest event position from the data feed" : "Latest event position approximate" : "Live pitch"}
+            </p>
+          </section>
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
               🎙️ Live commentary
-              {(liveScore?.state ?? match.state) === "in" ? <span className="ml-2 text-red-600">● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /></span> : null}
+              {state === "in" ? <span className="ml-2 text-red-600">● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /></span> : null}
             </p>
             {commentary.length > 0 ? (
-              commentary.map((c, i) => (
-                <div key={`${c.seq}-${i}`} className="flex gap-3 border-t border-zinc-50 px-4 py-2.5 first:border-t-0">
-                  <span className="w-12 shrink-0 text-right text-sm font-extrabold text-emerald-700 tabular-nums">{c.minute || "—"}</span>
-                  <p className="min-w-0 text-sm leading-relaxed text-zinc-700">{c.text}</p>
-                </div>
-              ))
+              <div className="space-y-2.5 p-3">
+              {commentary.map((c, i) => {
+                const k = commentaryKind(c);
+                const player = playerOf(c);
+                const team = teamOf(c);
+                const crest = normTeam(team) === normTeam(match.home.name) ? match.home : normTeam(team) === normTeam(match.away.name) ? match.away : null;
+                return (
+                <article key={`${c.seq}-${i}`} className={`rounded-2xl border p-3 ${k.major ? "border-emerald-200 bg-emerald-50/70" : "border-zinc-100 bg-zinc-50/60"}`}>
+                  <div className="flex items-center gap-2.5">
+                    <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-black text-white tabular-nums">{c.minute || "—"}</span>
+                    <p className="min-w-0 flex-1 truncate text-sm font-extrabold text-zinc-800">{k.icon} {k.label}{player ? ` · ${player}` : ""}</p>
+                    {player ? playerPic(player, team, 36) : crest ? <TeamLogo team={crest} size={30} /> : null}
+                  </div>
+                  {(crest || team) ? <p className="mt-2 flex items-center gap-1.5 text-xs font-bold text-zinc-500">{crest ? <TeamLogo team={crest} size={18} /> : null}{team}</p> : null}
+                  <p className="mt-1.5 text-sm leading-relaxed text-zinc-700">{c.text}</p>
+                </article>
+                );
+              })}
+              </div>
             ) : (
               <p className="px-4 py-10 text-center text-sm text-zinc-400">
                 {match.state === "pre"
@@ -4052,7 +4139,9 @@ function MatchView({
               </p>
             )}
           </section>
-        ) : null}
+          </>
+          );
+        })() : null}
 
         {tab === "stats" ? (
           matchStats.length > 0 ? (
