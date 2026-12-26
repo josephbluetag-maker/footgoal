@@ -75,6 +75,8 @@ type Article = {
   image?: string;
   published: string;
   url: string;
+  source?: string;
+  category?: string;
 };
 type LeagueTab =
   | "overview"
@@ -499,21 +501,21 @@ function NewsList({ articles, featured = false }: { articles: Article[]; feature
   return (
     <div>
       {featured ? (
-        <a href={first.url || "#"} target="_blank" rel="noreferrer" className="block">
+        <a href={first.url || undefined} target={first.url ? "_blank" : undefined} rel="noreferrer" className="block">
           {first.image ? (
             <img src={first.image} alt="" className="h-44 w-full object-cover" loading="lazy" />
           ) : null}
           <div className="px-4 py-3">
             <p className="font-extrabold leading-snug text-zinc-900">{first.headline}</p>
-            <p className="mt-1 text-xs text-zinc-400">ESPN · {timeAgo(first.published)}</p>
+            <p className="mt-1 text-xs text-zinc-400">{first.source ?? "ESPN"}{first.category ? ` · ${first.category}` : ""} · {timeAgo(first.published)}</p>
           </div>
         </a>
       ) : null}
       {shown.map((a) => (
         <a
           key={a.id}
-          href={a.url || "#"}
-          target="_blank"
+          href={a.url || undefined}
+          target={a.url ? "_blank" : undefined}
           rel="noreferrer"
           className="flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
         >
@@ -524,7 +526,7 @@ function NewsList({ articles, featured = false }: { articles: Article[]; feature
           )}
           <span className="min-w-0">
             <span className="block text-sm font-bold leading-snug text-zinc-800">{a.headline}</span>
-            <span className="mt-1 block text-xs text-zinc-400">ESPN · {timeAgo(a.published)}</span>
+            <span className="mt-1 block text-xs text-zinc-400">{a.source ?? "ESPN"}{a.category ? ` · ${a.category}` : ""} · {timeAgo(a.published)}</span>
           </span>
         </a>
       ))}
@@ -898,6 +900,586 @@ function LeagueView({
   );
 }
 
+/* ---------------- FOOTGOAL Admin (local, same-device) ----------------
+   Honest limits: FOOTGOAL has no server backend yet. Admin data below is
+   stored in this browser's localStorage only, on this device. It does not
+   sync to other devices or visitors until a real backend (e.g. Supabase)
+   is connected. The password gate is a simple on-device lock, not server
+   security. */
+const ADMIN_DEFAULT_HASH = "4a7e7c76"; // hash of default password "footgoal-admin"
+const KEY_CUSTOM_NEWS = "footgoal_custom_news";
+const KEY_ANNOUNCEMENT = "footgoal_announcement";
+const KEY_SETTINGS = "footgoal_settings";
+const KEY_SUBSCRIBERS = "footgoal_newsletter_subscribers";
+const KEY_PW_HASH = "footgoal_admin_password_hash";
+
+type CustomNews = {
+  id: string;
+  title: string;
+  image: string;
+  excerpt: string;
+  url: string;
+  category: string;
+  createdAt: string;
+};
+type Announcement = { text: string; on: boolean; color: string };
+type SiteSettings = {
+  refreshSeconds: number;
+  soundDefault: boolean;
+  disabledLeagues: string[];
+};
+const DEFAULT_SETTINGS: SiteSettings = { refreshSeconds: 10, soundDefault: true, disabledLeagues: [] };
+const DEFAULT_ANNOUNCEMENT: Announcement = { text: "", on: false, color: "#b45309" };
+
+function hashPassword(s: string): string {
+  let x = 5381;
+  for (let i = 0; i < s.length; i++) x = ((x * 33) + s.charCodeAt(i)) >>> 0;
+  return x.toString(16).padStart(8, "0");
+}
+function lsGet<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function lsSet(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* ignore */
+  }
+}
+function loadSubscribers(): string[] {
+  const list = lsGet<string[]>(KEY_SUBSCRIBERS, []);
+  try {
+    const legacy = window.localStorage.getItem("footgoal-newsletter");
+    if (legacy && legacy.includes("@") && !list.includes(legacy)) return [legacy, ...list];
+  } catch {
+    /* ignore */
+  }
+  return Array.isArray(list) ? list : [];
+}
+function downloadFile(name: string, content: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function AdminView({
+  onClose,
+  matchCount,
+  liveCount,
+  favoritesCount,
+  customNews,
+  onCustomNews,
+  announcement,
+  onAnnouncement,
+  settings,
+  onSettings,
+}: {
+  onClose: () => void;
+  matchCount: number;
+  liveCount: number;
+  favoritesCount: number;
+  customNews: CustomNews[];
+  onCustomNews: (n: CustomNews[]) => void;
+  announcement: Announcement;
+  onAnnouncement: (a: Announcement) => void;
+  settings: SiteSettings;
+  onSettings: (s: SiteSettings) => void;
+}) {
+  const [authed, setAuthed] = useState(false);
+  const [pw, setPw] = useState("");
+  const [pwError, setPwError] = useState("");
+  const [tab, setTab] = useState<"overview" | "news" | "banner" | "settings" | "newsletter" | "backup">("overview");
+  const [subscribers, setSubscribers] = useState<string[]>([]);
+  const [notice, setNotice] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState({ title: "", image: "", excerpt: "", url: "", category: "FOOTGOAL" });
+  const [pwForm, setPwForm] = useState({ current: "", next: "", confirm: "" });
+  const pwChanged = (() => {
+    try {
+      return Boolean(window.localStorage.getItem(KEY_PW_HASH));
+    } catch {
+      return false;
+    }
+  })();
+
+  useEffect(() => {
+    try {
+      setAuthed(window.sessionStorage.getItem("footgoal_admin_session") === "1");
+    } catch {
+      /* ignore */
+    }
+    setSubscribers(loadSubscribers());
+  }, []);
+
+  const storedHash = () => {
+    try {
+      return window.localStorage.getItem(KEY_PW_HASH) || ADMIN_DEFAULT_HASH;
+    } catch {
+      return ADMIN_DEFAULT_HASH;
+    }
+  };
+  const login = () => {
+    if (hashPassword(pw) === storedHash()) {
+      try {
+        window.sessionStorage.setItem("footgoal_admin_session", "1");
+      } catch {
+        /* ignore */
+      }
+      setAuthed(true);
+      setPw("");
+      setPwError("");
+      setSubscribers(loadSubscribers());
+    } else {
+      setPwError("Wrong password. Try again.");
+    }
+  };
+  const logout = () => {
+    try {
+      window.sessionStorage.removeItem("footgoal_admin_session");
+    } catch {
+      /* ignore */
+    }
+    setAuthed(false);
+  };
+
+  const saveNews = () => {
+    if (!form.title.trim()) {
+      setNotice("News title is required.");
+      return;
+    }
+    if (editingId) {
+      onCustomNews(customNews.map((n) => (n.id === editingId ? { ...n, ...form, title: form.title.trim() } : n)));
+      setNotice("News updated. It shows first in the homepage News column on this device.");
+    } else {
+      onCustomNews([
+        { id: `fg-${Date.now()}`, ...form, title: form.title.trim(), createdAt: new Date().toISOString() },
+        ...customNews,
+      ]);
+      setNotice("News published. It shows first in the homepage News column on this device.");
+    }
+    setForm({ title: "", image: "", excerpt: "", url: "", category: "FOOTGOAL" });
+    setEditingId(null);
+  };
+
+  const saveSubscribers = (list: string[]) => {
+    setSubscribers(list);
+    lsSet(KEY_SUBSCRIBERS, list);
+  };
+
+  const exportBackup = () => {
+    downloadFile(
+      `footgoal-admin-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(
+        {
+          app: "FOOTGOAL",
+          exportedAt: new Date().toISOString(),
+          customNews,
+          announcement,
+          settings,
+          subscribers,
+          passwordHash: storedHash(),
+        },
+        null,
+        2,
+      ),
+      "application/json",
+    );
+    setNotice("Backup downloaded. Keep it safe — it contains your admin password hash.");
+  };
+  const importBackup = (file: File) => {
+    file
+      .text()
+      .then((text) => {
+        const data = JSON.parse(text) as Record<string, unknown>;
+        if (Array.isArray(data.customNews)) onCustomNews(data.customNews as CustomNews[]);
+        if (data.announcement && typeof data.announcement === "object")
+          onAnnouncement({ ...DEFAULT_ANNOUNCEMENT, ...(data.announcement as Announcement) });
+        if (data.settings && typeof data.settings === "object")
+          onSettings({ ...DEFAULT_SETTINGS, ...(data.settings as SiteSettings) });
+        if (Array.isArray(data.subscribers)) saveSubscribers(data.subscribers as string[]);
+        if (typeof data.passwordHash === "string" && data.passwordHash) {
+          try {
+            window.localStorage.setItem(KEY_PW_HASH, data.passwordHash);
+          } catch {
+            /* ignore */
+          }
+        }
+        setNotice("Backup imported on this device.");
+      })
+      .catch(() => setNotice("That file could not be read as a FOOTGOAL backup."));
+  };
+
+  const inputCls =
+    "w-full rounded-xl border border-zinc-200 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none";
+  const cardCls = "rounded-2xl bg-white p-5 shadow-sm";
+
+  if (!authed) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-14">
+        <div className={cardCls}>
+          <p className="text-3xl">🔐</p>
+          <h1 className="mt-2 text-2xl font-extrabold text-zinc-900">FOOTGOAL Admin</h1>
+          <p className="mt-2 text-sm leading-relaxed text-zinc-500">
+            Enter the admin password to manage news, announcement, settings and newsletter on this
+            device.
+          </p>
+          {!pwChanged ? (
+            <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-800">
+              First time? Default password is <span className="font-extrabold">footgoal-admin</span>.
+              Please change it in Settings after you log in.
+            </p>
+          ) : null}
+          <input
+            type="password"
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") login();
+            }}
+            placeholder="Admin password"
+            className={`${inputCls} mt-4`}
+            autoFocus
+          />
+          {pwError ? <p className="mt-2 text-sm font-semibold text-red-600">{pwError}</p> : null}
+          <button
+            type="button"
+            onClick={login}
+            className="mt-4 w-full rounded-full bg-[#0a3d2a] py-3 font-extrabold text-white hover:bg-emerald-800"
+          >
+            Log in
+          </button>
+          <button type="button" onClick={onClose} className="mt-3 w-full text-sm font-bold text-emerald-700 hover:underline">
+            ← Back to FOOTGOAL
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const TABS = [
+    ["overview", "Overview"],
+    ["news", "News manager"],
+    ["banner", "Announcement"],
+    ["settings", "Settings"],
+    ["newsletter", "Newsletter"],
+    ["backup", "Backup"],
+  ] as const;
+  const enabledCount = LEAGUES.length - settings.disabledLeagues.length;
+
+  return (
+    <div className="mx-auto max-w-6xl px-3 py-5 sm:px-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-extrabold text-zinc-900 sm:text-3xl">⚙️ FOOTGOAL Admin Dashboard</h1>
+          <p className="text-sm text-zinc-500">Powered by JOETECH SOLUTIONS</p>
+        </div>
+        <button type="button" onClick={onClose} className="rounded-full bg-white px-4 py-2 text-sm font-bold text-emerald-800 shadow-sm hover:bg-emerald-50">
+          View site
+        </button>
+        <button type="button" onClick={logout} className="rounded-full bg-zinc-900 px-4 py-2 text-sm font-bold text-white hover:bg-zinc-700">
+          Log out
+        </button>
+      </div>
+
+      <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-relaxed font-semibold text-amber-900">
+        ⚠️ Honest note: FOOTGOAL has no server backend yet, so admin changes are saved in this
+        browser on this device only. They do not yet sync to other devices or visitors. When a real
+        backend (like Supabase) is connected, this dashboard can save for everybody.
+      </p>
+      {notice ? (
+        <p className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">{notice}</p>
+      ) : null}
+
+      <nav className="mt-4 flex gap-2 overflow-x-auto pb-1">
+        {TABS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => {
+              setTab(key);
+              setSubscribers(loadSubscribers());
+            }}
+            className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold shadow-sm ${
+              tab === key ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-600 hover:bg-emerald-50"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="mt-4">
+        {tab === "overview" ? (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              ["🏆 Leagues showing", `${enabledCount} of ${LEAGUES.length}`],
+              ["⚽ Matches loaded (selected day)", String(matchCount)],
+              ["🔴 Live now", String(liveCount)],
+              ["📰 Your FOOTGOAL news", String(customNews.length)],
+              ["✉️ Newsletter subscribers (this device)", String(subscribers.length)],
+              ["★ Favorite matches (this device)", String(favoritesCount)],
+            ].map(([label, value]) => (
+              <div key={label} className={cardCls}>
+                <p className="text-sm font-bold text-zinc-400">{label}</p>
+                <p className="mt-1 text-3xl font-extrabold text-zinc-900">{value}</p>
+              </div>
+            ))}
+            <div className={`${cardCls} sm:col-span-2 lg:col-span-3`}>
+              <p className="font-extrabold text-zinc-800">Quick actions</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => setTab("news")} className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white">+ Add news</button>
+                <button type="button" onClick={() => setTab("banner")} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Announcement banner</button>
+                <button type="button" onClick={() => setTab("settings")} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Site settings</button>
+                <button type="button" onClick={exportBackup} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Download backup</button>
+              </div>
+            </div>
+          </div>
+        ) : tab === "news" ? (
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className={cardCls}>
+              <p className="font-extrabold text-zinc-800">{editingId ? "Edit news" : "Add your own FOOTGOAL news"}</p>
+              <p className="mt-1 text-xs text-zinc-400">Your news appears first in the homepage News column, marked FOOTGOAL.</p>
+              <div className="mt-3 space-y-3">
+                <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Headline *" className={inputCls} />
+                <input value={form.image} onChange={(e) => setForm({ ...form, image: e.target.value })} placeholder="Image URL (optional)" className={inputCls} />
+                <textarea value={form.excerpt} onChange={(e) => setForm({ ...form, excerpt: e.target.value })} placeholder="Short excerpt (optional)" rows={3} className={inputCls} />
+                <input value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="Link URL (optional)" className={inputCls} />
+                <input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Category e.g. Transfers, NPFL" className={inputCls} />
+                <div className="flex gap-2">
+                  <button type="button" onClick={saveNews} className="rounded-full bg-emerald-600 px-5 py-2.5 font-extrabold text-white hover:bg-emerald-700">
+                    {editingId ? "Save changes" : "Publish news"}
+                  </button>
+                  {editingId ? (
+                    <button type="button" onClick={() => { setEditingId(null); setForm({ title: "", image: "", excerpt: "", url: "", category: "FOOTGOAL" }); }} className="rounded-full bg-zinc-100 px-5 py-2.5 font-bold text-zinc-700">
+                      Cancel
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+            <div className={`${cardCls} !p-0 overflow-hidden`}>
+              <p className="border-b border-zinc-100 bg-zinc-50 px-5 py-3 font-extrabold text-zinc-800">
+                Your news ({customNews.length})
+              </p>
+              {customNews.length === 0 ? (
+                <p className="px-5 py-8 text-center text-sm text-zinc-400">No FOOTGOAL news yet. Add your first headline.</p>
+              ) : (
+                customNews.map((n) => (
+                  <div key={n.id} className="flex gap-3 border-b border-zinc-50 px-5 py-3 last:border-b-0">
+                    {n.image ? <img src={n.image} alt="" className="h-14 w-[72px] shrink-0 rounded-lg object-cover" loading="lazy" /> : null}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-zinc-800">{n.title}</p>
+                      <p className="text-xs text-zinc-400">{n.category || "FOOTGOAL"} · {timeAgo(n.createdAt)}</p>
+                      <div className="mt-1.5 flex gap-3 text-xs font-bold">
+                        <button type="button" className="text-emerald-700 hover:underline" onClick={() => { setEditingId(n.id); setForm({ title: n.title, image: n.image, excerpt: n.excerpt, url: n.url, category: n.category }); }}>
+                          Edit
+                        </button>
+                        <button type="button" className="text-red-600 hover:underline" onClick={() => { onCustomNews(customNews.filter((x) => x.id !== n.id)); setNotice("News deleted."); }}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : tab === "banner" ? (
+          <div className={cardCls}>
+            <p className="font-extrabold text-zinc-800">Announcement banner</p>
+            <p className="mt-1 text-xs text-zinc-400">Shows under the header on the homepage when switched on (this device).</p>
+            <textarea
+              value={announcement.text}
+              onChange={(e) => onAnnouncement({ ...announcement, text: e.target.value })}
+              placeholder="e.g. 🔥 Big match tonight 9pm — follow live on FOOTGOAL!"
+              rows={2}
+              className={`${inputCls} mt-3`}
+            />
+            <div className="mt-3 flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-sm font-bold text-zinc-700">
+                <input type="checkbox" checked={announcement.on} onChange={(e) => onAnnouncement({ ...announcement, on: e.target.checked })} className="h-5 w-5 accent-emerald-600" />
+                Banner ON
+              </label>
+              <label className="flex items-center gap-2 text-sm font-bold text-zinc-700">
+                Color
+                <input type="color" value={announcement.color} onChange={(e) => onAnnouncement({ ...announcement, color: e.target.value })} className="h-9 w-14 cursor-pointer rounded border border-zinc-200" />
+              </label>
+            </div>
+            {announcement.text ? (
+              <p className="mt-4 rounded-xl px-4 py-3 text-center text-sm font-extrabold text-white" style={{ backgroundColor: announcement.color }}>
+                {announcement.text}
+              </p>
+            ) : null}
+          </div>
+        ) : tab === "settings" ? (
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className={cardCls}>
+              <p className="font-extrabold text-zinc-800">Site settings</p>
+              <label className="mt-4 block text-sm font-bold text-zinc-700">
+                Live refresh (when a match is live)
+                <select
+                  value={settings.refreshSeconds}
+                  onChange={(e) => onSettings({ ...settings, refreshSeconds: Number(e.target.value) })}
+                  className={`${inputCls} mt-1.5`}
+                >
+                  {[5, 10, 20, 30].map((s) => (
+                    <option key={s} value={s}>{s} seconds</option>
+                  ))}
+                </select>
+              </label>
+              <label className="mt-4 flex items-center gap-2 text-sm font-bold text-zinc-700">
+                <input
+                  type="checkbox"
+                  checked={settings.soundDefault}
+                  onChange={(e) => onSettings({ ...settings, soundDefault: e.target.checked })}
+                  className="h-5 w-5 accent-emerald-600"
+                />
+                Goal sound ON by default
+              </label>
+              <p className="mt-5 text-sm font-extrabold text-zinc-800">Leagues on homepage</p>
+              <div className="mt-2 space-y-1.5">
+                {LEAGUES.map((l) => {
+                  const enabled = !settings.disabledLeagues.includes(l.code);
+                  return (
+                    <label key={l.code} className="flex items-center gap-2.5 rounded-xl bg-zinc-50 px-3.5 py-2 text-sm font-semibold text-zinc-700">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={(e) => {
+                          if (!e.target.checked && enabledCount <= 1) {
+                            setNotice("Keep at least one league on.");
+                            return;
+                          }
+                          onSettings({
+                            ...settings,
+                            disabledLeagues: e.target.checked
+                              ? settings.disabledLeagues.filter((c) => c !== l.code)
+                              : [...settings.disabledLeagues, l.code],
+                          });
+                        }}
+                        className="h-5 w-5 accent-emerald-600"
+                      />
+                      <span>{l.flag} {l.name}</span>
+                      <span className="text-xs font-normal text-zinc-400">{l.country}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <div className={cardCls}>
+              <p className="font-extrabold text-zinc-800">Change admin password</p>
+              {!pwChanged ? (
+                <p className="mt-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-800">
+                  You are still using the default password. Change it now.
+                </p>
+              ) : null}
+              <div className="mt-3 space-y-3">
+                <input type="password" value={pwForm.current} onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })} placeholder="Current password" className={inputCls} />
+                <input type="password" value={pwForm.next} onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })} placeholder="New password (min 6 characters)" className={inputCls} />
+                <input type="password" value={pwForm.confirm} onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })} placeholder="Repeat new password" className={inputCls} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hashPassword(pwForm.current) !== storedHash()) setNotice("Current password is wrong.");
+                    else if (pwForm.next.length < 6) setNotice("New password must be at least 6 characters.");
+                    else if (pwForm.next !== pwForm.confirm) setNotice("New passwords do not match.");
+                    else {
+                      try {
+                        window.localStorage.setItem(KEY_PW_HASH, hashPassword(pwForm.next));
+                      } catch {
+                        /* ignore */
+                      }
+                      setPwForm({ current: "", next: "", confirm: "" });
+                      setNotice("Admin password changed on this device. Keep it safe — there is no email reset yet.");
+                    }
+                  }}
+                  className="rounded-full bg-[#0a3d2a] px-5 py-2.5 font-extrabold text-white hover:bg-emerald-800"
+                >
+                  Change password
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : tab === "newsletter" ? (
+          <div className={`${cardCls} !p-0 overflow-hidden`}>
+            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50 px-5 py-3">
+              <p className="flex-1 font-extrabold text-zinc-800">Newsletter subscribers ({subscribers.length})</p>
+              <button
+                type="button"
+                className="rounded-full bg-zinc-900 px-4 py-1.5 text-xs font-bold text-white"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(subscribers.join("\n")).then(
+                    () => setNotice("All emails copied."),
+                    () => setNotice("Copy failed on this browser."),
+                  );
+                }}
+              >
+                Copy all
+              </button>
+              <button
+                type="button"
+                className="rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white"
+                onClick={() => downloadFile("footgoal-newsletter.csv", `email\n${subscribers.join("\n")}`, "text/csv")}
+              >
+                Export CSV
+              </button>
+            </div>
+            <p className="px-5 pt-3 text-xs text-zinc-400">
+              These are sign-ups saved on this device from the footer newsletter form.
+            </p>
+            {subscribers.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-zinc-400">No subscribers yet on this device.</p>
+            ) : (
+              subscribers.map((email) => (
+                <div key={email} className="flex items-center gap-3 border-b border-zinc-50 px-5 py-2.5 text-sm last:border-b-0">
+                  <span className="min-w-0 flex-1 truncate font-medium text-zinc-700">{email}</span>
+                  <button type="button" className="text-xs font-bold text-red-600 hover:underline" onClick={() => saveSubscribers(subscribers.filter((x) => x !== email))}>
+                    Delete
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+          <div className={cardCls}>
+            <p className="font-extrabold text-zinc-800">Backup &amp; restore</p>
+            <p className="mt-1 text-sm leading-relaxed text-zinc-500">
+              Download all admin data (your news, announcement, settings, newsletter list and password
+              hash) as one JSON file. Import it on another device to carry your setup over.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" onClick={exportBackup} className="rounded-full bg-emerald-600 px-5 py-2.5 font-extrabold text-white hover:bg-emerald-700">
+                ⬇ Export backup JSON
+              </button>
+              <label className="cursor-pointer rounded-full bg-zinc-100 px-5 py-2.5 font-bold text-zinc-700 hover:bg-zinc-200">
+                ⬆ Import backup
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) importBackup(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function FootGoal() {
   const [today] = useState<Date>(() => new Date());
   const [day, setDay] = useState<Date>(() => new Date());
@@ -920,6 +1502,14 @@ function FootGoal() {
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterDone, setNewsletterDone] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [customNews, setCustomNews] = useState<CustomNews[]>([]);
+  const [announcement, setAnnouncement] = useState<Announcement>(DEFAULT_ANNOUNCEMENT);
+  const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SETTINGS);
+  const enabledLeagues = useMemo(
+    () => LEAGUES.filter((l) => !settings.disabledLeagues.includes(l.code)),
+    [settings.disabledLeagues],
+  );
   const [notifPerm, setNotifPerm] = useState<string>("default");
   const prevRef = useRef<Map<string, { home: number; away: number; state: string; reds: number }>>(
     new Map(),
@@ -929,6 +1519,57 @@ function FootGoal() {
   const audioRef = useRef<AudioContext | null>(null);
   const soundRef = useRef(true);
   soundRef.current = soundOn;
+
+  useEffect(() => {
+    const cn = lsGet<CustomNews[]>(KEY_CUSTOM_NEWS, []);
+    if (Array.isArray(cn)) setCustomNews(cn);
+    setAnnouncement({ ...DEFAULT_ANNOUNCEMENT, ...lsGet(KEY_ANNOUNCEMENT, DEFAULT_ANNOUNCEMENT) });
+    const st = { ...DEFAULT_SETTINGS, ...lsGet(KEY_SETTINGS, DEFAULT_SETTINGS) };
+    setSettings(st);
+    try {
+      const snd = window.localStorage.getItem("footgoal-sound");
+      if (snd === "off" || (snd === null && !st.soundDefault)) setSoundOn(false);
+    } catch {
+      /* ignore */
+    }
+    const checkHash = () => setShowAdmin(window.location.hash === "#admin");
+    checkHash();
+    window.addEventListener("hashchange", checkHash);
+    return () => window.removeEventListener("hashchange", checkHash);
+  }, []);
+
+  const openAdmin = useCallback(() => {
+    window.location.hash = "admin";
+    setShowAdmin(true);
+    window.scrollTo({ top: 0 });
+  }, []);
+  const closeAdmin = useCallback(() => {
+    setShowAdmin(false);
+    try {
+      window.history.pushState(null, "", window.location.pathname + window.location.search);
+    } catch {
+      window.location.hash = "";
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+  const updateCustomNews = useCallback((n: CustomNews[]) => {
+    setCustomNews(n);
+    lsSet(KEY_CUSTOM_NEWS, n);
+  }, []);
+  const updateAnnouncement = useCallback((a: Announcement) => {
+    setAnnouncement(a);
+    lsSet(KEY_ANNOUNCEMENT, a);
+  }, []);
+  const updateSettings = useCallback((st: SiteSettings) => {
+    setSettings(st);
+    lsSet(KEY_SETTINGS, st);
+    setSoundOn(st.soundDefault);
+    try {
+      window.localStorage.setItem("footgoal-sound", st.soundDefault ? "on" : "off");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -1041,7 +1682,7 @@ function FootGoal() {
 
   const load = useCallback(async () => {
     const results = await Promise.allSettled(
-      LEAGUES.map(async (l) => {
+      enabledLeagues.map(async (l) => {
         const res = await fetch(
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${l.code}/scoreboard?dates=${ymd(day)}`,
         );
@@ -1061,7 +1702,7 @@ function FootGoal() {
       setError("Could not load scores. Check your connection and try again.");
     } else {
       const dayKey = ymd(day);
-      const fresh = LEAGUES.flatMap((l) => next[l.code] ?? []);
+      const fresh = enabledLeagues.flatMap((l) => next[l.code] ?? []);
       if (prevDayRef.current === dayKey && prevRef.current.size > 0) {
         for (const m of fresh) {
           const prev = prevRef.current.get(m.id);
@@ -1109,17 +1750,17 @@ function FootGoal() {
       setUpdated(fmtTime(new Date().toISOString()));
     }
     setLoading(false);
-  }, [day, pushAlert]);
+  }, [day, pushAlert, enabledLeagues]);
 
-  const anyLive = LEAGUES.some((l) => (byLeague[l.code] ?? []).some((m) => m.state === "in"));
+  const anyLive = enabledLeagues.some((l) => (byLeague[l.code] ?? []).some((m) => m.state === "in"));
   useEffect(() => {
     setLoading(true);
     void load();
   }, [load]);
   useEffect(() => {
-    const t = setInterval(() => void load(), anyLive ? 10_000 : 60_000);
+    const t = setInterval(() => void load(), anyLive ? settings.refreshSeconds * 1000 : 60_000);
     return () => clearInterval(t);
-  }, [load, anyLive]);
+  }, [load, anyLive, settings.refreshSeconds]);
 
   const loadStandings = useCallback(
     async (code: LeagueCode) => {
@@ -1155,7 +1796,7 @@ function FootGoal() {
     return () => clearInterval(t);
   }, []);
 
-  const allMatches = useMemo(() => LEAGUES.flatMap((l) => byLeague[l.code] ?? []), [byLeague]);
+  const allMatches = useMemo(() => enabledLeagues.flatMap((l) => byLeague[l.code] ?? []), [byLeague, enabledLeagues]);
   const liveCount = allMatches.filter((m) => m.state === "in").length;
 
   const counts = useMemo(
@@ -1172,7 +1813,7 @@ function FootGoal() {
   const sections = useMemo(() => {
     const q = query.trim().toLowerCase();
     const rank = { in: 0, pre: 1, post: 2 } as const;
-    return LEAGUES.filter((l) => !focusLeague || l.code === focusLeague)
+    return enabledLeagues.filter((l) => !focusLeague || l.code === focusLeague)
       .map((l) => {
         const list = (byLeague[l.code] ?? []).filter((m) => {
           if (filter === "live" && m.state !== "in") return false;
@@ -1196,7 +1837,24 @@ function FootGoal() {
         };
       })
       .filter((s) => s.matches.length > 0 || openTable === s.league.code);
-  }, [byLeague, filter, query, favorites, focusLeague, openTable]);
+  }, [byLeague, filter, query, favorites, focusLeague, openTable, enabledLeagues]);
+
+  const mergedNews = useMemo<Article[]>(
+    () => [
+      ...customNews.map((n) => ({
+        id: n.id,
+        headline: n.title,
+        description: n.excerpt,
+        image: n.image || undefined,
+        published: n.createdAt,
+        url: n.url,
+        source: "FOOTGOAL",
+        category: n.category || undefined,
+      })),
+      ...news,
+    ],
+    [customNews, news],
+  );
 
   const scrollTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1253,6 +1911,9 @@ function FootGoal() {
             <button type="button" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("about"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
               About
             </button>
+            <button type="button" onClick={openAdmin} className="rounded-full px-3 py-1.5 hover:bg-white/10">
+              Admin
+            </button>
           </nav>
           <div className="ml-auto flex items-center gap-3">
             {liveCount > 0 ? (
@@ -1298,6 +1959,15 @@ function FootGoal() {
         </div>
       </header>
 
+      {announcement.on && announcement.text.trim() ? (
+        <div
+          className="px-4 py-2.5 text-center text-sm font-extrabold text-white"
+          style={{ backgroundColor: announcement.color }}
+        >
+          {announcement.text}
+        </div>
+      ) : null}
+
       {alerts.length > 0 ? (
         <div className="pointer-events-none fixed inset-x-0 top-20 z-50 flex flex-col items-center gap-2 px-3">
           {alerts.map((a) => (
@@ -1328,6 +1998,20 @@ function FootGoal() {
         </div>
       ) : null}
 
+      {showAdmin ? (
+        <AdminView
+          onClose={closeAdmin}
+          matchCount={allMatches.length}
+          liveCount={liveCount}
+          favoritesCount={favorites.length}
+          customNews={customNews}
+          onCustomNews={updateCustomNews}
+          announcement={announcement}
+          onAnnouncement={updateAnnouncement}
+          settings={settings}
+          onSettings={updateSettings}
+        />
+      ) : (
       <div className="mx-auto grid max-w-7xl gap-4 px-3 py-4 sm:px-4 lg:grid-cols-[220px_minmax(0,1fr)_300px]">
         {/* Left sidebar — popular leagues */}
         <aside id="leagues" className="hidden scroll-mt-24 lg:block">
@@ -1344,7 +2028,7 @@ function FootGoal() {
             >
               🌍 All leagues
             </button>
-            {LEAGUES.map((l) => (
+            {enabledLeagues.map((l) => (
               <button
                 key={l.code}
                 type="button"
@@ -1419,7 +2103,7 @@ function FootGoal() {
             >
               🌍 All
             </button>
-            {LEAGUES.map((l) => (
+            {enabledLeagues.map((l) => (
               <button
                 key={l.code}
                 type="button"
@@ -1542,7 +2226,7 @@ function FootGoal() {
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                 📰 News
               </p>
-              <NewsList articles={news} featured />
+              <NewsList articles={mergedNews} featured />
             </section>
             <section id="pl-table" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
@@ -1587,6 +2271,8 @@ function FootGoal() {
         </aside>
       </div>
 
+      )}
+
       <footer id="about" className="scroll-mt-24 border-t border-zinc-200 bg-white">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 text-sm text-zinc-500 md:grid-cols-[minmax(0,1fr)_220px]">
           <div>
@@ -1598,7 +2284,7 @@ function FootGoal() {
               player stats, transfers and news, all in Nigeria time.
             </p>
             <p className="mt-3">
-              Live scores refresh every 10 seconds — goal alerts enter sharp sharp ⚽
+              Live scores refresh every {settings.refreshSeconds} seconds — goal alerts enter sharp sharp ⚽
             </p>
           </div>
           <nav className="grid content-start gap-2 font-semibold text-zinc-700">
@@ -1612,6 +2298,7 @@ function FootGoal() {
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("newsletter")}>Newsletter</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={openAdmin}>Admin</button>
           </nav>
         </div>
       </footer>
@@ -1632,7 +2319,7 @@ function FootGoal() {
               </p>
             ) : info === "faq" ? (
               <div className="mt-3 space-y-3 text-sm leading-relaxed text-zinc-600">
-                <p><strong className="text-zinc-800">How fast are scores?</strong> Live matches refresh every 10 seconds, with goal, red-card and full-time alerts.</p>
+                <p><strong className="text-zinc-800">How fast are scores?</strong> Live matches refresh every {settings.refreshSeconds} seconds, with goal, red-card and full-time alerts.</p>
                 <p><strong className="text-zinc-800">Do I need an account?</strong> No. Star matches and follow leagues — they are saved on your device.</p>
                 <p><strong className="text-zinc-800">Which leagues?</strong> Premier League, Champions League, LaLiga, Bundesliga, Serie A, Europa League, Ligue 1, World Cup, NPFL and FA Cup.</p>
               </div>
@@ -1651,7 +2338,10 @@ function FootGoal() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   try {
-                    window.localStorage.setItem("footgoal-newsletter", newsletterEmail);
+                    const email = newsletterEmail.trim().toLowerCase();
+                    const list = loadSubscribers();
+                    if (email && !list.includes(email)) lsSet(KEY_SUBSCRIBERS, [email, ...list]);
+                    window.localStorage.setItem("footgoal-newsletter", email);
                   } catch {
                     /* ignore */
                   }
