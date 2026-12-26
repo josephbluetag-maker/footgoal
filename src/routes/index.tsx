@@ -6475,6 +6475,7 @@ export function FootGoal() {
   const [pushOn, setPushOn] = useState(false);
   const [pushNotice, setPushNotice] = useState("");
   const [pushPromptDismissed, setPushPromptDismissed] = useState(true);
+  const [onboardStep, setOnboardStep] = useState<0 | 1 | 2>(0);
   const [showAdmin, setShowAdmin] = useState(false);
   const [customNews, setCustomNews] = useState<CustomNews[]>([]);
   const [announcement, setAnnouncement] = useState<Announcement>(DEFAULT_ANNOUNCEMENT);
@@ -7217,14 +7218,22 @@ export function FootGoal() {
     const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
     if (!saved?.accessToken || saved.user?.id !== authUser.id) return;
     void (async () => {
-      if (loadFavTeams().length === 0) {
+      let hasFavs = loadFavTeams().length > 0;
+      if (!hasFavs) {
         const remote = await sbLoadFavouriteTeams(authUser, saved.accessToken);
         if (remote.length > 0) {
+          hasFavs = true;
           setFavTeams(remote);
           try { window.localStorage.setItem(KEY_FAV_TEAMS, JSON.stringify(remote)); } catch { /* ignore */ }
         }
       }
       favProfileReadyRef.current = true;
+      // New user onboarding: favourite teams first, then notifications.
+      try {
+        const doneKey = `footgoal-onboarded-${authUser.id}`;
+        if (hasFavs) window.localStorage.setItem(doneKey, "1");
+        else if (!isAdminEmail(authUser.email) && window.localStorage.getItem(doneKey) !== "1") setOnboardStep(1);
+      } catch { /* ignore */ }
     })();
   }, [authUser]);
   useEffect(() => {
@@ -7235,6 +7244,10 @@ export function FootGoal() {
     return () => window.clearTimeout(t);
   }, [favTeams, authUser]);
 
+  const finishOnboarding = useCallback(() => {
+    setOnboardStep(0);
+    try { if (authUser?.id) window.localStorage.setItem(`footgoal-onboarded-${authUser.id}`, "1"); } catch { /* ignore */ }
+  }, [authUser]);
   const toggleFav = useCallback((m: Match) => {
     interactedRef.current = true;
     const key = favKey(m);
@@ -7980,7 +7993,7 @@ export function FootGoal() {
         </div>
       ) : null}
 
-      {authUser && !pushOn && !pushPromptDismissed && notifPerm !== "denied" && settings.vapidPublicKey ? (
+      {authUser && onboardStep === 0 && !pushOn && !pushPromptDismissed && notifPerm !== "denied" && settings.vapidPublicKey ? (
         <div className="mx-auto mt-3 w-full max-w-3xl px-3 sm:px-4">
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-[#0a3d2a] px-4 py-3.5 text-white shadow-lg">
             <span className="text-2xl">🔔</span>
@@ -7997,6 +8010,33 @@ export function FootGoal() {
             </button>
           </div>
           {pushNotice ? <p className="mt-2 text-center text-sm font-semibold text-zinc-600">{pushNotice}</p> : null}
+        </div>
+      ) : null}
+
+      {authUser && onboardStep > 0 ? (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Welcome to FOOTGOAL">
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl">
+            <p className="text-xs font-black uppercase tracking-widest text-emerald-700">Welcome, {authUser.name} ⚽ Step {onboardStep} of 2</p>
+            {onboardStep === 1 ? (
+              <>
+                <h2 className="mt-1 text-2xl font-black text-zinc-900">Choose your favourite teams</h2>
+                <p className="mt-1 text-sm font-semibold text-zinc-500">Pick up to 2 clubs or countries. {favTeams.length}/2 selected</p>
+                <div className="mt-4"><FavouritePicker favs={favTeams} onToggle={toggleFavTeam} /></div>
+                {favNotice ? <p className="mt-2 text-center text-sm font-bold text-emerald-700">{favNotice}</p> : null}
+                <button type="button" disabled={favTeams.length === 0} onClick={() => setOnboardStep(2)} className="mt-5 w-full rounded-full bg-[#0a3d2a] py-3 text-base font-black text-white disabled:opacity-40">Continue</button>
+                <button type="button" onClick={() => setOnboardStep(2)} className="mt-2 w-full rounded-full bg-zinc-100 py-2.5 text-sm font-bold text-zinc-600">Skip for now</button>
+              </>
+            ) : (
+              <>
+                <div className="mt-2 text-center text-5xl">🔔</div>
+                <h2 className="mt-2 text-center text-2xl font-black text-zinc-900">Never miss a goal</h2>
+                <p className="mt-1 text-center text-sm font-semibold text-zinc-500">Get goals, red cards, kick-off, half-time and full-time alerts for your favourite teams.</p>
+                <button type="button" onClick={() => { void (async () => { if (settings.vapidPublicKey) await enablePush(); else await enableNotifications(); finishOnboarding(); })(); }} className="mt-5 w-full rounded-full bg-amber-400 py-3 text-base font-black text-zinc-900">Enable Notifications</button>
+                <button type="button" onClick={finishOnboarding} className="mt-2 w-full rounded-full bg-zinc-100 py-2.5 text-sm font-bold text-zinc-600">Not now</button>
+                {pushNotice ? <p className="mt-2 text-center text-sm font-semibold text-zinc-500">{pushNotice}</p> : null}
+              </>
+            )}
+          </div>
         </div>
       ) : null}
 
