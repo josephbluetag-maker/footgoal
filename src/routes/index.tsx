@@ -1548,7 +1548,9 @@ function LeagueView({
    VITE_SUPABASE_ANON_KEY are set, synced to Supabase (custom_news,
    transfers, site_settings) so visitors see it too. Without those env
    vars, or if a Supabase write is rejected, localStorage is the fallback.
-   The password gate is a simple on-device lock, not server security. */
+   The admin password hash syncs via site_settings (adminPasswordHash)
+   so a password changed on one device works on the others; the gate is
+   still a simple lock, not server security. */
 const ADMIN_DEFAULT_HASH = "4a7e7c76"; // hash of default password "footgoal-admin"
 const KEY_CUSTOM_NEWS = "footgoal_custom_news";
 const KEY_ANNOUNCEMENT = "footgoal_announcement";
@@ -1572,6 +1574,7 @@ type SiteSettings = {
   soundDefault: boolean;
   goalSound: number; // admin default: 1 Crowd Cheer, 2 Whistle+Horn, 3 Stadium Roar
   disabledLeagues: string[];
+  adminPasswordHash?: string; // synced via Supabase site_settings
 };
 const DEFAULT_SETTINGS: SiteSettings = { refreshSeconds: 10, soundDefault: true, goalSound: 1, disabledLeagues: [] };
 const GOAL_SOUNDS = [
@@ -1772,7 +1775,13 @@ async function sbSyncCollection<T extends { id: string }>(table: string, items: 
 async function sbSyncSiteSettings(announcement: Announcement, settings: SiteSettings) {
   if (!SUPABASE_ON) return;
   const rows = await sbRows("site_settings");
-  const body = { data: { announcement, settings }, updated_at: new Date().toISOString() };
+  const remoteHash = (rows[0]?.data as { settings?: SiteSettings } | undefined)?.settings
+    ?.adminPasswordHash;
+  const merged: SiteSettings =
+    !settings.adminPasswordHash && remoteHash
+      ? { ...settings, adminPasswordHash: remoteHash }
+      : settings;
+  const body = { data: { announcement, settings: merged }, updated_at: new Date().toISOString() };
   if (rows[0]?.id) await sbWrite("site_settings", "PATCH", body, rows[0].id);
   else await sbWrite("site_settings", "POST", body);
 }
@@ -1780,6 +1789,76 @@ function sbInsertNewsletter(email: string) {
   void sbWrite("newsletter_subscribers", "POST", {
     data: { email, createdAt: new Date().toISOString() },
   });
+}
+
+/* ---- Visitor sign-in with Gmail (Supabase Auth REST, no deps) ----
+   Google provider must be enabled in the Supabase dashboard
+   (Authentication > Providers > Google) with the site URL added under
+   Authentication > URL Configuration, or sign-in returns an error,
+   which the header banner explains instead of breaking the page. */
+type AuthUser = { id: string; email: string; name: string; avatar: string };
+type AuthSession = {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number; // epoch seconds
+  user: AuthUser;
+};
+const KEY_AUTH_SESSION = "footgoal_auth_session";
+function authUserFrom(raw: Record<string, unknown>): AuthUser {
+  const meta = (raw.user_metadata ?? {}) as Record<string, unknown>;
+  const email = typeof raw.email === "string" ? raw.email : "";
+  const name =
+    (typeof meta.full_name === "string" && meta.full_name) ||
+    (typeof meta.name === "string" && meta.name) ||
+    email.split("@")[0] ||
+    "FOOTGOAL fan";
+  const avatar =
+    (typeof meta.avatar_url === "string" && meta.avatar_url) ||
+    (typeof meta.picture === "string" && meta.picture) ||
+    "";
+  return { id: typeof raw.id === "string" ? raw.id : "", email, name, avatar };
+}
+async function sbFetchUser(accessToken: string): Promise<AuthUser | null> {
+  if (!SUPABASE_ON) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return null;
+    return authUserFrom((await res.json()) as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+async function sbRefreshSession(session: AuthSession): Promise<AuthSession | null> {
+  if (!SUPABASE_ON || !session.refreshToken) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+      method: "POST",
+      headers: { apikey: SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: session.refreshToken }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Record<string, unknown>;
+    if (typeof data.access_token !== "string") return null;
+    const user =
+      data.user && typeof data.user === "object"
+        ? authUserFrom(data.user as Record<string, unknown>)
+        : session.user;
+    return {
+      accessToken: data.access_token,
+      refreshToken:
+        typeof data.refresh_token === "string" ? data.refresh_token : session.refreshToken,
+      expiresAt:
+        typeof data.expires_at === "number"
+          ? data.expires_at
+          : Math.floor(Date.now() / 1000) +
+            (typeof data.expires_in === "number" ? data.expires_in : 3600),
+      user,
+    };
+  } catch {
+    return null;
+  }
 }
 async function sbLoadTransfers(): Promise<Transfer[]> {
   const merged = mergeById(loadTransfers(), sbCollection<Transfer>(await sbRows("transfers")));
@@ -1839,6 +1918,8 @@ function AdminView({
     league: "eng.1",
   });
   const pwChanged = (() => {
+    if (settings.adminPasswordHash && settings.adminPasswordHash !== ADMIN_DEFAULT_HASH)
+      return true;
     try {
       return Boolean(window.localStorage.getItem(KEY_PW_HASH));
     } catch {
@@ -1858,6 +1939,8 @@ function AdminView({
   }, []);
 
   const storedHash = () => {
+    // Synced hash (Supabase site_settings) wins, then this browser, then default.
+    if (settings.adminPasswordHash) return settings.adminPasswordHash;
     try {
       return window.localStorage.getItem(KEY_PW_HASH) || ADMIN_DEFAULT_HASH;
     } catch {
@@ -1970,17 +2053,21 @@ function AdminView({
         if (Array.isArray(data.transfers)) saveTransfers(data.transfers as Transfer[]);
         if (data.announcement && typeof data.announcement === "object")
           onAnnouncement({ ...DEFAULT_ANNOUNCEMENT, ...(data.announcement as Announcement) });
-        if (data.settings && typeof data.settings === "object")
-          onSettings({ ...DEFAULT_SETTINGS, ...(data.settings as SiteSettings) });
-        if (Array.isArray(data.subscribers)) saveSubscribers(data.subscribers as string[]);
+        const importedSettings: SiteSettings =
+          data.settings && typeof data.settings === "object"
+            ? { ...DEFAULT_SETTINGS, ...(data.settings as SiteSettings) }
+            : { ...settings };
         if (typeof data.passwordHash === "string" && data.passwordHash) {
+          importedSettings.adminPasswordHash = data.passwordHash;
           try {
             window.localStorage.setItem(KEY_PW_HASH, data.passwordHash);
           } catch {
             /* ignore */
           }
         }
-        setNotice("Backup imported on this device.");
+        onSettings(importedSettings);
+        if (Array.isArray(data.subscribers)) saveSubscribers(data.subscribers as string[]);
+        setNotice("Backup imported.");
       })
       .catch(() => setNotice("That file could not be read as a FOOTGOAL backup."));
   };
@@ -2059,7 +2146,7 @@ function AdminView({
       </div>
 
       <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-relaxed font-semibold text-amber-900">
-        ✅ Connected to Supabase — admin news, transfers and settings now sync for everybody. Password change still saves on this browser only.
+        ✅ Connected to Supabase — admin news, transfers, settings and your admin password now sync for everybody, on every device.
       </p>
       {notice ? (
         <p className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">{notice}</p>
@@ -2352,13 +2439,17 @@ function AdminView({
                     else if (pwForm.next.length < 6) setNotice("New password must be at least 6 characters.");
                     else if (pwForm.next !== pwForm.confirm) setNotice("New passwords do not match.");
                     else {
+                      const newHash = hashPassword(pwForm.next);
                       try {
-                        window.localStorage.setItem(KEY_PW_HASH, hashPassword(pwForm.next));
+                        window.localStorage.setItem(KEY_PW_HASH, newHash);
                       } catch {
                         /* ignore */
                       }
+                      // Sync the hash via Supabase site_settings so the new
+                      // password works on phone, computer, everywhere.
+                      onSettings({ ...settings, adminPasswordHash: newHash });
                       setPwForm({ current: "", next: "", confirm: "" });
-                      setNotice("Admin password changed on this device. Keep it safe — there is no email reset yet.");
+                      setNotice("Admin password changed and synced — use it on every device. Keep it safe — there is no email reset yet.");
                     }
                   }}
                   className="rounded-full bg-[#0a3d2a] px-5 py-2.5 font-extrabold text-white hover:bg-emerald-800"
@@ -2478,6 +2569,8 @@ export function FootGoal() {
     userChoice: Promise<{ outcome: string }>;
   } | null>(null);
   const [appInstalled, setAppInstalled] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authNotice, setAuthNotice] = useState("");
 
   // PWA: register the service worker and capture Chrome's install prompt.
   useEffect(() => {
@@ -2521,6 +2614,112 @@ export function FootGoal() {
     }
     setInstallPrompt(null);
   }, [installPrompt]);
+  // Gmail sign-in: handle the Supabase redirect back (#access_token=...),
+  // restore a saved session, and refresh it when it has expired.
+  useEffect(() => {
+    const saveSession = (session: AuthSession) => {
+      try {
+        window.localStorage.setItem(KEY_AUTH_SESSION, JSON.stringify(session));
+      } catch {
+        /* ignore */
+      }
+      setAuthUser(session.user);
+    };
+    const clearSession = () => {
+      try {
+        window.localStorage.removeItem(KEY_AUTH_SESSION);
+      } catch {
+        /* ignore */
+      }
+      setAuthUser(null);
+    };
+    void (async () => {
+      try {
+        const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+        const accessToken = hash.get("access_token");
+        const authError = hash.get("error_description") || hash.get("error");
+        if (accessToken || authError) {
+          window.history.replaceState(
+            null,
+            "",
+            window.location.pathname + window.location.search,
+          );
+        }
+        if (authError && !accessToken) {
+          setAuthNotice(
+            "Gmail sign-in is not switched on yet. Please try again later — scores still work without signing in.",
+          );
+          return;
+        }
+        if (accessToken) {
+          const user = await sbFetchUser(accessToken);
+          if (!user) {
+            setAuthNotice("Gmail sign-in did not finish. Please try again.");
+            return;
+          }
+          saveSession({
+            accessToken,
+            refreshToken: hash.get("refresh_token") ?? "",
+            expiresAt:
+              Number(hash.get("expires_at")) ||
+              Math.floor(Date.now() / 1000) + (Number(hash.get("expires_in")) || 3600),
+            user,
+          });
+          setAuthNotice(`Welcome, ${user.name}! You are signed in with Gmail.`);
+          return;
+        }
+        const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+        if (!saved?.accessToken || !saved.user) return;
+        if (saved.expiresAt > Math.floor(Date.now() / 1000) + 60) {
+          setAuthUser(saved.user);
+          return;
+        }
+        const refreshed = await sbRefreshSession(saved);
+        if (refreshed) saveSession(refreshed);
+        else clearSession();
+      } catch {
+        /* sign-in is optional; never block the scores */
+      }
+    })();
+  }, []);
+
+  const signInWithGmail = useCallback(() => {
+    if (!SUPABASE_ON) {
+      setAuthNotice(
+        "Gmail sign-in is not switched on yet. Scores still work without signing in.",
+      );
+      return;
+    }
+    const redirectTo = window.location.origin + window.location.pathname;
+    window.location.href =
+      `${SUPABASE_URL}/auth/v1/authorize?provider=google` +
+      `&redirect_to=${encodeURIComponent(redirectTo)}`;
+  }, []);
+
+  const signOut = useCallback(async () => {
+    const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+    try {
+      window.localStorage.removeItem(KEY_AUTH_SESSION);
+    } catch {
+      /* ignore */
+    }
+    setAuthUser(null);
+    setAuthNotice("You have signed out. See you at the next match!");
+    if (SUPABASE_ON && saved?.accessToken) {
+      try {
+        await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
+          method: "POST",
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${saved.accessToken}`,
+          },
+        });
+      } catch {
+        /* local session already cleared */
+      }
+    }
+  }, []);
+
   const prevRef = useRef<Map<string, { home: number; away: number; state: string; reds: number }>>(
     new Map(),
   );
@@ -2554,8 +2753,19 @@ export function FootGoal() {
     announcementRef.current = localAnnouncement;
     setAnnouncement(localAnnouncement);
     const st = { ...DEFAULT_SETTINGS, ...lsGet(KEY_SETTINGS, DEFAULT_SETTINGS) };
+    // Migrate a password changed before sync existed (hash only in this
+    // browser) into settings so it uploads to Supabase for other devices.
+    if (!st.adminPasswordHash) {
+      try {
+        const localHash = window.localStorage.getItem(KEY_PW_HASH);
+        if (localHash) st.adminPasswordHash = localHash;
+      } catch {
+        /* ignore */
+      }
+    }
     settingsRef.current = st;
     setSettings(st);
+    lsSet(KEY_SETTINGS, st);
     if (SUPABASE_ON) {
       void (async () => {
         const mergedNews = mergeById(
@@ -2576,10 +2786,27 @@ export function FootGoal() {
           lsSet(KEY_ANNOUNCEMENT, a);
         }
         if (remote?.settings) {
-          const s2 = { ...DEFAULT_SETTINGS, ...remote.settings };
+          const s2: SiteSettings = {
+            ...DEFAULT_SETTINGS,
+            ...remote.settings,
+            // Remote hash wins; otherwise keep a locally migrated hash and
+            // upload it so other devices can log in with it.
+            adminPasswordHash:
+              remote.settings.adminPasswordHash || settingsRef.current.adminPasswordHash,
+          };
           settingsRef.current = s2;
           setSettings(s2);
           lsSet(KEY_SETTINGS, s2);
+          if (s2.adminPasswordHash) {
+            try {
+              window.localStorage.setItem(KEY_PW_HASH, s2.adminPasswordHash);
+            } catch {
+              /* ignore */
+            }
+            if (!remote.settings.adminPasswordHash) queueSettingsSync();
+          }
+        } else if (settingsRef.current.adminPasswordHash) {
+          queueSettingsSync();
         }
       })();
     }
@@ -2957,7 +3184,7 @@ export function FootGoal() {
   return (
     <div className="min-h-dvh bg-zinc-100 font-sans text-zinc-900">
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
-        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
           <button type="button" onClick={goHome} className="flex items-center gap-2 text-2xl font-extrabold tracking-tight">
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-lg">⚽</span>
             <span>
@@ -3002,6 +3229,40 @@ export function FootGoal() {
                 📲 Install App
               </button>
             ) : null}
+            {authUser ? (
+              <span className="inline-flex items-center gap-2">
+                {authUser.avatar ? (
+                  <img
+                    src={authUser.avatar}
+                    alt={authUser.name}
+                    referrerPolicy="no-referrer"
+                    className="h-7 w-7 rounded-full object-cover ring-2 ring-white/40"
+                  />
+                ) : (
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-xs font-extrabold text-emerald-950">
+                    {authUser.name.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="hidden max-w-[8rem] truncate text-xs font-bold sm:inline">
+                  {authUser.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
+                >
+                  Sign out
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={signInWithGmail}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-800 hover:bg-emerald-50"
+              >
+                <span className="font-black text-red-600">G</span> Sign in
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleSound}
@@ -3046,6 +3307,20 @@ export function FootGoal() {
           />
         </div>
       </header>
+
+      {authNotice ? (
+        <div className="flex items-center justify-center gap-3 bg-emerald-50 px-4 py-2.5 text-center text-sm font-bold text-emerald-900">
+          <span>{authNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAuthNotice("")}
+            aria-label="Dismiss"
+            className="rounded-full bg-emerald-900/10 px-2 py-0.5 text-xs font-extrabold hover:bg-emerald-900/20"
+          >
+            ✕
+          </button>
+        </div>
+      ) : null}
 
       {announcement.on && announcement.text.trim() ? (
         <div
