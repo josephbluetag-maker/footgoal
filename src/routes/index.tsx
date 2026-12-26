@@ -2598,8 +2598,39 @@ type PlayerStat = { name: string; team: string; goals: number; assists: number; 
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function headshotFor(id?: string, href?: string): string | undefined {
-  if (href) return href;
-  return id ? `https://a.espncdn.com/i/headshots/soccer/players/full/${id}.png` : undefined;
+  // Only use a headshot ESPN actually publishes. Constructing
+  // .../players/full/{id}.png for every id 404s for most soccer players
+  // (verified live 2026-12-26: Suzuki/Maatsen/Cash/Trafford all 404),
+  // which left the pitch with hidden broken images. Wikipedia photos
+  // (fetched in MatchView) fill the gap; jersey circle is last resort.
+  void id;
+  return href || undefined;
+}
+function FaceImg({ srcs, name, jersey, size, ring }: { srcs: (string | undefined)[]; name: string; jersey: string; size: number; ring: string }) {
+  const list = srcs.filter(Boolean) as string[];
+  const [idx, setIdx] = useState(0);
+  const src = list[idx];
+  if (!src) {
+    return (
+      <span
+        className="flex items-center justify-center rounded-full bg-white text-xs font-extrabold text-emerald-900 shadow"
+        style={{ width: size, height: size, boxShadow: `0 0 0 2px #${ring}` }}
+      >
+        {jersey || "⚽"}
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={name}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className="rounded-full bg-white object-cover object-top shadow"
+      style={{ width: size, height: size, boxShadow: `0 0 0 2px #${ring}` }}
+      onError={() => setIdx((i) => i + 1)}
+    />
+  );
 }
 function parseLineups(data: any): TeamLineup[] {
   const rosters: any[] = data?.rosters ?? data?.boxscore?.rosters ?? [];
@@ -2885,6 +2916,7 @@ function MatchView({
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
   const [lineupInfo, setLineupInfo] = useState<"names" | "stats" | "age">("names");
   const [injuries, setInjuries] = useState<Injury[]>([]);
+  const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
@@ -3177,6 +3209,51 @@ function MatchView({
     </div>
   );
 
+  // Real player photos: ESPN publishes headshots for only ~1-2 players
+  // per squad, so batch-fetch Wikipedia page thumbnails for everyone in
+  // the lineups/injuries (one API call, CORS via origin=*).
+  const picNames = [...lineups, ...predicted].flatMap((t) => t.players.map((p) => p.name)).concat(injuries.map((i) => i.player));
+  const picKey = [...new Set(picNames)].sort().join("|");
+  useEffect(() => {
+    const names = picKey ? picKey.split("|").filter((n) => n && !wikiPics[normTeam(n)]) : [];
+    if (names.length === 0) return;
+    let alive = true;
+    const chunks: string[][] = [];
+    const variants = names.flatMap((n) => [n, `${n} (footballer)`]);
+    for (let i = 0; i < variants.length; i += 40) chunks.push(variants.slice(i, i + 40));
+    void Promise.allSettled(
+      chunks.map((chunk) =>
+        fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&format=json&pithumbsize=200&redirects=1&origin=*&titles=${encodeURIComponent(chunk.join("|"))}`,
+        ).then((r) => r.json()),
+      ),
+    ).then((results) => {
+      if (!alive) return;
+      const found: Record<string, string> = {};
+      for (const res of results) {
+        if (res.status !== "fulfilled") continue;
+        /* eslint-disable @typescript-eslint/no-explicit-any */
+        const q: any = (res.value as any)?.query ?? {};
+        const alias = new Map<string, string>();
+        for (const n of q.normalized ?? []) alias.set(normTeam(String(n.to)), String(n.from));
+        for (const r of q.redirects ?? []) alias.set(normTeam(String(r.to)), alias.get(normTeam(String(r.from))) ?? String(r.from));
+        for (const page of Object.values(q.pages ?? {}) as any[]) {
+          const thumb = page?.thumbnail?.source;
+          if (!thumb || !page?.title) continue;
+          const bare = String(page.title).replace(/ \(footballer\)$/i, "");
+          if (!found[normTeam(bare)]) found[normTeam(bare)] = String(thumb);
+          found[normTeam(String(page.title))] = String(thumb);
+          const orig = alias.get(normTeam(String(page.title)));
+          if (orig) found[normTeam(orig)] = String(thumb);
+        }
+        /* eslint-enable @typescript-eslint/no-explicit-any */
+      }
+      if (Object.keys(found).length) setWikiPics((prev) => ({ ...prev, ...found }));
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picKey]);
+
   const confirmedFor = (team: string) =>
     lineups.find((t) => normTeam(t.team) === normTeam(team) && t.players.some((pl) => pl.starter));
   const displayLineups: TeamLineup[] = [match.home, match.away]
@@ -3197,24 +3274,20 @@ function MatchView({
   };
   const playerSub = (p: LineupPlayer) =>
     lineupInfo === "age" ? (p.age ? `${p.age} yrs` : p.pos) : lineupInfo === "stats" ? seasonStatOf(p) : p.pos;
-  const playerFace = (lu: TeamLineup, p: LineupPlayer, size: number) =>
-    p.headshot ? (
-      <img
-        src={p.headshot}
-        alt={p.name}
-        loading="lazy"
-        className="rounded-full bg-white object-cover shadow"
-        style={{ width: size, height: size, boxShadow: `0 0 0 2px #${lu.color ?? "10b981"}` }}
-        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
-      />
-    ) : (
-      <span
-        className="flex items-center justify-center rounded-full bg-white text-xs font-extrabold text-emerald-900 shadow"
-        style={{ width: size, height: size, boxShadow: `0 0 0 2px #${lu.color ?? "10b981"}` }}
-      >
-        {p.jersey || "⚽"}
-      </span>
-    );
+  const playerFace = (lu: TeamLineup, p: LineupPlayer, size: number) => (
+    <FaceImg
+      key={`${p.name}-${p.headshot ?? ""}-${wikiPics[normTeam(p.name)] ?? ""}`}
+      srcs={[
+        p.headshot,
+        p.headshot && p.headshot.startsWith("http") ? `https://a.espncdn.com/combiner/i?img=${encodeURIComponent(p.headshot.replace(/^https:\/\/a\.espncdn\.com/, ""))}&w=96&h=96&scale=crop` : undefined,
+        wikiPics[normTeam(p.name)],
+      ]}
+      name={p.name}
+      jersey={p.jersey}
+      size={size}
+      ring={lu.color ?? "10b981"}
+    />
+  );
   const pitchChip = (lu: TeamLineup, p: LineupPlayer) => (
     <button
       type="button"
