@@ -1844,8 +1844,8 @@ function InfoPage({
         ) : page === "contact" ? (
           <>
             <p className={para}>
-              Questions, corrections, advertising enquiries or partnership ideas? We would love to
-              hear from you.
+              Questions, advertising enquiries or partnership ideas? We would love to hear from
+              you.
             </p>
             <h2 className={h}>Email</h2>
             <p className={para}>
@@ -1874,11 +1874,6 @@ function InfoPage({
               >
                 💬 Chat on WhatsApp
               </a>
-            </p>
-            <h2 className={h}>Corrections</h2>
-            <p className={para}>
-              Spotted a wrong score, scorer or transfer story? Email us with the match or story
-              name and what should be corrected, and we will check it quickly.
             </p>
             <h2 className={h}>Advertise with FOOTGOAL</h2>
             <p className={para}>
