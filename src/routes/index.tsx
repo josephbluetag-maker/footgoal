@@ -2059,9 +2059,7 @@ function AdminView({
       </div>
 
       <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-relaxed font-semibold text-amber-900">
-        ⚠️ Honest note: FOOTGOAL has no server backend yet, so admin changes are saved in this
-        browser on this device only. They do not yet sync to other devices or visitors. When a real
-        backend (like Supabase) is connected, this dashboard can save for everybody.
+        ✅ Connected to Supabase — admin news, transfers and settings now sync for everybody. Password change still saves on this browser only.
       </p>
       {notice ? (
         <p className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">{notice}</p>
