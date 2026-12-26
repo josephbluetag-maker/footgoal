@@ -4130,7 +4130,7 @@ export function FootGoal() {
         ) : (
         <main id="matches" className="min-w-0 scroll-mt-24">
           {/* Date strip */}
-          <div className="mb-3 grid grid-cols-7 overflow-hidden rounded-2xl bg-white shadow-sm">
+          <div className="mb-2.5 grid grid-cols-7 overflow-hidden rounded-2xl bg-white shadow-sm">
             {[-3, -2, -1, 0, 1, 2, 3].map((offset) => {
               const d = addDays(today, offset);
               const selected = ymd(d) === ymd(day);
@@ -4139,17 +4139,22 @@ export function FootGoal() {
                   key={offset}
                   type="button"
                   onClick={() => setDay(d)}
-                  className={`px-1 py-2.5 text-center ${
+                  className={`min-w-0 px-0.5 py-2 text-center sm:px-1 sm:py-2.5 ${
                     selected ? "bg-[#0a3d2a] text-white" : "text-zinc-600 hover:bg-emerald-50"
                   }`}
                 >
-                  <span className={`block text-[11px] font-bold uppercase ${selected ? "text-emerald-300" : "text-zinc-400"}`}>
+                  <span className={`block truncate text-[9px] font-bold tracking-wide uppercase sm:text-[11px] ${selected ? "text-emerald-300" : "text-zinc-400"}`}>
                     {offset === 0
                       ? "Today"
                       : d.toLocaleDateString("en-NG", { weekday: "short", timeZone: "Africa/Lagos" })}
                   </span>
-                  <span className="block text-sm font-extrabold tabular-nums">
-                    {d.toLocaleDateString("en-NG", { day: "numeric", month: "short", timeZone: "Africa/Lagos" })}
+                  <span className="mt-0.5 flex items-baseline justify-center gap-0.5 whitespace-nowrap tabular-nums">
+                    <span className="text-base leading-none font-extrabold sm:text-lg">
+                      {d.toLocaleDateString("en-NG", { day: "numeric", timeZone: "Africa/Lagos" })}
+                    </span>
+                    <span className={`text-[9px] font-bold uppercase sm:text-[10px] ${selected ? "text-emerald-200" : "text-zinc-400"}`}>
+                      {d.toLocaleDateString("en-NG", { month: "short", timeZone: "Africa/Lagos" })}
+                    </span>
                   </span>
                 </button>
               );
@@ -4157,11 +4162,12 @@ export function FootGoal() {
           </div>
 
           {/* Mobile league chips */}
-          <div className="mb-3 flex gap-2 overflow-x-auto pb-1 lg:hidden">
+          <div className="relative mb-2.5 lg:hidden">
+          <div className="flex snap-x gap-1.5 overflow-x-auto px-0.5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <button
               type="button"
               onClick={() => pickLeague(null)}
-              className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-semibold shadow-sm ${
+              className={`shrink-0 snap-start whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-semibold shadow-sm ${
                 leaguePage === null ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-700"
               }`}
             >
@@ -4172,7 +4178,7 @@ export function FootGoal() {
                 key={l.code}
                 type="button"
                 onClick={() => pickLeague(l.code)}
-                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-semibold shadow-sm ${
+                className={`shrink-0 snap-start whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-semibold shadow-sm ${
                   leaguePage?.code === l.code ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-700"
                 }`}
               >
@@ -4180,15 +4186,18 @@ export function FootGoal() {
               </button>
             ))}
           </div>
+          <span aria-hidden="true" className="pointer-events-none absolute top-0 right-0 h-[calc(100%-4px)] w-9 bg-gradient-to-l from-zinc-100 via-zinc-100/70 to-transparent" />
+          </div>
 
           {/* Filters */}
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            {FILTERS.map((f) => (
+          <div className="mb-3 flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+            <div className="grid grid-cols-4 gap-1.5 sm:flex sm:gap-2">
+            {FILTERS.filter((f) => f.key !== "favorites").map((f) => (
               <button
                 key={f.key}
                 type="button"
                 onClick={() => setFilter(f.key)}
-                className={`rounded-full px-3.5 py-1.5 text-sm font-bold shadow-sm ${
+                className={`min-w-0 truncate rounded-full px-1 py-1.5 text-xs min-[400px]:text-[13px] font-bold whitespace-nowrap shadow-sm sm:px-3.5 sm:text-sm ${
                   filter === f.key
                     ? f.key === "live"
                       ? "bg-red-600 text-white"
@@ -4197,15 +4206,28 @@ export function FootGoal() {
                 }`}
               >
                 {f.label}
-                <span className="ml-1.5 text-xs font-semibold opacity-70 tabular-nums">
+                <span className="ml-1 text-[11px] font-semibold opacity-70 tabular-nums sm:ml-1.5 sm:text-xs">
                   {counts[f.key]}
                 </span>
               </button>
             ))}
-            <span className="ml-auto text-xs text-zinc-400">
-              {fmtDay(day)}
-              {updated ? ` · updated ${updated} WAT` : ""}
-            </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 sm:contents">
+              <button
+                type="button"
+                onClick={() => setFilter("favorites")}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-[13px] font-bold whitespace-nowrap shadow-sm sm:px-3.5 sm:text-sm ${
+                  filter === "favorites" ? "bg-emerald-600 text-white" : "bg-white text-zinc-600 hover:bg-emerald-50"
+                }`}
+              >
+                ★ Favorites
+                <span className="ml-1 text-[11px] font-semibold opacity-70 tabular-nums sm:ml-1.5 sm:text-xs">{counts.favorites}</span>
+              </button>
+              <span className="truncate text-right text-[11px] text-zinc-400 sm:ml-auto sm:text-xs">
+                {fmtDay(day)}
+                {updated ? ` · updated ${updated} WAT` : ""}
+              </span>
+            </div>
           </div>
 
           {loading && allMatches.length === 0 ? (
