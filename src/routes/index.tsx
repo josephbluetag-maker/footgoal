@@ -460,12 +460,23 @@ function formFromMatches(matches: Match[]): Record<string, string> {
   }
   return out;
 }
-async function fetchScoreboardRange(code: LeagueCode, from: Date, to: Date): Promise<Match[]> {
-  const res = await fetch(
-    `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(from)}-${ymd(to)}&limit=1000`,
-  );
-  if (!res.ok) throw new Error(String(res.status));
-  return parseMatches(await res.json(), code);
+/* ESPN soccer scoreboard: hyphen date ranges (dates=YYYYMMDD-YYYYMMDD)
+   return HTTP 400, which left cup pages blank. The reliable queries are
+   the default scoreboard (nearest round) and dates=YYYY (whole calendar
+   year, limit=500) -- verified live for eng.fa / uefa.* / fifa.world. */
+async function fetchScoreboardQuery(code: LeagueCode, query: string): Promise<Match[]> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const res = await fetch(
+      `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard${query}`,
+      { signal: ctrl.signal },
+    );
+    if (!res.ok) throw new Error(String(res.status));
+    return parseMatches(await res.json(), code);
+  } finally {
+    clearTimeout(t);
+  }
 }
 async function fetchDayEvents(code: LeagueCode, d: Date): Promise<any[]> {
   const ctrl = new AbortController();
@@ -510,63 +521,32 @@ async function fetchLeagueForm(code: LeagueCode): Promise<Record<string, string>
 }
 const FORM_CACHE = new Map<LeagueCode, Record<string, string>>();
 
-/* Fixtures: 30-day range first, then day-by-day, then recent results so
-   the tab is never blank (off-season leagues show results instead). */
+/* Fixtures: default scoreboard (nearest round) + whole-year queries for
+   this year and next, so cup ties weeks away (FA Cup third round,
+   Champions/Europa League in January) still show. If nothing is coming
+   up (World Cup / off-season), show the most recent results instead --
+   the tab is never blank when the feed has any matches at all. */
 async function fetchLeagueFixtures(
   code: LeagueCode,
 ): Promise<{ matches: Match[]; mode: "upcoming" | "recent" }> {
-  const today = new Date();
-  const dedupe = (list: Match[]) => [...new Map(list.map((m) => [m.id, m])).values()];
-  let upcoming: Match[] = [];
-  try {
-    const range = await fetchScoreboardRange(code, today, addDays(today, 30));
-    upcoming = dedupe(range.filter((m) => m.state !== "post")).sort((a, b) =>
-      a.date.localeCompare(b.date),
-    );
-  } catch {
-    upcoming = [];
-  }
-  if (upcoming.length === 0) {
-    const days = await Promise.allSettled(
-      Array.from({ length: 14 }, (_, i) => {
-        const d = addDays(today, i);
-        return fetch(
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(d)}&limit=1000`,
-        ).then(async (r) => {
-          if (!r.ok) throw new Error(String(r.status));
-          return parseMatches(await r.json(), code);
-        });
-      }),
-    );
-    upcoming = dedupe(
-      days.flatMap((d) => (d.status === "fulfilled" ? d.value : [])).filter((m) => m.state !== "post"),
-    ).sort((a, b) => a.date.localeCompare(b.date));
-  }
-  if (upcoming.length > 0) return { matches: upcoming, mode: "upcoming" };
-  let recent: Match[] = [];
-  try {
-    const range = await fetchScoreboardRange(code, addDays(today, -30), today);
-    recent = dedupe(range.filter((m) => m.state === "post"));
-  } catch {
-    recent = [];
-  }
-  if (recent.length === 0) {
-    const days = await Promise.allSettled(
-      Array.from({ length: 7 }, (_, i) => {
-        const d = addDays(today, -i);
-        return fetch(
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(d)}&limit=1000`,
-        ).then(async (r) => {
-          if (!r.ok) throw new Error(String(r.status));
-          return parseMatches(await r.json(), code);
-        });
-      }),
-    );
-    recent = dedupe(
-      days.flatMap((d) => (d.status === "fulfilled" ? d.value : [])).filter((m) => m.state === "post"),
-    );
-  }
-  recent.sort((a, b) => b.date.localeCompare(a.date));
+  const year = new Date().getFullYear();
+  const queries = ["", `?dates=${year}&limit=500`, `?dates=${year + 1}&limit=500`];
+  const results = await Promise.allSettled(queries.map((q) => fetchScoreboardQuery(code, q)));
+  const all = [
+    ...new Map(
+      results
+        .flatMap((r) => (r.status === "fulfilled" ? r.value : []))
+        .filter((m) => m.date)
+        .map((m) => [m.id, m]),
+    ).values(),
+  ];
+  const upcoming = all
+    .filter((m) => m.state !== "post")
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (upcoming.length > 0) return { matches: upcoming.slice(0, 64), mode: "upcoming" };
+  const recent = all
+    .filter((m) => m.state === "post")
+    .sort((a, b) => b.date.localeCompare(a.date));
   return { matches: recent.slice(0, 40), mode: "recent" };
 }
 
@@ -604,7 +584,23 @@ async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; ass
     chunks.push({ from, to: addDays(from, 30) > today ? today : addDays(from, 30) });
   }
   void chunks; void seasonStart;
-  const dayEvents = await fetchDaysBatched(code, 0, 60);
+  // Whole-year scoreboard carries match details (scorers) in one call;
+  // fall back to day-by-day only if that returns nothing.
+  let yearEvents: any[] = [];
+  try {
+    const y = new Date().getFullYear();
+    const [a, b] = await Promise.allSettled([
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${y}&limit=500`).then((r) => r.json()),
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${y - 1}&limit=500`).then((r) => r.json()),
+    ]);
+    const seasonStartMs = new Date(new Date().getMonth() >= 6 ? y : y - 1, 7, 1).getTime();
+    yearEvents = [a, b]
+      .flatMap((r) => (r.status === "fulfilled" ? ((r.value as any)?.events ?? []) : []))
+      .filter((e: any) => new Date(e.date).getTime() >= seasonStartMs);
+  } catch {
+    yearEvents = [];
+  }
+  const dayEvents = yearEvents.length > 0 ? yearEvents : await fetchDaysBatched(code, 0, 60);
   const results = [{ status: "fulfilled" as const, value: dayEvents }];
   const goalMap = new Map<string, Scorer & { total: number }>();
   const assistMap = new Map<string, Scorer & { total: number }>();
@@ -1447,6 +1443,51 @@ function LeagueView({
     /transfer|sign|deal|loan|rumou?r|bid|contract|move|join/i.test(`${a.headline} ${a.description}`),
   );
   const fixtureDays = [...new Set(fixtures.map((m) => fmtDay(new Date(m.date))))];
+  // Knockout cups have no league table in the feed (FA Cup / World Cup
+  // standings return no entries) -- show next ties / recent results
+  // instead of a blank table.
+  const noTable = !loading && rows.length === 0;
+  const cupTeams = [...new Set(fixtures.flatMap((m) => [m.home.name, m.away.name]))].filter(
+    (n) => n && n !== "TBC",
+  );
+  const nextFixture = fixturesMode === "upcoming" ? fixtures[0] : undefined;
+  const cupCard = (
+    <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+      <p className="border-b border-zinc-100 bg-[#0a3d2a] px-4 py-3 text-sm font-extrabold text-white">
+        🏆 {league.name} is a knockout cup — no league table
+      </p>
+      {fixturesLoading ? (
+        <p className="px-4 py-10 text-center text-sm text-zinc-400">⚽ Loading {league.name} matches…</p>
+      ) : fixtures.length === 0 ? (
+        <p className="px-4 py-10 text-center text-sm text-zinc-400">
+          No {league.name} matches in the feed right now. Check the News tab for the latest.
+        </p>
+      ) : (
+        <>
+          <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-2.5 text-sm font-extrabold text-zinc-700">
+            {fixturesMode === "recent"
+              ? `Recent ${league.name} results`
+              : `Next ${league.name} fixtures${nextFixture ? ` · from ${fmtDay(new Date(nextFixture.date))}` : ""}`}
+          </p>
+          {fixtures.slice(0, 10).map((m) => (
+            <div key={m.id}>
+              <p className="bg-zinc-50/60 px-4 pt-2 text-xs font-bold text-zinc-400">
+                {fmtDay(new Date(m.date))}
+              </p>
+              <MatchRow m={m} fav={favorites.includes(favKey(m))} flash={flashIds.includes(m.id)} onFav={onFav} />
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => setTab("fixtures")}
+            className="w-full px-4 py-3 text-sm font-extrabold text-emerald-700 hover:bg-emerald-50"
+          >
+            See all {fixtures.length} {fixturesMode === "recent" ? "results" : "fixtures"} →
+          </button>
+        </>
+      )}
+    </section>
+  );
 
   return (
     <div className="min-w-0">
@@ -1493,13 +1534,20 @@ function LeagueView({
           <div className="rounded-2xl bg-white py-16 text-center text-zinc-400 shadow-sm">⚽ Loading {league.name}…</div>
         ) : tab === "overview" ? (
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
-            <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-              <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Table</p>
-              <StandingsTable rows={rowsWithForm} full formLoading={formLoading} />
-            </section>
+            {noTable ? (
+              cupCard
+            ) : (
+              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Table</p>
+                <StandingsTable rows={rowsWithForm} full formLoading={formLoading} />
+              </section>
+            )}
             <LeaderCard title="👟 Top scorers" rows={leaders.goals} unit="Goals" note={leaders.note || undefined} loading={leadersLoading} />
           </div>
         ) : tab === "table" ? (
+          noTable ? (
+            cupCard
+          ) : (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             {hasSplit ? (
               <div className="flex gap-2 border-b border-zinc-100 px-4 py-3">
@@ -1519,6 +1567,7 @@ function LeagueView({
             ) : null}
             <StandingsTable rows={splitRows} full formLoading={formLoading} />
           </section>
+          )
         ) : tab === "fixtures" ? (
           fixturesLoading ? (
             <div className="rounded-2xl bg-white py-16 text-center text-zinc-400 shadow-sm">
@@ -1529,7 +1578,7 @@ function LeagueView({
               <p className="text-3xl">⚽</p>
               <p className="mt-2 font-bold text-zinc-600">No {league.name} fixtures right now</p>
               <p className="mt-1 text-sm">
-                No upcoming matches in the next 30 days and no recent results in the feed. Check back soon.
+                No upcoming matches and no recent results in the feed. Check the News tab, or check back soon.
               </p>
             </div>
           ) : (
@@ -1542,8 +1591,8 @@ function LeagueView({
                 }`}
               >
                 {fixturesMode === "recent"
-                  ? `No upcoming ${league.name} fixtures in the next 30 days — showing recent results`
-                  : `Upcoming ${league.name} fixtures · next 30 days`}
+                  ? `No upcoming ${league.name} fixtures in the feed — showing recent results`
+                  : `Upcoming ${league.name} fixtures${fixtures[0] ? ` · next match ${fmtDay(new Date(fixtures[0].date))}` : ""}`}
               </p>
               {fixtureDays.map((d) => (
                 <section key={d} className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -1580,6 +1629,37 @@ function LeagueView({
             />
           </div>
         ) : tab === "teams" ? (
+          noTable ? (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Next match</p>
+                <p className="px-4 py-4 text-sm font-semibold text-zinc-700">
+                  {fixturesLoading
+                    ? "⚽ Loading…"
+                    : nextFixture
+                      ? `${nextFixture.home.name} vs ${nextFixture.away.name} · ${fmtDay(new Date(nextFixture.date))} ${fmtTime(nextFixture.date)} (Nigeria time)`
+                      : `No upcoming ${league.name} match in the feed — see recent results in Fixtures.`}
+                </p>
+              </section>
+              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
+                  {fixturesMode === "recent" ? "Teams in recent results" : "Teams in the next fixtures"}
+                </p>
+                <p className="px-4 py-4 text-sm text-zinc-600">
+                  {cupTeams.length > 0 ? cupTeams.slice(0, 24).join(" · ") : "Loading teams…"}
+                </p>
+              </section>
+              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Matches listed</p>
+                <p className="px-4 py-4 text-3xl font-extrabold text-[#0a3d2a]">
+                  {fixtures.length}
+                  <span className="ml-2 text-sm font-bold text-zinc-400">
+                    {fixturesMode === "recent" ? "recent results" : "upcoming fixtures"}
+                  </span>
+                </p>
+              </section>
+            </div>
+          ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <TeamStatCard title="Goals per match" rows={perMatch((r) => r.gf)} value={(v) => v.toFixed(1)} />
             <TeamStatCard title="Goals conceded per match" rows={perMatch((r) => r.ga, true)} value={(v) => v.toFixed(1)} />
@@ -1592,6 +1672,7 @@ function LeagueView({
             <TeamStatCard title="Most wins" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.w || 0) })).sort((a, b) => b.v - a.v)} value={(v) => String(v)} />
             <TeamStatCard title="Fewest defeats" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.l || 0) })).sort((a, b) => a.v - b.v)} value={(v) => String(v)} />
           </div>
+          )
         ) : tab === "transfers" ? (
           <div className="space-y-4">
             <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -1629,7 +1710,14 @@ function LeagueView({
               </select>
             </div>
             {seasonMsg ? <p className="px-4 py-6 text-center text-sm text-zinc-400">{seasonMsg}</p> : null}
-            <StandingsTable rows={seasonRows ?? rowsWithForm} full formLoading={!seasonRows && formLoading} />
+            {noTable && !seasonRows ? (
+              <p className="px-4 py-6 text-center text-sm text-zinc-400">
+                {league.name} is a knockout cup, so there is no season table. See Fixtures for the
+                next ties and recent results.
+              </p>
+            ) : (
+              <StandingsTable rows={seasonRows ?? rowsWithForm} full formLoading={!seasonRows && formLoading} />
+            )}
           </section>
         ) : (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
