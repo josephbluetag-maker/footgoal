@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 const DESCRIPTION =
   "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every minute.";
@@ -2812,6 +2812,146 @@ function teamTextOn(color?: string): string {
   const b = parseInt(color.slice(4, 6), 16);
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62 ? "#111827" : "#ffffff";
 }
+/* 2D animated live pitch: both teams as formation dots shifting with the
+   phase of play, ball passing smoothly toward the attacking goal.
+   Home attacks right in the 1st half, left in the 2nd (teams flip halves);
+   away attacks the opposite way. Movement is animated on the device from
+   the latest event/phase — a visual guide, not tracking data. */
+function Pitch2D(props: {
+  home: Team; away: Team; homeColor: string; awayColor: string;
+  lineups: TeamLineup[]; period?: number; state: string; halfLabel: string;
+  clock: ReactNode; possession?: MatchStat;
+  phase: { label: string; icon: string } | null; phaseIsHome: boolean; phaseTeamName: string;
+  eventLabel?: string; eventIcon?: string; eventMinute?: string; eventPlayer?: string; eventIsHome: boolean;
+  kickoffLabel: string;
+}) {
+  const [t, setT] = useState(() => Date.now());
+  useEffect(() => {
+    if (props.state !== "in") return;
+    let raf = 0; let last = 0;
+    const loop = (ms: number) => { if (ms - last > 50) { last = ms; setT(Date.now()); } raf = requestAnimationFrame(loop); };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [props.state]);
+  const homeDir = (props.period ?? 1) >= 2 ? -1 : 1; // home attacks right, flips 2nd half
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const fallbackXi = (team: string): TeamLineup => ({
+    team, formation: "4-4-2", coach: "",
+    players: ["G", "LB", "CB", "CB", "RB", "LM", "CM", "CM", "RM", "F", "F"].map((pos, i) => ({ name: `${team} ${i + 1}`, jersey: String(i + 1), pos, starter: true })),
+  });
+  const dotsFor = (isHome: boolean) => {
+    const lu = props.lineups[isHome ? 0 : 1] ?? fallbackXi(isHome ? props.home.name : props.away.name);
+    const dir = isHome ? homeDir : -homeDir;
+    const ownGoalX = dir > 0 ? 3 : 97;
+    const attacking = props.phase ? props.phaseIsHome === isHome : false;
+    const push = props.state !== "in" ? 0
+      : attacking ? (props.phase?.label === "Dangerous Attack" ? 26 : props.phase?.label === "Attack" ? 17 : 9)
+      : -4; // defending team drops toward its own goal
+    const lines = formationLines(lu);
+    const dots: { x: number; y: number; jersey: string; gk: boolean }[] = [];
+    lines.forEach((line, li) => {
+      const depth = lines.length <= 1 ? 0.2 : li / (lines.length - 1); // 0 GK .. 1 forwards
+      const baseProgress = 3 + depth * 40; // own goal -> just past halfway at most
+      line.forEach((pl, pi) => {
+        const spread = line.length === 1 ? 31 : 8 + (pi / (line.length - 1)) * 46;
+        const sway = Math.sin(t / 900 + li * 1.7 + pi * 2.3 + (isHome ? 0 : 5)) * 1.1;
+        const swayY = Math.cos(t / 1100 + li * 2.1 + pi * 1.9) * 1.4;
+        const x = clamp(ownGoalX + dir * (baseProgress + (li === 0 ? push * 0.15 : push * (0.45 + depth * 0.55))) + sway, 2.5, 97.5);
+        const y = clamp(spread + swayY, 4, 58);
+        dots.push({ x, y, jersey: pl.jersey || "", gk: li === 0 });
+      });
+    });
+    return dots;
+  };
+  const homeDots = dotsFor(true);
+  const awayDots = dotsFor(false);
+  const attDots = (props.phaseIsHome ? homeDots : awayDots).filter((d) => !d.gk);
+  const attDir = props.phaseIsHome ? homeDir : -homeDir;
+  const goalX = attDir > 0 ? 97 : 3;
+  const kind = props.eventLabel ?? "";
+  const isGoal = /goal/i.test(kind) && !/own/i.test(kind);
+  const isShot = /chance|blocked|penalty/i.test(kind);
+  /* Ball: passes between attacking players, or flies to goal on shot/goal. */
+  const ball = (() => {
+    if (props.state !== "in" || attDots.length < 2) return { x: 50, y: 31 };
+    if (isGoal || isShot) {
+      const cyc = (t % 2400) / 2400;
+      const from = attDots[attDots.length - 1];
+      const k = cyc < 0.35 ? cyc / 0.35 : 1;
+      const e = 1 - Math.pow(1 - k, 2);
+      return { x: from.x + (goalX - from.x) * e, y: from.y + (31 - from.y) * e };
+    }
+    if (kind === "Corner") return { x: goalX, y: 4 };
+    if (kind === "Substitution") return { x: 50, y: 59 };
+    const sorted = [...attDots].sort((a, b) => (b.x - a.x) * attDir);
+    const pool = sorted.slice(0, Math.min(6, sorted.length));
+    const segMs = 1300;
+    const idx = Math.floor(t / segMs) % pool.length;
+    const frac = (t % segMs) / segMs;
+    const a = pool[idx]; const b = pool[(idx + 1) % pool.length];
+    const e = frac * frac * (3 - 2 * frac); // smoothstep pass
+    return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e - Math.sin(frac * Math.PI) * 1.2 };
+  })();
+  const flash = (isGoal || isShot) && props.state === "in" ? 0.35 + 0.3 * Math.sin(t / 160) : 0;
+  const arrowY = 31;
+  const arrowFrom = 50;
+  const arrowTo = clamp(ball.x, 8, 92);
+  const dot = (d: { x: number; y: number; jersey: string; gk: boolean }, color: string, key: string) => (
+    <g key={key}>
+      <circle cx={d.x} cy={d.y} r={d.gk ? 2.5 : 2.3} fill={`#${color}`} stroke="#fff" strokeWidth={0.55} />
+      {d.jersey ? <text x={d.x} y={d.y + 0.85} textAnchor="middle" fontSize={2.1} fontWeight={800} fill={teamTextOn(color)}>{d.jersey}</text> : null}
+    </g>
+  );
+  return (
+    <div className="relative overflow-hidden bg-emerald-700" style={{ backgroundImage: "repeating-linear-gradient(90deg, rgba(255,255,255,0.07) 0 56px, rgba(0,0,0,0.05) 56px 112px)" }}>
+      <svg viewBox="0 0 100 62" className="block h-64 w-full sm:h-72" preserveAspectRatio="none" role="img" aria-label="2D animated live pitch">
+        {props.possession ? <>
+          <rect x={0} y={0} width={props.possession.homeNum} height={62} fill={`#${props.homeColor}`} opacity={0.16} />
+          <rect x={100 - props.possession.awayNum} y={0} width={props.possession.awayNum} height={62} fill={`#${props.awayColor}`} opacity={0.16} />
+        </> : null}
+        <rect x={2} y={2} width={96} height={58} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.45} />
+        <line x1={50} y1={2} x2={50} y2={60} stroke="rgba(255,255,255,0.75)" strokeWidth={0.45} />
+        <circle cx={50} cy={31} r={9} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.45} />
+        <rect x={2} y={14} width={13} height={34} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.45} />
+        <rect x={85} y={14} width={13} height={34} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.45} />
+        <rect x={2} y={22} width={5} height={18} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.45} />
+        <rect x={93} y={22} width={5} height={18} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.45} />
+        {props.phase && props.state === "in" ? (
+          <g opacity={0.9}>
+            <line x1={arrowFrom} y1={arrowY} x2={arrowTo} y2={arrowY} stroke={`#${props.phaseIsHome ? props.homeColor : props.awayColor}`} strokeWidth={1.5} strokeDasharray="3 2" strokeDashoffset={-(t / 90) % 5} strokeLinecap="round" />
+            <polygon points={attDir > 0 ? `${arrowTo + 2.6},${arrowY} ${arrowTo - 0.6},${arrowY - 2.2} ${arrowTo - 0.6},${arrowY + 2.2}` : `${arrowTo - 2.6},${arrowY} ${arrowTo + 0.6},${arrowY - 2.2} ${arrowTo + 0.6},${arrowY + 2.2}`} fill={`#${props.phaseIsHome ? props.homeColor : props.awayColor}`} stroke="#fff" strokeWidth={0.4} />
+          </g>
+        ) : null}
+        {flash > 0 ? <circle cx={goalX} cy={31} r={7 + 2 * Math.sin(t / 160)} fill={isGoal ? "#fbbf24" : "#fff"} opacity={flash} /> : null}
+        {awayDots.map((d, i) => dot(d, props.awayColor, `a${i}`))}
+        {homeDots.map((d, i) => dot(d, props.homeColor, `h${i}`))}
+        <circle cx={ball.x} cy={ball.y} r={3.4} fill="#fbbf24" opacity={0.45} />
+        <circle cx={ball.x} cy={ball.y} r={1.7} fill="#fff" stroke="#111827" strokeWidth={0.45} />
+        <circle cx={ball.x} cy={ball.y} r={0.6} fill="#111827" />
+      </svg>
+      <span className="absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-sm font-black whitespace-nowrap text-white tabular-nums">
+        {props.halfLabel} | {props.clock}
+      </span>
+      {props.phase && props.state === "in" ? (
+        <span className="absolute top-2.5 left-2.5 flex max-w-[46%] items-center gap-1 truncate rounded-full px-2.5 py-1 text-[11px] font-black shadow" style={{ backgroundColor: `#${props.phaseIsHome ? props.homeColor : props.awayColor}`, color: teamTextOn(props.phaseIsHome ? props.homeColor : props.awayColor) }}>
+          {props.phase.icon} {props.phase.label} · {props.phaseTeamName}
+        </span>
+      ) : null}
+      {props.eventLabel ? (
+        <span className="absolute top-2.5 right-2.5 max-w-[42%] truncate rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-bold text-white">
+          {props.eventIcon} {props.eventLabel}{props.eventMinute ? ` ${props.eventMinute}` : ""}{props.eventPlayer ? ` · ${props.eventPlayer}` : ""}
+        </span>
+      ) : null}
+      {isGoal && props.state === "in" ? (
+        <span className="absolute top-11 left-1/2 -translate-x-1/2 rounded-full bg-amber-400 px-3 py-0.5 text-xs font-black tracking-wide text-black shadow">⚽ GOAL!</span>
+      ) : null}
+      <span className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-extrabold text-white"><TeamLogo team={props.home} size={18} /> {props.home.name}{props.possession ? ` ${props.possession.home}` : ""} {homeDir > 0 ? "→" : "←"}</span>
+      <span className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-extrabold text-white">{homeDir > 0 ? "←" : "→"} {props.possession ? `${props.possession.away} ` : ""}{props.away.name} <TeamLogo team={props.away} size={18} /></span>
+      {props.state === "pre" ? <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 px-3 py-1.5 text-sm font-bold whitespace-nowrap text-white">Pitch ready — commentary starts at kickoff</span> : null}
+      {props.state === "pre" ? <span className="sr-only">{props.kickoffLabel}</span> : null}
+    </div>
+  );
+}
 function parseH2H(data: any, m: Match): H2HGame[] {
   const groups: any[] = [...(data?.headToHead ?? []), ...(data?.seasonseries ?? [])];
   const games: H2HGame[] = [];
@@ -4250,20 +4390,6 @@ function MatchView({
           const latest = commentary[0];
           const kind = latest ? commentaryKind(latest) : null;
           const isHomeEvent = latest?.team ? normTeam(latest.team) === normTeam(match.home.name) : true;
-          const hasFeedPos = latest?.x !== undefined && latest?.y !== undefined;
-          const zone = (() => {
-            if (!latest || !kind) return { x: 50, y: 50 };
-            if (hasFeedPos) return { x: Math.min(96, Math.max(4, latest.x ?? 50)), y: Math.min(92, Math.max(8, latest.y ?? 50)) };
-            const att = isHomeEvent ? 88 : 12;
-            const def = isHomeEvent ? 12 : 88;
-            if (/Goal|Penalty|Chance/.test(kind.label)) return { x: att, y: 50 };
-            if (kind.label === "Corner") return { x: isHomeEvent ? 96 : 4, y: 10 };
-            if (kind.label === "Offside") return { x: isHomeEvent ? 78 : 22, y: 42 };
-            if (kind.label === "Substitution") return { x: 50, y: 94 };
-            if (/card|Foul/.test(kind.label)) return { x: 50, y: 50 };
-            void def;
-            return { x: 50, y: 50 };
-          })();
           const state = liveScore?.state ?? match.state;
           const period = match.period ?? latest?.period;
           const halfLabel = state === "post" ? "FT" : isHalfTime ? "HT" : period === 2 ? "2nd" : period && period > 2 ? `ET${period - 2}` : "1st";
@@ -4275,60 +4401,28 @@ function MatchView({
           const recentText = recent.map((c) => `${c.type ?? ""} ${c.text}`).join(" ").toLowerCase();
           const phaseTeamName = latest ? teamOf(latest) || (possession && possession.awayNum > possession.homeNum ? match.away.name : match.home.name) : match.home.name;
           const phaseIsHome = normTeam(phaseTeamName) === normTeam(match.home.name);
-          const finalThird = latest?.x !== undefined ? (phaseIsHome ? latest.x > 72 : latest.x < 28) : false;
-          const attackingThird = latest?.x !== undefined ? (phaseIsHome ? latest.x > 55 : latest.x < 45) : false;
+          const feedX = latest?.x !== undefined ? ((period ?? 1) >= 2 ? 100 - latest.x : latest.x) : undefined;
+          const finalThird = feedX !== undefined ? (phaseIsHome ? feedX > 72 : feedX < 28) : false;
+          const attackingThird = feedX !== undefined ? (phaseIsHome ? feedX > 55 : feedX < 45) : false;
           const phase = state !== "in" ? null
             : /shot|attempt|header|saved|blocked|corner|penalty|goal|chance/.test(recentText) || finalThird
               ? { label: "Dangerous Attack", icon: "🔥" }
               : attackingThird || /free kick|foul|offside|cross/.test(recentText)
                 ? { label: "Attack", icon: "➡️" }
                 : { label: "Possession", icon: "⚽" };
-          const phaseColor = phaseIsHome ? homeColor : awayColor;
-          const wiggleX = Math.sin(now / 650) * (phase?.label === "Dangerous Attack" ? 4.5 : 3);
-          const wiggleY = Math.cos(now / 800) * 3.5;
-          const ballX = Math.min(96, Math.max(4, zone.x + wiggleX));
-          const ballY = Math.min(92, Math.max(8, zone.y + wiggleY));
           return (
           <>
           <section className="overflow-hidden rounded-2xl shadow-sm">
-            <div className="relative h-64 overflow-hidden bg-emerald-700 sm:h-72" style={{ backgroundImage: "repeating-linear-gradient(90deg, rgba(255,255,255,0.07) 0 56px, rgba(0,0,0,0.05) 56px 112px)" }}>
-              {possession ? <>
-                <span className="absolute inset-y-0 left-0 opacity-25" style={{ width: `${possession.homeNum}%`, backgroundColor: `#${homeColor}` }} />
-                <span className="absolute inset-y-0 right-0 opacity-25" style={{ width: `${possession.awayNum}%`, backgroundColor: `#${awayColor}` }} />
-              </> : null}
-              <span className="absolute inset-3 rounded-sm border-2 border-white/70" />
-              <span className="absolute inset-y-3 left-1/2 w-0.5 -translate-x-1/2 bg-white/70" />
-              <span className="absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/70" />
-              <span className="absolute top-1/2 left-3 h-32 w-14 -translate-y-1/2 border-2 border-l-0 border-white/70" />
-              <span className="absolute top-1/2 right-3 h-32 w-14 -translate-y-1/2 border-2 border-r-0 border-white/70" />
-              <span className="absolute top-1/2 left-3 h-16 w-6 -translate-y-1/2 border-2 border-l-0 border-white/70" />
-              <span className="absolute top-1/2 right-3 h-16 w-6 -translate-y-1/2 border-2 border-r-0 border-white/70" />
-              <span className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-sm font-black text-white tabular-nums">
-                {halfLabel} | {state === "in" ? <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /> : state === "post" ? "Full time" : `${fmtTime(match.date)} WAT`}
-              </span>
-              <span className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-xs font-extrabold text-white"><TeamLogo team={match.home} size={18} /> {match.home.name}{possession ? ` ${possession.home}` : ""}</span>
-              <span className="absolute right-3 bottom-3 flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-xs font-extrabold text-white">{possession ? `${possession.away} ` : ""}{match.away.name} <TeamLogo team={match.away} size={18} /></span>
-              {phase ? (
-                <span className="absolute top-12 left-3 z-10 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-black shadow" style={{ backgroundColor: `#${phaseColor}`, color: teamTextOn(phaseColor) }}>
-                  {phase.icon} {phase.label} · {phaseTeamName}
-                </span>
-              ) : null}
-              {phase && state === "in" ? (
-                <span aria-hidden className="absolute z-[5] flex -translate-y-1/2 items-center transition-all duration-1000 ease-in-out" style={{ top: `${ballY}%`, left: phaseIsHome ? "50%" : `${Math.min(50, ballX)}%`, width: `${Math.max(8, Math.abs(ballX - 50))}%`, flexDirection: phaseIsHome ? "row" : "row-reverse" }}>
-                  <span className="h-2.5 flex-1 animate-pulse rounded-full opacity-80" style={{ background: `linear-gradient(${phaseIsHome ? "90deg" : "270deg"}, transparent, #${phaseColor})` }} />
-                  <span className="text-lg leading-none drop-shadow" style={{ color: `#${phaseColor}` }}>{phaseIsHome ? "▶▶" : "◀◀"}</span>
-                </span>
-              ) : null}
-              {latest && kind ? (
-                <span className="absolute z-10 -translate-x-1/2 -translate-y-1/2 transition-all duration-1000 ease-in-out" style={{ left: `${ballX}%`, top: `${ballY}%` }}>
-                  <span className="flex h-6 w-6 animate-bounce items-center justify-center rounded-full border-2 border-white bg-white text-sm shadow">⚽</span>
-                  <span className="absolute top-1/2 left-1/2 -z-10 h-10 w-10 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full bg-amber-400/50" />
-                  <span className={`absolute top-5 w-44 rounded-xl bg-black/75 px-2.5 py-1.5 text-xs font-bold text-white shadow ${zone.x > 62 ? "right-0 text-right" : zone.x < 38 ? "left-0" : "left-1/2 -translate-x-1/2 text-center"}`}>
-                    {kind.icon} {kind.label}{latest.minute ? ` · ${latest.minute}` : ""}{playerOf(latest) ? <span className="block truncate font-extrabold">{playerOf(latest)}</span> : null}
-                  </span>
-                </span>
-              ) : <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/55 px-3 py-1.5 text-sm font-bold text-white">{state === "pre" ? "Pitch ready — commentary starts at kickoff" : "Waiting for the first event…"}</span>}
-            </div>
+            <Pitch2D
+              home={match.home} away={match.away} homeColor={homeColor} awayColor={awayColor}
+              lineups={displayLineups} period={period} state={state} halfLabel={halfLabel}
+              clock={state === "in" ? <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /> : state === "post" ? "Full time" : `${fmtTime(match.date)} WAT`}
+              possession={possession ?? undefined}
+              phase={phase} phaseIsHome={phaseIsHome} phaseTeamName={phaseTeamName}
+              eventLabel={kind?.label} eventIcon={kind?.icon} eventMinute={latest?.minute}
+              eventPlayer={latest ? playerOf(latest) : ""} eventIsHome={isHomeEvent}
+              kickoffLabel={`${fmtTime(match.date)} WAT`}
+            />
           </section>
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
