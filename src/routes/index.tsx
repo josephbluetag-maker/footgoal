@@ -6054,11 +6054,16 @@ export function FootGoal() {
                     ▶ Test
                   </button>
                 </div>
-                <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2.5">
-                  <p className="mb-2 text-sm font-extrabold text-zinc-900">⭐ My Favourite Teams <span className="text-xs font-bold text-zinc-400">(choose 2)</span></p>
-                  <FavouritePicker favs={favTeams} onToggle={toggleFavTeam} />
-                  {favNotice ? <p className="mt-2 text-xs font-bold text-emerald-700">{favNotice}</p> : null}
-                </div>
+                <details className="group mt-2 rounded-xl bg-amber-50 px-3 py-2.5">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-extrabold text-zinc-900 [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0 flex-1 truncate">⭐ My Favourite Teams{favTeams.length > 0 ? ` · ${favTeams.map((f) => `${f.icon} ${f.name}`).join(" · ")}` : ""} <span className="text-xs font-bold text-zinc-400">({favTeams.length}/2)</span></span>
+                    <span aria-hidden="true" className="shrink-0 text-zinc-400 transition-transform group-open:rotate-180">▼</span>
+                  </summary>
+                  <div className="pt-2">
+                    <FavouritePicker favs={favTeams} onToggle={toggleFavTeam} />
+                    {favNotice ? <p className="mt-2 text-xs font-bold text-emerald-700">{favNotice}</p> : null}
+                  </div>
+                </details>
                 {installPrompt && !appInstalled ? (
                   <button type="button" onClick={() => void installApp()} className="mt-1 flex w-full items-center gap-3 rounded-xl bg-amber-400 px-3 py-2.5 text-left text-sm font-extrabold text-emerald-950 hover:bg-amber-300">
                     <span>📲</span> Install App
@@ -6279,18 +6284,6 @@ export function FootGoal() {
           />
         ) : (
         <main id="matches" className="min-w-0 scroll-mt-24">
-          <section className="mb-3 rounded-2xl bg-white p-3 shadow-sm">
-            <details open={favTeams.length === 0}>
-              <summary className="cursor-pointer text-sm font-extrabold text-zinc-900">
-                ⭐ My Favourite Teams {favTeams.length > 0 ? `· ${favTeams.map((f) => `${f.icon} ${f.name}`).join(" · ")}` : "— choose your club or country"}
-                <span className="ml-1 text-xs font-bold text-zinc-400">({favTeams.length}/2)</span>
-              </summary>
-              <div className="pt-2">
-                <FavouritePicker favs={favTeams} onToggle={toggleFavTeam} />
-                {favNotice ? <p className="mt-2 text-xs font-bold text-emerald-700">{favNotice}</p> : null}
-              </div>
-            </details>
-          </section>
           {/* Date strip */}
           <div className="mb-2.5 grid grid-cols-7 overflow-hidden rounded-2xl bg-white shadow-sm">
             {[-3, -2, -1, 0, 1, 2, 3].map((offset) => {
