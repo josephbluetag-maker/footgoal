@@ -2583,38 +2583,56 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
    Data: ESPN summary endpoint (rosters, formation, coach, injuries,
    head-to-head where published) + season scoreboards (form, previous
    meetings) + standings + leaders + league news. Nothing is invented:
-   no odds, no predicted players -- lineups show only when ESPN publishes
-   them, usually about an hour before kickoff, and this page auto-refreshes
-   so they appear on their own. */
+   no odds. Before ESPN publishes the confirmed XI (usually about an hour
+   before kickoff) the Lineup tab shows a clearly labelled Predicted
+   Lineup built from each team's last match XI (squad fallback), then
+   auto-refresh switches it to the confirmed/live lineup on its own. */
 type MatchTab = "preview" | "lineup" | "table" | "h2h" | "commentary" | "stats";
-type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string };
-type TeamLineup = { team: string; logo?: string; formation: string; coach: string; players: LineupPlayer[] };
+type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string; age?: number; goals?: number; assists?: number };
+type TeamLineup = { team: string; id?: string; logo?: string; color?: string; altColor?: string; formation: string; coach: string; players: LineupPlayer[]; predicted?: boolean; source?: string };
 type H2HGame = { date: string; home: string; away: string; homeScore: string; awayScore: string; league: string; state: string };
-type Injury = { team: string; player: string; status: string; detail: string };
+type Injury = { team: string; player: string; status: string; detail: string; id?: string; headshot?: string; age?: number };
 type CommentaryItem = { minute: string; text: string; seq: number };
 type MatchStat = { label: string; home: string; away: string; homeNum: number; awayNum: number };
 type PlayerStat = { name: string; team: string; goals: number; assists: number; shots: number; onTarget: number };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+function headshotFor(id?: string, href?: string): string | undefined {
+  if (href) return href;
+  return id ? `https://a.espncdn.com/i/headshots/soccer/players/full/${id}.png` : undefined;
+}
 function parseLineups(data: any): TeamLineup[] {
   const rosters: any[] = data?.rosters ?? data?.boxscore?.rosters ?? [];
   return rosters
     .map((r: any) => ({
       team: String(r?.team?.displayName ?? r?.team?.name ?? ""),
+      id: r?.team?.id ? String(r.team.id) : undefined,
       logo: r?.team?.logo ?? r?.team?.logos?.[0]?.href,
+      color: r?.team?.color ? String(r.team.color).replace(/^#/, "") : undefined,
+      altColor: r?.team?.alternateColor ? String(r.team.alternateColor).replace(/^#/, "") : undefined,
       formation: String(r?.formation ?? ""),
       coach: String(
-        (Array.isArray(r?.coach) ? r.coach[0]?.displayName : r?.coach?.displayName) ?? "",
+        (Array.isArray(r?.coach) ? r.coach.find((c: any) => c?.displayName)?.displayName : r?.coach?.displayName) ?? "",
       ),
       players: ((r?.roster ?? []) as any[])
-        .map((p: any) => ({
-          id: p?.athlete?.id ? String(p.athlete.id) : undefined,
-          name: String(p?.athlete?.displayName ?? p?.athlete?.shortName ?? p?.displayName ?? ""),
-          jersey: String(p?.jersey ?? p?.athlete?.jersey ?? ""),
-          pos: String(p?.position?.abbreviation ?? p?.position?.name ?? p?.athlete?.position?.abbreviation ?? ""),
-          starter: p?.starter === true,
-          headshot: p?.athlete?.headshot?.href as string | undefined,
-        }))
+        .map((p: any) => {
+          const id = p?.athlete?.id ? String(p.athlete.id) : undefined;
+          const stat = (name: string) => {
+            const st = (p?.stats ?? []).find((x: any) => x.name === name);
+            return st ? Number(st.displayValue ?? st.value) : undefined;
+          };
+          return {
+            id,
+            name: String(p?.athlete?.displayName ?? p?.athlete?.shortName ?? p?.displayName ?? ""),
+            jersey: String(p?.jersey ?? p?.athlete?.jersey ?? ""),
+            pos: String(p?.position?.abbreviation ?? p?.position?.name ?? p?.athlete?.position?.abbreviation ?? ""),
+            starter: p?.starter === true,
+            headshot: headshotFor(id, p?.athlete?.headshot?.href as string | undefined),
+            age: Number(p?.athlete?.age) || undefined,
+            goals: stat("totalGoals"),
+            assists: stat("goalAssists"),
+          };
+        })
         .filter((p: LineupPlayer) => p.name),
     }))
     .filter((t: TeamLineup) => t.team && t.players.length > 0);
@@ -2627,9 +2645,13 @@ function parseInjuries(data: any): Injury[] {
     for (const i of (g?.injuries ?? []) as any[]) {
       const player = String(i?.athlete?.displayName ?? i?.athlete?.shortName ?? "");
       if (!player) continue;
+      const id = i?.athlete?.id ? String(i.athlete.id) : undefined;
       out.push({
         team,
         player,
+        id,
+        headshot: headshotFor(id, i?.athlete?.headshot?.href),
+        age: Number(i?.athlete?.age) || undefined,
         status: String(i?.status ?? i?.type?.description ?? ""),
         detail: [i?.details?.type, i?.details?.returnDate ? `back ${i.details.returnDate}` : ""]
           .filter(Boolean)
@@ -2638,6 +2660,64 @@ function parseInjuries(data: any): Injury[] {
     }
   }
   return out;
+}
+/* Pitch layout: sort starters by depth, slice by formation lines
+   (e.g. 4-2-3-1), left-to-right inside each line. */
+function posDepth(pos: string): number {
+  const p = pos.toUpperCase();
+  if (/^G/.test(p)) return 0;
+  if (/^(LB|RB|CD|CB|D)/.test(p)) return 1;
+  if (/^(LWB|RWB|WB)/.test(p)) return 1.5;
+  if (/^DM/.test(p)) return 2;
+  if (/^(LM|RM|CM|M)/.test(p)) return 2.5;
+  if (/^AM/.test(p)) return 3;
+  if (/^(LW|RW|LF|RF)/.test(p)) return 3.5;
+  return 4;
+}
+function posSide(pos: string): number {
+  const p = pos.toUpperCase();
+  if (/^(LB|LWB|LW|LF)/.test(p)) return -3;
+  if (/^(RB|RWB|RW|RF)/.test(p)) return 3;
+  if (/^(LM|AM-L)/.test(p)) return -2;
+  if (/^(RM|AM-R)/.test(p)) return 2;
+  if (p.endsWith("-L") || p.includes("L")) return -1;
+  if (p.endsWith("-R") || p.includes("R")) return 1;
+  return 0;
+}
+function formationLines(lu: TeamLineup): LineupPlayer[][] {
+  const starters = lu.players.filter((p) => p.starter);
+  const xi = starters.length >= 7 ? starters : lu.players.slice(0, 11);
+  const gk = xi.filter((p) => posDepth(p.pos) === 0).slice(0, 1);
+  const outfield = xi
+    .filter((p) => !gk.includes(p))
+    .sort((a, b) => posDepth(a.pos) - posDepth(b.pos) || posSide(a.pos) - posSide(b.pos));
+  const sizes = lu.formation
+    .split("-")
+    .map((n) => Number(n))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const lines: LineupPlayer[][] = [];
+  if (gk.length) lines.push(gk);
+  if (sizes.length >= 2 && sizes.reduce((a, b) => a + b, 0) === outfield.length) {
+    let at = 0;
+    for (const size of sizes) {
+      lines.push(outfield.slice(at, at + size).sort((a, b) => posSide(a.pos) - posSide(b.pos)));
+      at += size;
+    }
+  } else {
+    for (const depth of [1, 1.5, 2, 2.5, 3, 3.5, 4]) {
+      const line = outfield.filter((p) => posDepth(p.pos) === depth);
+      if (line.length) lines.push(line.sort((a, b) => posSide(a.pos) - posSide(b.pos)));
+    }
+    if (lines.length <= 1 && outfield.length) lines.push(outfield);
+  }
+  return lines.filter((l) => l.length > 0);
+}
+function teamTextOn(color?: string): string {
+  if (!color || color.length < 6) return "#ffffff";
+  const r = parseInt(color.slice(0, 2), 16);
+  const g = parseInt(color.slice(2, 4), 16);
+  const b = parseInt(color.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62 ? "#111827" : "#ffffff";
 }
 function parseH2H(data: any, m: Match): H2HGame[] {
   const groups: any[] = [...(data?.headToHead ?? []), ...(data?.seasonseries ?? [])];
@@ -2801,6 +2881,9 @@ function MatchView({
   const league = leagueOf(match.league);
   const [tab, setTab] = useState<MatchTab>("preview");
   const [lineups, setLineups] = useState<TeamLineup[]>([]);
+  const [predicted, setPredicted] = useState<TeamLineup[]>([]);
+  const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
+  const [lineupInfo, setLineupInfo] = useState<"names" | "stats" | "age">("names");
   const [injuries, setInjuries] = useState<Injury[]>([]);
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
@@ -2899,11 +2982,88 @@ function MatchView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [match.id]);
 
+  // Predicted lineup: each team's last-match XI + formation/bench,
+  // enriched with squad photos/ages and any roster injury status.
+  // Squad fallback (1 GK, 4 DEF, 3 MID, 3 FWD) if no last-match XI.
+  useEffect(() => {
+    if (match.state !== "pre" || seasonMatches.length === 0) return;
+    let alive = true;
+    const lastOf = (team: string) =>
+      seasonMatches
+        .filter((x) => x.state === "post" && x.date < match.date && (normTeam(x.home.name) === normTeam(team) || normTeam(x.away.name) === normTeam(team)))
+        .sort((a, b) => b.date.localeCompare(a.date))[0];
+    const buildFor = async (team: Team): Promise<{ lu: TeamLineup | null; absences: Injury[] }> => {
+      const absences: Injury[] = [];
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      let squad: any[] = [];
+      if (team.id) {
+        try {
+          const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league}/teams/${team.id}/roster`).then((x) => x.json());
+          squad = Array.isArray(r?.athletes) ? r.athletes : [];
+          for (const a of squad) {
+            const inj = Array.isArray(a?.injuries) ? a.injuries : [];
+            const statusName = String(a?.status?.name ?? "");
+            if (inj.length === 0 && (!statusName || statusName === "Active")) continue;
+            const id = a?.id ? String(a.id) : undefined;
+            absences.push({
+              team: team.name,
+              player: String(a?.displayName ?? ""),
+              id,
+              headshot: headshotFor(id, a?.headshot?.href),
+              age: Number(a?.age) || undefined,
+              status: String(inj[0]?.status ?? statusName ?? ""),
+              detail: [inj[0]?.details?.type, inj[0]?.details?.returnDate ? `back ${inj[0].details.returnDate}` : ""].filter(Boolean).join(" · "),
+            });
+          }
+        } catch { /* squad is best-effort */ }
+      }
+      const enrich = (lu: TeamLineup): TeamLineup => ({
+        ...lu,
+        logo: lu.logo ?? team.logo,
+        players: lu.players.map((p) => {
+          const a = squad.find((x: any) => String(x?.id ?? "") === String(p.id ?? "") || normTeam(String(x?.displayName ?? "")) === normTeam(p.name));
+          return a ? { ...p, age: p.age ?? (Number(a.age) || undefined), jersey: p.jersey || String(a.jersey ?? ""), headshot: p.headshot ?? headshotFor(p.id, a.headshot?.href) } : p;
+        }),
+      });
+      const last = lastOf(team.name);
+      if (last) {
+        try {
+          const eid = last.eventId ?? last.id.replace(`${last.league}-`, "");
+          const data: any = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${last.league}/summary?event=${encodeURIComponent(eid)}`).then((x) => x.json());
+          const found = parseLineups(data).find((t) => normTeam(t.team) === normTeam(team.name));
+          if (found && found.players.some((p) => p.starter)) {
+            const opp = normTeam(last.home.name) === normTeam(team.name) ? last.away.name : last.home.name;
+            return { lu: enrich({ ...found, team: team.name, predicted: true, source: `Based on ${team.name}'s last match vs ${opp} (${fmtDay(new Date(last.date))})` }), absences };
+          }
+        } catch { /* fall through to squad */ }
+      }
+      if (squad.length >= 11) {
+        const byPos = (re: RegExp) => squad.filter((a: any) => re.test(String(a?.position?.abbreviation ?? "")));
+        const pick = [...byPos(/^G/).slice(0, 1), ...byPos(/^D/).slice(0, 4), ...byPos(/^M/).slice(0, 3), ...byPos(/^F/).slice(0, 3)];
+        const rest = squad.filter((a: any) => !pick.includes(a)).slice(0, 9);
+        const toPlayer = (a: any, starter: boolean): LineupPlayer => {
+          const id = a?.id ? String(a.id) : undefined;
+          return { id, name: String(a?.displayName ?? ""), jersey: String(a?.jersey ?? ""), pos: String(a?.position?.abbreviation ?? ""), starter, headshot: headshotFor(id, a?.headshot?.href), age: Number(a?.age) || undefined };
+        };
+        return { lu: { team: team.name, id: team.id, logo: team.logo, formation: "4-3-3", coach: "", predicted: true, source: `Predicted from the ${team.name} squad in the feed`, players: [...pick.map((a: any) => toPlayer(a, true)), ...rest.map((a: any) => toPlayer(a, false))] }, absences };
+      }
+      /* eslint-enable @typescript-eslint/no-explicit-any */
+      return { lu: null, absences };
+    };
+    void Promise.all([buildFor(match.home), buildFor(match.away)]).then(([h, a]) => {
+      if (!alive) return;
+      setPredicted([h.lu, a.lu].filter(Boolean) as TeamLineup[]);
+      setRosterAbsences([...h.absences, ...a.absences].filter((x) => x.player));
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [match.id, seasonMatches.length]);
+
   // Lineups usually land about an hour before kickoff: refresh the summary
   // every 60s, and every 20s inside 75 minutes of kickoff / while live.
   useEffect(() => {
     const near = Math.abs(kickoffMs - Date.now()) < 75 * 60_000 || match.state === "in";
-    const t = setInterval(() => void loadSummary(), near ? 25_000 : 60_000);
+    const t = setInterval(() => void loadSummary(), near ? 20_000 : 60_000);
     return () => clearInterval(t);
   }, [loadSummary, kickoffMs, match.state]);
 
@@ -3017,61 +3177,109 @@ function MatchView({
     </div>
   );
 
-  const lineupBlock = (lu: TeamLineup) => {
-    const starters = lu.players.filter((p) => p.starter);
-    const subs = lu.players.filter((p) => !p.starter);
-    const lineOf = (pos: string) =>
-      /^G/i.test(pos) ? 0 : /^(D|CB|LB|RB|WB)/i.test(pos) ? 1 : /^(M|DM|CM|AM|LM|RM)/i.test(pos) ? 2 : 3;
-    const lines = [0, 1, 2, 3].map((n) => starters.filter((p) => lineOf(p.pos) === n));
-    const playerChip = (p: LineupPlayer) => (
-      <button type="button" key={`${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[72px] flex-col items-center text-center">
-        {p.headshot ? (
-          <img src={p.headshot} alt="" className="h-10 w-10 rounded-full bg-white object-cover shadow" loading="lazy" />
-        ) : (
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-xs font-extrabold text-emerald-800 shadow">
-            {p.jersey || "⚽"}
-          </span>
-        )}
-        <span className="mt-1 w-full truncate text-[11px] leading-tight font-bold text-white">
-          {p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}
-        </span>
-        {p.pos ? <span className="text-[10px] text-emerald-200">{p.pos}</span> : null}
-      </button>
+  const confirmedFor = (team: string) =>
+    lineups.find((t) => normTeam(t.team) === normTeam(team) && t.players.some((pl) => pl.starter));
+  const displayLineups: TeamLineup[] = [match.home, match.away]
+    .map((team) => confirmedFor(team.name) ?? predicted.find((t) => normTeam(t.team) === normTeam(team.name)) ?? null)
+    .filter(Boolean) as TeamLineup[];
+  const allConfirmed = displayLineups.length === 2 && displayLineups.every((t) => !t.predicted);
+  const anyPredicted = displayLineups.some((t) => t.predicted);
+  const allAbsences: Injury[] = [...injuries, ...rosterAbsences].filter(
+    (x, i, arr) => arr.findIndex((y) => normTeam(y.team) === normTeam(x.team) && normTeam(y.player) === normTeam(x.player)) === i,
+  );
+  const seasonStatOf = (p: LineupPlayer) => {
+    const g = leaders.goals.find((x) => (p.id && x.id === p.id) || normTeam(x.name) === normTeam(p.name));
+    const a = leaders.assists.find((x) => (p.id && x.id === p.id) || normTeam(x.name) === normTeam(p.name));
+    const goals = g ? Number(g.goals) : p.goals;
+    const assists = a ? Number(a.goals) : p.assists;
+    if (goals === undefined && assists === undefined) return p.pos;
+    return `${goals ?? 0}G · ${assists ?? 0}A`;
+  };
+  const playerSub = (p: LineupPlayer) =>
+    lineupInfo === "age" ? (p.age ? `${p.age} yrs` : p.pos) : lineupInfo === "stats" ? seasonStatOf(p) : p.pos;
+  const playerFace = (lu: TeamLineup, p: LineupPlayer, size: number) =>
+    p.headshot ? (
+      <img
+        src={p.headshot}
+        alt={p.name}
+        loading="lazy"
+        className="rounded-full bg-white object-cover shadow"
+        style={{ width: size, height: size, boxShadow: `0 0 0 2px #${lu.color ?? "10b981"}` }}
+        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+      />
+    ) : (
+      <span
+        className="flex items-center justify-center rounded-full bg-white text-xs font-extrabold text-emerald-900 shadow"
+        style={{ width: size, height: size, boxShadow: `0 0 0 2px #${lu.color ?? "10b981"}` }}
+      >
+        {p.jersey || "⚽"}
+      </span>
     );
+  const pitchChip = (lu: TeamLineup, p: LineupPlayer) => (
+    <button
+      type="button"
+      key={`${p.jersey}-${p.name}`}
+      onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })}
+      className="flex w-[68px] shrink-0 flex-col items-center text-center sm:w-[76px]"
+    >
+      {playerFace(lu, p, 44)}
+      <span className="mt-1 w-full truncate text-[11px] leading-tight font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
+        {p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}
+      </span>
+      {playerSub(p) ? <span className="text-[10px] font-semibold text-emerald-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">{playerSub(p)}</span> : null}
+    </button>
+  );
+  const teamHeader = (lu: TeamLineup) => (
+    <div
+      className="flex flex-wrap items-center gap-2 px-4 py-2.5"
+      style={{ backgroundColor: `#${lu.color ?? "0a3d2a"}`, color: teamTextOn(lu.color) }}
+    >
+      {lu.logo ? <img src={lu.logo} alt="" className="h-7 w-7 rounded-full bg-white object-contain p-0.5" /> : null}
+      <p className="font-extrabold">{lu.team}</p>
+      {lu.formation ? <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-xs font-extrabold">{lu.formation}</span> : null}
+      <span className="ml-auto rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-extrabold">
+        {lu.predicted ? "Predicted" : match.state === "in" ? "Live lineup" : "Confirmed"}
+      </span>
+    </div>
+  );
+  const pitchHalf = (lu: TeamLineup, flip: boolean) => {
+    const lines = formationLines(lu);
+    const shown = flip ? [...lines].reverse() : lines;
     return (
-      <section key={lu.team} className="overflow-hidden rounded-2xl bg-white shadow-sm">
-        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 px-4 py-3">
-          {lu.logo ? <img src={lu.logo} alt="" className="h-6 w-6 object-contain" /> : null}
-          <p className="font-extrabold text-zinc-800">{lu.team}</p>
-          {lu.formation ? <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-extrabold text-emerald-800">{lu.formation}</span> : null}
-          {lu.coach ? <span className="text-xs text-zinc-400">Coach: {lu.coach}</span> : null}
+      <div key={lu.team}>
+        {teamHeader(lu)}
+        <div className="space-y-3 px-2 py-4">
+          {shown.map((line, i) => (
+            <div key={i} className="flex items-start justify-center gap-1 sm:gap-2">
+              {line.map((pl) => pitchChip(lu, pl))}
+            </div>
+          ))}
         </div>
-        {starters.length > 0 ? (
-          <div className="space-y-4 bg-gradient-to-b from-emerald-800 to-emerald-950 px-3 py-5">
-            {lines.map((line, i) =>
-              line.length > 0 ? (
-                <div key={i} className="flex flex-wrap items-start justify-center gap-2">
-                  {line.map(playerChip)}
-                </div>
-              ) : null,
-            )}
-          </div>
-        ) : null}
-        <div className="px-4 py-3">
-          <p className="text-xs font-extrabold tracking-wide text-zinc-400 uppercase">
-            {starters.length > 0 ? "Starting XI & substitutes" : "Squad"}
-          </p>
-          <div className="mt-2 grid gap-1 sm:grid-cols-2">
-            {[...starters, ...subs].map((p) => (
-              <button type="button" key={`list-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="truncate text-left text-sm text-zinc-700 hover:text-emerald-700 hover:underline">
-                <span className="font-bold tabular-nums">{p.jersey || "-"}</span> {p.name}
-                {p.pos ? <span className="text-zinc-400"> · {p.pos}</span> : null}
-                {!p.starter && starters.length > 0 ? <span className="text-zinc-400"> (sub)</span> : null}
-              </button>
-            ))}
-          </div>
+      </div>
+    );
+  };
+  const benchList = (lu: TeamLineup) => {
+    const subs = lu.players.filter((pl) => !pl.starter);
+    return (
+      <div key={`bench-${lu.team}`} className="min-w-0 flex-1">
+        {teamHeader(lu)}
+        <div className="space-y-1 px-3 py-3">
+          {subs.length > 0 ? subs.map((pl) => (
+            <button
+              type="button"
+              key={`sub-${pl.jersey}-${pl.name}`}
+              onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })}
+              className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-emerald-50"
+            >
+              {playerFace(lu, pl, 32)}
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-bold text-zinc-800">{pl.jersey ? `${pl.jersey} ` : ""}{pl.name}</span>
+                <span className="block text-xs text-zinc-400">{[pl.pos, playerSub(pl) !== pl.pos ? playerSub(pl) : ""].filter(Boolean).join(" · ")}</span>
+              </span>
+            </button>
+          )) : <p className="px-1.5 py-2 text-sm text-zinc-400">Bench not in the feed yet.</p>}
         </div>
-      </section>
+      </div>
     );
   };
 
@@ -3227,52 +3435,107 @@ function MatchView({
         ) : null}
 
         {tab === "lineup" ? (
-          lineups.length > 0 ? (
+          displayLineups.length > 0 ? (
             <>
-              <p className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900 shadow-sm">
-                ✅ Lineups are out. This page refreshes itself, so changes and substitutes appear here.
-              </p>
-              {lineups.map(lineupBlock)}
-              {injuries.length > 0 ? (
-                <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-                  <p className="text-sm font-extrabold text-zinc-800">🚑 Injured &amp; suspended</p>
-                  <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                    {injuries.map((i, n) => (
-                      <p key={n} className="text-sm text-zinc-700">
-                        <span className="font-bold">{i.player}</span>
-                        {i.team ? <span className="text-zinc-400"> · {i.team}</span> : null}
-                        {i.status ? <span className="text-red-600"> · {i.status}</span> : null}
-                        {i.detail ? <span className="block text-xs text-zinc-400">{i.detail}</span> : null}
-                      </p>
+              <section className="overflow-hidden rounded-2xl bg-zinc-900 shadow-sm">
+                <div className="px-4 pt-4 pb-1 text-center">
+                  <p className="text-lg font-extrabold text-white">
+                    {allConfirmed ? (match.state === "in" ? "Live Lineup" : "Confirmed Lineup") : anyPredicted ? "Predicted Lineup" : "Lineup"}
+                  </p>
+                  <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-zinc-400">
+                    {allConfirmed
+                      ? "✅ Lineups are out. This page refreshes itself, so changes and substitutes appear here."
+                      : `Predicted from each team's last match. Confirmed lineups usually land about 1 hour before kickoff${match.state === "pre" && now < lineupAt ? ` (around ${fmtTime(new Date(lineupAt).toISOString())} WAT, in ${countdownText(lineupAt - now)})` : ""} and this page will switch by itself.`}
+                  </p>
+                  {displayLineups.filter((t) => t.source).map((t) => (
+                    <p key={t.team} className="mt-0.5 text-[11px] text-zinc-500">{t.source}</p>
+                  ))}
+                  <div className="mt-3 flex flex-wrap justify-center gap-2 pb-2">
+                    {([["names", "Names"], ["stats", "Season stats"], ["age", "Age"]] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setLineupInfo(key)}
+                        className={`rounded-full px-4 py-1.5 text-sm font-extrabold ${lineupInfo === key ? "bg-emerald-500 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
+                      >
+                        {label}
+                      </button>
                     ))}
                   </div>
-                </section>
-              ) : null}
+                </div>
+                <div className="relative mx-2 mb-3 overflow-hidden rounded-xl bg-gradient-to-b from-emerald-900 via-emerald-800 to-emerald-950">
+                  <div className="pointer-events-none absolute inset-x-6 top-0 h-14 rounded-b-lg border-2 border-t-0 border-white/25" />
+                  <div className="pointer-events-none absolute inset-x-6 bottom-0 h-14 rounded-t-lg border-2 border-b-0 border-white/25" />
+                  <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/25" />
+                  <div className="relative">
+                    {displayLineups[0] ? pitchHalf(displayLineups[0], false) : null}
+                    <div className="mx-3 border-t-2 border-white/30" />
+                    {displayLineups[1] ? pitchHalf(displayLineups[1], true) : null}
+                  </div>
+                </div>
+              </section>
+              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">🪑 Bench / Substitutes</p>
+                <div className="flex flex-col sm:flex-row">{displayLineups.map(benchList)}</div>
+              </section>
+              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
+                <p className="text-center text-sm font-extrabold text-zinc-800">Coach</p>
+                <div className="mt-3 grid grid-cols-2 gap-4 text-center">
+                  {displayLineups.map((lu) => (
+                    <div key={`coach-${lu.team}`}>
+                      {lu.logo ? <img src={lu.logo} alt="" className="mx-auto h-10 w-10 object-contain" /> : null}
+                      <p className="mt-1 font-extrabold text-zinc-800">{lu.coach || "Not in feed yet"}</p>
+                      <p className="text-xs text-zinc-400">{lu.team}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
+                <p className="text-center text-sm font-extrabold text-zinc-800">🚑 Injured &amp; suspended players</p>
+                {allAbsences.length > 0 ? (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    {allAbsences.map((i, n) => {
+                      const lu = displayLineups.find((t) => normTeam(t.team) === normTeam(i.team)) ?? displayLineups[0];
+                      const suspended = /suspend|red card|ban/i.test(`${i.status} ${i.detail}`);
+                      return (
+                        <button
+                          type="button"
+                          key={n}
+                          onClick={() => onPlayer?.({ id: i.id, name: i.player, team: i.team, league: match.league })}
+                          className="flex items-center gap-3 rounded-xl bg-zinc-50 px-3 py-2.5 text-left hover:bg-emerald-50"
+                        >
+                          <span className="relative shrink-0">
+                            {playerFace(lu, { name: i.player, jersey: "", pos: "", starter: false, headshot: i.headshot }, 44)}
+                            <span className="absolute -right-1 -bottom-1 rounded-full bg-white px-0.5 text-[11px] shadow">{suspended ? "🟥" : "🩹"}</span>
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-extrabold text-zinc-800">{i.player}</span>
+                            <span className="block truncate text-xs text-zinc-400">{i.team}{i.age ? ` · ${i.age} yrs` : ""}</span>
+                            <span className="block truncate text-xs font-semibold text-red-600">{[i.status, i.detail].filter(Boolean).join(" · ") || (suspended ? "Suspended" : "Injured")}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-center text-sm text-zinc-400">
+                    No injured or suspended players in the data feed for this match yet. If ESPN publishes them, they will show here with pictures.
+                  </p>
+                )}
+              </section>
             </>
           ) : (
             <section className="rounded-2xl bg-white px-5 py-10 text-center shadow-sm">
               <p className="text-4xl">📋</p>
-              <p className="mt-3 font-extrabold text-zinc-800">Lineup expected about 1 hour before kickoff</p>
-              {match.state === "pre" ? (
-                <>
-                  <p className="mt-2 text-sm text-zinc-500">
-                    {now < lineupAt
-                      ? `Expected around ${fmtTime(new Date(lineupAt).toISOString())} WAT — in ${countdownText(lineupAt - now)}.`
-                      : "Kickoff is close — the teams should be announced any moment now."}
-                  </p>
-                  <p className="mt-1 text-sm font-bold text-amber-600 tabular-nums">
-                    Kickoff in {countdownText(toKickoff)}
-                  </p>
-                </>
-              ) : (
-                <p className="mt-2 text-sm text-zinc-500">
-                  The data feed has not published lineups for this match yet. This page keeps checking automatically.
-                </p>
-              )}
-              <p className="mx-auto mt-4 max-w-sm text-xs leading-relaxed text-zinc-400">
-                We only show real announced lineups — no guessed players. Leave this page open and
-                the starting XI will appear here by itself.
+              <p className="mt-3 font-extrabold text-zinc-800">Building the predicted lineup…</p>
+              <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-zinc-500">
+                {match.state === "pre"
+                  ? `Predicted XIs from each team's last match are loading. Confirmed lineups are expected about 1 hour before kickoff${now < lineupAt ? ` (around ${fmtTime(new Date(lineupAt).toISOString())} WAT)` : ""} and will replace them automatically.`
+                  : "The data feed has not published lineups for this match yet. This page keeps checking automatically."}
               </p>
+              {match.state === "pre" ? (
+                <p className="mt-2 text-sm font-bold text-amber-600 tabular-nums">Kickoff in {countdownText(toKickoff)}</p>
+              ) : null}
             </section>
           )
         ) : null}
