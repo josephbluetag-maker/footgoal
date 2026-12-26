@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 const DESCRIPTION =
-  "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every few seconds.";
+  "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every second while matches are live.";
 
 /* Supabase: FOOTGOAL's own project (Google sign-in + tables live there).
    The repo .env VITE_SUPABASE_URL points at Lovable Cloud's project, so only
@@ -2064,6 +2064,7 @@ type CustomNews = {
 type Announcement = { text: string; on: boolean; color: string };
 type SiteSettings = {
   refreshSeconds: number;
+  liveRefreshSeconds?: number; // 1s live poll (supersedes the old 5s refreshSeconds)
   soundDefault: boolean;
   goalSound: number; // admin default goal sound id, see GOAL_SOUNDS
   disabledLeagues: string[];
@@ -2077,7 +2078,8 @@ type SiteSettings = {
   vapidPublicKey?: string; // Web Push public key (private key lives only as a Supabase secret)
 };
 const DEFAULT_SETTINGS: SiteSettings = {
-  refreshSeconds: 5,
+  refreshSeconds: 1,
+  liveRefreshSeconds: 1,
   soundDefault: true,
   goalSound: 1,
   disabledLeagues: [],
@@ -3177,15 +3179,19 @@ function MatchView({
   }, []);
 
   const summaryBusyRef = useRef(false);
+  const summaryFailuresRef = useRef(0);
+  const summaryBackoffUntilRef = useRef(0);
   const loadSummary = useCallback(async () => {
-    if (summaryBusyRef.current) return; // 5s live refresh never stacks
+    if (summaryBusyRef.current) return; // 1s live refresh never stacks
+    if (Date.now() < summaryBackoffUntilRef.current) return; // error backoff
     summaryBusyRef.current = true;
     try {
       const res = await fetch(
         `https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league}/summary?event=${encodeURIComponent(eventId)}`,
         { cache: "no-store" },
       );
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(String(res.status));
+      summaryFailuresRef.current = 0;
       /* eslint-disable @typescript-eslint/no-explicit-any */
       const data: any = await res.json();
       const receivedAt = Date.now();
@@ -3229,8 +3235,14 @@ function MatchView({
       );
       if (ref?.displayName) setReferee(String(ref.displayName));
       /* eslint-enable @typescript-eslint/no-explicit-any */
-    } catch {
-      /* summary is best-effort; preview still works from scoreboard data */
+    } catch (e) {
+      /* Summary is best-effort; preview still works from scoreboard data.
+         Back off exponentially (longer on 429) so the 1s poll never
+         hammers ESPN when the feed is failing or rate-limiting. */
+      summaryFailuresRef.current += 1;
+      const rateLimited = e instanceof Error && e.message === "429";
+      const wait = rateLimited ? 15_000 : Math.min(30_000, 1000 * 2 ** Math.min(summaryFailuresRef.current, 5));
+      summaryBackoffUntilRef.current = Date.now() + wait;
     } finally {
       summaryBusyRef.current = false;
     }
@@ -3351,12 +3363,14 @@ function MatchView({
   }, [match.id, seasonMatches.length]);
 
   // Lineups usually land about an hour before kickoff: refresh the summary
-  // every 60s, every 20s inside 75 minutes of kickoff, and every 5s while
-  // live so commentary events arrive almost as they happen.
+  // every 60s, every 20s inside 75 minutes of kickoff, and every 1s while
+  // live (in-flight guard + error backoff in loadSummary) so commentary
+  // events arrive almost as they happen.
   const liveNow = match.state === "in" || liveScore?.state === "in";
   useEffect(() => {
     const near = Math.abs(kickoffMs - Date.now()) < 75 * 60_000 || liveNow;
-    const t = setInterval(() => void loadSummary(), liveNow ? 5_000 : near ? 20_000 : 60_000);
+    if (liveNow) void loadSummary();
+    const t = setInterval(() => void loadSummary(), liveNow ? 1_000 : near ? 20_000 : 60_000);
     return () => clearInterval(t);
   }, [loadSummary, kickoffMs, liveNow]);
 
@@ -6062,12 +6076,12 @@ function AdminView({
               <label className="mt-4 block text-sm font-bold text-zinc-700">
                 Live refresh (when a match is live)
                 <select
-                  value={settings.refreshSeconds}
-                  onChange={(e) => onSettings({ ...settings, refreshSeconds: Number(e.target.value) })}
+                  value={settings.liveRefreshSeconds ?? 1}
+                  onChange={(e) => onSettings({ ...settings, liveRefreshSeconds: Number(e.target.value), refreshSeconds: Number(e.target.value) })}
                   className={`${inputCls} mt-1.5`}
                 >
-                  {[5, 10, 20, 30].map((s) => (
-                    <option key={s} value={s}>{s} seconds</option>
+                  {[1, 5, 10, 20, 30].map((s) => (
+                    <option key={s} value={s}>{s} second{s === 1 ? " (fastest)" : "s"}</option>
                   ))}
                 </select>
               </label>
@@ -6764,6 +6778,11 @@ export function FootGoal() {
   );
   const prevDayRef = useRef<string>("");
   const loadInFlightRef = useRef(false);
+  const byLeagueRef = useRef<Partial<Record<LeagueCode, Match[]>>>({});
+  byLeagueRef.current = byLeague;
+  const loadFailuresRef = useRef(0);
+  const loadBackoffUntilRef = useRef(0);
+  const lastFullLoadRef = useRef(0);
   const interactedRef = useRef(false);
   const audioRef = useRef<AudioContext | null>(null);
   const soundRef = useRef(true);
@@ -7229,12 +7248,16 @@ export function FootGoal() {
     });
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (onlyCodes?: string[]) => {
     if (loadInFlightRef.current) return; // never stack score fetches
+    if (Date.now() < loadBackoffUntilRef.current) return; // error/429 backoff
+    const leagues = onlyCodes ? enabledLeagues.filter((l) => onlyCodes.includes(l.code)) : enabledLeagues;
+    if (leagues.length === 0) return;
+    if (!onlyCodes) lastFullLoadRef.current = Date.now();
     loadInFlightRef.current = true;
     try {
     const results = await Promise.allSettled(
-      enabledLeagues.map(async (l) => {
+      leagues.map(async (l) => {
         const res = await fetch(
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${l.code}/scoreboard?dates=${ymd(day)}`,
           { cache: "no-store" },
@@ -7257,11 +7280,19 @@ export function FootGoal() {
         ok += 1;
       }
     }
+    const rateLimited = results.some((r) => r.status === "rejected" && r.reason instanceof Error && r.reason.message === "429");
     if (ok === 0) {
-      setError("Could not load scores. Check your connection and try again.");
+      loadFailuresRef.current += 1;
+      loadBackoffUntilRef.current = Date.now() + (rateLimited ? 15_000 : Math.min(30_000, 1000 * 2 ** Math.min(loadFailuresRef.current, 5)));
+      if (!onlyCodes) setError("Could not load scores. Check your connection and try again.");
     } else {
+      if (rateLimited) {
+        loadBackoffUntilRef.current = Date.now() + 15_000;
+      } else if (ok === leagues.length) {
+        loadFailuresRef.current = 0;
+      }
       const dayKey = ymd(day);
-      const fresh = enabledLeagues.flatMap((l) => next[l.code] ?? []);
+      const fresh = leagues.flatMap((l) => next[l.code] ?? []);
       if (prevDayRef.current === dayKey && prevRef.current.size > 0) {
         for (const m of fresh) {
           const prev = prevRef.current.get(m.id);
@@ -7330,22 +7361,21 @@ export function FootGoal() {
           }
         }
       }
+      const mergedPrev = prevDayRef.current === dayKey && onlyCodes ? new Map(prevRef.current) : new Map();
+      for (const m of fresh) {
+        mergedPrev.set(m.id, {
+          home: Number(m.home.score ?? 0),
+          away: Number(m.away.score ?? 0),
+          state: m.state,
+          yellows: m.yellowCards.length,
+          reds: m.redCards.length,
+          detail: m.detail,
+          statusName: m.statusName ?? "",
+        });
+      }
       prevDayRef.current = dayKey;
-      prevRef.current = new Map(
-        fresh.map((m) => [
-          m.id,
-          {
-            home: Number(m.home.score ?? 0),
-            away: Number(m.away.score ?? 0),
-            state: m.state,
-            yellows: m.yellowCards.length,
-            reds: m.redCards.length,
-            detail: m.detail,
-            statusName: m.statusName ?? "",
-          },
-        ]),
-      );
-      setByLeague(next);
+      prevRef.current = mergedPrev;
+      setByLeague((prev) => (onlyCodes ? { ...prev, ...next } : next));
       setError("");
       setUpdated(fmtTime(new Date().toISOString()));
     }
@@ -7355,15 +7385,32 @@ export function FootGoal() {
     }
   }, [day, pushAlert, enabledLeagues]);
 
-  const anyLive = enabledLeagues.some((l) => (byLeague[l.code] ?? []).some((m) => m.state === "in"));
   useEffect(() => {
     setLoading(true);
     void load();
   }, [load]);
   useEffect(() => {
-    const t = setInterval(() => void load(), anyLive ? Math.max(5, settings.refreshSeconds || 5) * 1000 : 60_000);
+    /* 1-second live refresh without hammering ESPN: every second poll
+       only the top leagues that have a live match (or a kickoff within
+       15 minutes, so kickoff is caught sharp), and sweep all top leagues
+       every 30s so a new live match elsewhere is picked up. load() has
+       an in-flight guard, no-store fetches and exponential backoff. */
+    const tick = () => {
+      const now = Date.now();
+      const hotCodes = enabledLeagues
+        .filter((l) => (byLeagueRef.current[l.code] ?? []).some((m) => {
+          if (m.state === "in") return true;
+          if (m.state !== "pre") return false;
+          const ko = new Date(m.date).getTime();
+          return ko >= now - 5 * 60_000 && ko <= now + 15 * 60_000;
+        }))
+        .map((l) => l.code);
+      if (now - lastFullLoadRef.current >= 30_000) void load();
+      else if (hotCodes.length > 0) void load(hotCodes);
+    };
+    const t = setInterval(tick, Math.max(1, settings.liveRefreshSeconds ?? 1) * 1000);
     return () => clearInterval(t);
-  }, [load, anyLive, settings.refreshSeconds]);
+  }, [load, enabledLeagues, settings.liveRefreshSeconds]);
 
   const loadStandings = useCallback(
     async (code: LeagueCode) => {
@@ -7466,10 +7513,13 @@ export function FootGoal() {
   // deduped in localStorage, so opening mid-match never replays old subs.
   const summarySeenRef = useRef<Set<string>>(new Set());
   const summaryPollBusyRef = useRef(false);
+  const summaryPollFailuresRef = useRef(0);
+  const summaryPollBackoffUntilRef = useRef(0);
   useEffect(() => {
     let alive = true;
     const check = async () => {
-      if (summaryPollBusyRef.current) return; // 5s poll never stacks
+      if (summaryPollBusyRef.current) return; // 1s poll never stacks
+      if (Date.now() < summaryPollBackoffUntilRef.current) return; // error backoff
       summaryPollBusyRef.current = true;
       try {
       const followedTeams = followedList("footgoal-followed-teams");
@@ -7480,10 +7530,13 @@ export function FootGoal() {
         followedLeagues.includes(m.league) ||
         followedTeams.includes(normTeam(m.home.name)) || followedTeams.includes(normTeam(m.away.name))
       )).slice(0, 6);
+      let pollFailed = false;
+      let pollRateLimited = false;
       await Promise.all(live.map(async (m) => {
         try {
           const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${encodeURIComponent(m.eventId ?? m.id)}`, { cache: "no-store" });
-          if (!res.ok || !alive) return;
+          if (!res.ok) { pollFailed = true; if (res.status === 429) pollRateLimited = true; return; }
+          if (!alive) return;
           const data = await res.json();
           /* eslint-disable @typescript-eslint/no-explicit-any */
           const events: any[] = [
@@ -7533,12 +7586,18 @@ export function FootGoal() {
               }
             }
           }
-        } catch { /* feed hiccup — next poll retries */ }
+        } catch { pollFailed = true; /* feed hiccup — backoff, then retry */ }
       }));
+      if (pollFailed && live.length > 0) {
+        summaryPollFailuresRef.current += 1;
+        summaryPollBackoffUntilRef.current = Date.now() + (pollRateLimited ? 15_000 : Math.min(30_000, 1000 * 2 ** Math.min(summaryPollFailuresRef.current, 5)));
+      } else if (live.length > 0) {
+        summaryPollFailuresRef.current = 0;
+      }
       } finally { summaryPollBusyRef.current = false; }
     };
     void check();
-    const t = setInterval(() => void check(), 5_000);
+    const t = setInterval(() => void check(), 1_000);
     return () => { alive = false; clearInterval(t); };
   }, [allMatches, favTeams, favorites, pushAlert]);
 
@@ -8277,7 +8336,7 @@ export function FootGoal() {
               player stats, transfers and news, all in Nigeria time.
             </p>
             <p className="mt-3">
-              Live clock ticks every second; scores refresh every {Math.max(5, settings.refreshSeconds || 5)} seconds — goal alerts enter sharp sharp ⚽
+              Live clock ticks every second; live scores refresh every {Math.max(1, settings.liveRefreshSeconds ?? 1)} second{(settings.liveRefreshSeconds ?? 1) === 1 ? "" : "s"} — goal alerts enter sharp sharp ⚽
             </p>
             <p className="mt-3 font-semibold text-zinc-600">
               Contact:{" "}
@@ -8413,7 +8472,7 @@ export function FootGoal() {
               </p>
             ) : info === "faq" ? (
               <div className="mt-3 space-y-3 text-sm leading-relaxed text-zinc-600">
-                <p><strong className="text-zinc-800">How fast are scores?</strong> The live clock ticks every second and scores refresh every 5 seconds while a match is live, with goal, red-card and full-time alerts.</p>
+                <p><strong className="text-zinc-800">How fast are scores?</strong> The live clock ticks every second and live scores refresh every second while a match is live, with goal, red-card and full-time alerts.</p>
                 <p><strong className="text-zinc-800">Do I need an account?</strong> No. Star matches and follow leagues — they are saved on your device.</p>
                 <p><strong className="text-zinc-800">Which leagues?</strong> Premier League, Champions League, LaLiga, Bundesliga, Serie A, Europa League, Ligue 1, World Cup, NPFL and FA Cup.</p>
               </div>
