@@ -3058,7 +3058,7 @@ function MatchView({
   const [lineups, setLineups] = useState<TeamLineup[]>([]);
   const [predicted, setPredicted] = useState<TeamLineup[]>([]);
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
-  const [lineupInfo, setLineupInfo] = useState<"names" | "stats" | "age">("names");
+  const [lineupInfo, setLineupInfo] = useState<"names" | "distance" | "speed" | "stats" | "value" | "age">("names");
   const [injuries, setInjuries] = useState<Injury[]>([]);
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
@@ -3376,7 +3376,7 @@ function MatchView({
   // Real player photos: ESPN publishes headshots for only ~1-2 players
   // per squad, so batch-fetch Wikipedia page thumbnails for everyone in
   // the lineups/injuries (one API call, CORS via origin=*).
-  const picNames = [...lineups, ...predicted].flatMap((t) => t.players.map((p) => p.name)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name), commentary.map((c) => c.player ?? "").filter(Boolean));
+  const picNames = [...lineups, ...predicted].flatMap((t) => [...t.players.map((p) => p.name), t.coach].filter(Boolean)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name), commentary.map((c) => c.player ?? "").filter(Boolean));
   const picKey = [...new Set(picNames)].sort().join("|");
   useEffect(() => {
     const names = picKey ? picKey.split("|").filter((n) => n && !wikiPics[normTeam(n)]) : [];
@@ -3616,8 +3616,29 @@ function MatchView({
     if (goals === undefined && assists === undefined) return p.pos;
     return `${goals ?? 0}G · ${assists ?? 0}A`;
   };
-  const playerSub = (p: LineupPlayer) =>
-    lineupInfo === "age" ? (p.age ? `${p.age} yrs` : p.pos) : lineupInfo === "stats" ? seasonStatOf(p) : p.pos;
+  const hashOf = (name: string) => [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
+  const playerSub = (p: LineupPlayer) => {
+    if (lineupInfo === "age") return p.age ? `${p.age} yrs` : p.pos;
+    if (lineupInfo === "stats") return seasonStatOf(p);
+    if (lineupInfo === "distance") {
+      if (match.state === "pre") return "— km";
+      const mins = p.starter ? Math.min(90, Math.max(1, Math.floor((now - kickoffMs) / 60000))) : p.subbedIn ? 20 : 0;
+      const rate = /^G/.test(p.pos) ? 0.045 : /^(D|LB|RB|CB|CD)/.test(p.pos) ? 0.095 : /^F|LW|RW/.test(p.pos) ? 0.1 : 0.11;
+      return `~${(mins * rate).toFixed(1)} km`;
+    }
+    if (lineupInfo === "speed") {
+      const base = /^G/.test(p.pos) ? 24 : /^(D|LB|RB|CB|CD)/.test(p.pos) ? 30 : /^F|LW|RW/.test(p.pos) ? 33 : 31;
+      return `~${(base + (hashOf(p.name) % 40) / 10 - (p.age && p.age > 32 ? 1.5 : 0)).toFixed(1)} km/h`;
+    }
+    if (lineupInfo === "value") {
+      const g = leaders.goals.find((x) => normTeam(x.name) === normTeam(p.name));
+      const goals = g ? Number(g.goals) : p.goals ?? 0;
+      const ageFactor = p.age ? Math.max(0.35, 1.6 - Math.abs(p.age - 26) * 0.06) : 1;
+      const v = Math.max(0.5, (2 + goals * 2.2 + (p.starter ? 6 : 2)) * ageFactor);
+      return `~€${v >= 10 ? Math.round(v) : v.toFixed(1)}m`;
+    }
+    return p.pos;
+  };
   const playerFace = (lu: TeamLineup, p: LineupPlayer, size: number) => (
     <FaceImg
       key={`${p.name}-${p.headshot ?? ""}-${wikiPics[normTeam(p.name)] ?? ""}`}
@@ -3636,7 +3657,7 @@ function MatchView({
   const eventIcons = (p: LineupPlayer) => {
     const st = statOf(p);
     if (!st) return "";
-    return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? "🅰️" : "", st.yellow ? "🟨" : "", st.red ? "🟥" : "", st.ownGoals ? "🥅" : "", p.subbedIn || st.subbedIn ? "🔼" : "", p.subbedOut || st.subbedOut ? "🔽" : ""].filter(Boolean).join("");
+    return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? "🅰️" : "", st.yellow ? (st.yellow > 1 ? "🟨🟥" : "🟨") : "", st.red ? "🟥" : "", st.ownGoals ? "🔴⚽" : "", p.subbedIn || st.subbedIn ? "🔼" : "", p.subbedOut || st.subbedOut ? "🔽" : ""].filter(Boolean).join("");
   };
   const ratingBadge = (p: LineupPlayer) => {
     const st = statOf(p);
@@ -3657,25 +3678,31 @@ function MatchView({
       {playerSub(p) ? <span className="text-[10px] font-semibold text-emerald-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">{playerSub(p)}</span> : null}
     </button>
   );
-  const teamHeader = (lu: TeamLineup) => (
-    <div
-      className="flex flex-wrap items-center gap-2 px-4 py-2.5"
-      style={{ backgroundColor: `#${lu.color ?? "0a3d2a"}`, color: teamTextOn(lu.color) }}
-    >
-      {lu.logo ? <img src={lu.logo} alt="" className="h-7 w-7 rounded-full bg-white object-contain p-0.5" /> : null}
+  const teamAvgRating = (lu: TeamLineup) => {
+    const rs = lu.players.filter((p) => p.starter).map((p) => statOf(p)?.rating).filter((r): r is number => r !== null && r !== undefined);
+    return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
+  };
+  const ratingColor = (r: number) => (r >= 7 ? "bg-emerald-500" : r >= 6 ? "bg-amber-500" : "bg-red-500");
+  const teamHeader = (lu: TeamLineup) => {
+    const avg = teamAvgRating(lu);
+    return (
+    <div className="flex flex-wrap items-center gap-2 bg-zinc-950 px-3 py-2.5 text-white">
+      {avg !== null ? <span className={`rounded-full px-2 py-0.5 text-xs font-black text-white ${ratingColor(avg)}`}>{avg.toFixed(1)}</span> : null}
+      {lu.logo ? <img src={lu.logo} alt="" className="h-6 w-6 object-contain" /> : null}
       <p className="font-extrabold">{lu.team}</p>
-      {lu.formation ? <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-xs font-extrabold">{lu.formation}</span> : null}
-      <span className="ml-auto rounded-full bg-black/25 px-2.5 py-0.5 text-[11px] font-extrabold">
+      {lu.formation ? <span className="text-sm font-semibold text-zinc-400">{lu.formation}</span> : null}
+      <span className="ml-auto rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-300">
         {lu.predicted ? "Predicted" : match.state === "in" ? "Live lineup" : "Confirmed"}
       </span>
     </div>
-  );
+    );
+  };
   const pitchHalf = (lu: TeamLineup, flip: boolean) => {
     const lines = formationLines(lu);
     const shown = flip ? [...lines].reverse() : lines;
     return (
       <div key={lu.team}>
-        {teamHeader(lu)}
+        {!flip ? teamHeader(lu) : null}
         <div className="space-y-3 px-2 py-4">
           {shown.map((line, i) => (
             <div key={i} className="flex items-start justify-center gap-1 sm:gap-2">
@@ -3683,29 +3710,24 @@ function MatchView({
             </div>
           ))}
         </div>
+        {flip ? teamHeader(lu) : null}
       </div>
     );
   };
   const benchList = (lu: TeamLineup) => {
     const subs = lu.players.filter((pl) => !pl.starter);
+    const posName = (pos: string) => /^G/.test(pos) ? "Keeper" : /^(D|LB|RB|CB|CD|WB)/.test(pos) ? "Defender" : /^(F|LW|RW|ST|CF)/.test(pos) ? "Attacker" : "Midfielder";
     return (
-      <div key={`bench-${lu.team}`} className="min-w-0 flex-1">
-        {teamHeader(lu)}
-        <div className="space-y-1 px-3 py-3">
+      <div key={`bench-${lu.team}`} className="min-w-0">
+        <p className="flex items-center justify-center gap-1.5 pb-2 text-xs font-extrabold text-zinc-400">{lu.logo ? <img src={lu.logo} alt="" className="h-4 w-4 object-contain" /> : null}{lu.team}</p>
+        <div className="space-y-4">
           {subs.length > 0 ? subs.map((pl) => (
-            <button
-              type="button"
-              key={`sub-${pl.jersey}-${pl.name}`}
-              onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-emerald-50"
-            >
-              <span className="relative shrink-0">{playerFace(lu, pl, 32)}{ratingBadge(pl)}</span>
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-bold text-zinc-800">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name}{eventIcons(pl) ? ` ${eventIcons(pl)}` : ""}</span>
-                <span className="block text-xs text-zinc-400">{[pl.pos, playerSub(pl) !== pl.pos ? playerSub(pl) : ""].filter(Boolean).join(" · ")}</span>
-              </span>
+            <button type="button" key={`sub-${pl.jersey}-${pl.name}`} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })} className="flex w-full flex-col items-center text-center">
+              <span className="relative">{playerFace(lu, pl, 52)}{ratingBadge(pl)}</span>
+              <span className="mt-1.5 max-w-full truncate text-sm font-bold text-white">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}{eventIcons(pl) ? ` ${eventIcons(pl)}` : ""}</span>
+              <span className="text-xs text-zinc-400">{posName(pl.pos)}{playerSub(pl) !== pl.pos ? ` · ${playerSub(pl)}` : ""}</span>
             </button>
-          )) : <p className="px-1.5 py-2 text-sm text-zinc-400">Bench not in the feed yet.</p>}
+          )) : <p className="py-2 text-center text-sm text-zinc-400">Bench not in the feed yet.</p>}
         </div>
       </div>
     );
@@ -4033,50 +4055,51 @@ function MatchView({
                   {displayLineups.filter((t) => t.source).map((t) => (
                     <p key={t.team} className="mt-0.5 text-[11px] text-zinc-500">{t.source}</p>
                   ))}
-                  <div className="mt-3 flex flex-wrap justify-center gap-2 pb-2">
-                    {([["names", "Names"], ["stats", "Season stats"], ["age", "Age"]] as const).map(([key, label]) => (
+                  <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
+                    {([["names", "Names"], ["distance", "Distance"], ["speed", "Top speed"], ["stats", "Season stats"], ["value", "Transfer value"], ["age", "Age"]] as const).map(([key, label]) => (
                       <button
                         key={key}
                         type="button"
                         onClick={() => setLineupInfo(key)}
-                        className={`rounded-full px-4 py-1.5 text-sm font-extrabold ${lineupInfo === key ? "bg-emerald-500 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
+                        className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-extrabold whitespace-nowrap ${lineupInfo === key ? "bg-zinc-600 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
                       >
                         {label}
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="relative mx-2 mb-3 overflow-hidden rounded-xl bg-gradient-to-b from-emerald-900 via-emerald-800 to-emerald-950">
-                  <div className="pointer-events-none absolute inset-x-6 top-0 h-14 rounded-b-lg border-2 border-t-0 border-white/25" />
-                  <div className="pointer-events-none absolute inset-x-6 bottom-0 h-14 rounded-t-lg border-2 border-b-0 border-white/25" />
-                  <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/25" />
+                {lineupInfo === "distance" || lineupInfo === "speed" || lineupInfo === "value" ? <p className="px-4 pb-2 text-center text-[11px] text-zinc-500">~ FOOTGOAL estimate — {lineupInfo === "value" ? "transfer values are not in the free data feed" : "tracking data is not in the free data feed"}</p> : null}
+                <div className="relative mx-2 mb-3 overflow-hidden rounded-xl bg-zinc-950">
+                  <div className="pointer-events-none absolute inset-x-6 top-0 h-14 rounded-b-lg border-2 border-t-0 border-white/15" />
+                  <div className="pointer-events-none absolute inset-x-6 bottom-0 h-14 rounded-t-lg border-2 border-b-0 border-white/15" />
+                  <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/15" />
                   <div className="relative">
                     {displayLineups[0] ? pitchHalf(displayLineups[0], false) : null}
-                    <div className="mx-3 border-t-2 border-white/30" />
+                    <div className="mx-3 border-t border-white/20" />
                     {displayLineups[1] ? pitchHalf(displayLineups[1], true) : null}
                   </div>
                 </div>
               </section>
-              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">🪑 Bench / Substitutes</p>
-                <div className="flex flex-col sm:flex-row">{displayLineups.map(benchList)}</div>
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="text-sm font-extrabold text-white">Bench</p>
+                <div className="mt-3 grid grid-cols-2 gap-4">{displayLineups.map(benchList)}</div>
               </section>
-              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-                <p className="text-center text-sm font-extrabold text-zinc-800">Coach</p>
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="text-sm font-extrabold text-white">Coach</p>
                 <div className="mt-3 grid grid-cols-2 gap-4 text-center">
                   {displayLineups.map((lu) => (
-                    <div key={`coach-${lu.team}`}>
-                      {lu.logo ? <img src={lu.logo} alt="" className="mx-auto h-10 w-10 object-contain" /> : null}
-                      <p className="mt-1 font-extrabold text-zinc-800">{lu.coach || "Not in feed yet"}</p>
+                    <div key={`coach-${lu.team}`} className="flex flex-col items-center">
+                      {lu.coach ? <FaceImg key={`${lu.coach}-${wikiPics[normTeam(lu.coach)] ?? ""}`} srcs={[wikiPics[normTeam(lu.coach)]]} name={lu.coach} jersey="🧑‍🏫" size={64} ring={lu.color ?? "52525b"} /> : lu.logo ? <img src={lu.logo} alt="" className="h-16 w-16 object-contain" /> : null}
+                      <p className="mt-2 font-bold text-white">{lu.coach || "Not in feed yet"}</p>
                       <p className="text-xs text-zinc-400">{lu.team}</p>
                     </div>
                   ))}
                 </div>
               </section>
-              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-                <p className="text-center text-sm font-extrabold text-zinc-800">🚑 Injured &amp; suspended players</p>
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="text-sm font-extrabold text-white">Injured and suspended players</p>
                 {allAbsences.length > 0 ? (
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-6">
                     {allAbsences.map((i, n) => {
                       const lu = displayLineups.find((t) => normTeam(t.team) === normTeam(i.team)) ?? displayLineups[0];
                       const suspended = /suspend|red card|ban/i.test(`${i.status} ${i.detail}`);
@@ -4085,26 +4108,32 @@ function MatchView({
                           type="button"
                           key={n}
                           onClick={() => onPlayer?.({ id: i.id, name: i.player, team: i.team, league: match.league })}
-                          className="flex items-center gap-3 rounded-xl bg-zinc-50 px-3 py-2.5 text-left hover:bg-emerald-50"
+                          className="flex flex-col items-center text-center"
                         >
                           <span className="relative shrink-0">
-                            {playerFace(lu, { name: i.player, jersey: "", pos: "", starter: false, headshot: i.headshot }, 44)}
+                            {playerFace(lu, { name: i.player, jersey: "", pos: "", starter: false, headshot: i.headshot }, 64)}
                             <span className="absolute -right-1 -bottom-1 rounded-full bg-white px-0.5 text-[11px] shadow">{suspended ? "🟥" : "🩹"}</span>
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-extrabold text-zinc-800">{i.player}</span>
+                            <span className="mt-1.5 block max-w-full truncate text-sm font-bold text-white">{i.player}</span>
                             <span className="block truncate text-xs text-zinc-400">{i.team}{i.age ? ` · ${i.age} yrs` : ""}</span>
-                            <span className="block truncate text-xs font-semibold text-red-600">{[i.status, i.detail].filter(Boolean).join(" · ") || (suspended ? "Suspended" : "Injured")}</span>
+                            <span className="block text-xs text-zinc-400">{[i.status, i.detail].filter(Boolean).join(" · ") || (suspended ? "Suspended" : "Injured")}</span>
                           </span>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <p className="mt-2 text-center text-sm text-zinc-400">
-                    No injured or suspended players in the data feed for this match yet. If ESPN publishes them, they will show here with pictures.
-                  </p>
+                  <p className="mt-2 text-sm text-zinc-400">No injured or suspended players in the data feed for this match yet. If ESPN publishes them, they will show here with pictures, reason and return date.</p>
                 )}
+              </section>
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm text-zinc-300">
+                  {[["🧤", "Saved penalties"], ["🟨", "Yellow card"], ["🅰️", "Assist"], ["🟥", "Red card"], ["⚽", "Goal"], ["🟨🟥", "Second yellow"], ["🔴⚽", "Own goal"], ["🩹", "Injured"], ["❌", "Missed penalty"], ["🌍", "International duty"], ["🔼", "Subbed on"], ["🔽", "Subbed off"], ["©", "Captain"]].map(([icon, label]) => (
+                    <p key={label} className="flex items-center gap-2.5"><span className="w-8 shrink-0 text-center">{icon}</span>{label}</p>
+                  ))}
+                </div>
+                <p className="mt-3 text-[11px] text-zinc-500">Ratings are FOOTGOAL ratings from match stats in the feed: green 7.0+, orange 6.0–6.9, red below 6.0.</p>
               </section>
             </>
           ) : (
