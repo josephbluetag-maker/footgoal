@@ -4373,6 +4373,7 @@ export function FootGoal() {
   const [authNotice, setAuthNotice] = useState("");
   const [mobileView, setMobileView] = useState<"matches" | "leagues" | "news">("matches");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [newsTab, setNewsTab] = useState<"foryou" | "latest" | "top" | "rumours">("foryou");
   const [teamPage, setTeamPage] = useState<TeamRef | null>(null);
   const [playerPage, setPlayerPage] = useState<PlayerRef | null>(null);
@@ -5093,6 +5094,7 @@ export function FootGoal() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const openPage = (p: InfoPageKey) => {
+    setMenuOpen(false);
     setPage(p);
     setTeamPage(null); setPlayerPage(null);
     setMatchPage(null);
@@ -5114,6 +5116,7 @@ export function FootGoal() {
     }
   };
   const goHome = () => {
+    setMenuOpen(false);
     setPage(null);
     setTeamPage(null); setPlayerPage(null);
     setMatchPage(null);
@@ -5151,18 +5154,7 @@ export function FootGoal() {
               <span className="text-emerald-300">FOOT</span>GOAL
             </span>
           </button>
-          <nav className="ml-2 hidden items-center gap-1 text-sm font-semibold md:flex">
-            <button type="button" onClick={goHome} className="rounded-full px-3 py-1.5 hover:bg-white/10">
-              Matches
-            </button>
-            <button type="button" onClick={() => { setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
-              News
-            </button>
-            <button type="button" onClick={() => openPage("about")} className="rounded-full px-3 py-1.5 hover:bg-white/10">
-              About
-            </button>
-          </nav>
-          <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-3">
+          <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
             {liveCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2 py-1 text-[10px] font-bold sm:gap-1.5 sm:px-3 sm:text-xs">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
@@ -5171,141 +5163,98 @@ export function FootGoal() {
             ) : null}
             <button
               type="button"
-              onClick={() => void enableNotifications()}
-              aria-label="Goal alerts"
-              className={`shrink-0 rounded-full px-2 py-1.5 text-xs font-bold sm:px-3 ${
-                notifPerm === "granted"
-                  ? "bg-emerald-500 text-white"
-                  : "bg-white/10 text-white hover:bg-white/20"
-              }`}
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label={menuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={menuOpen}
+              className="flex h-10 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 text-2xl leading-none font-bold text-white hover:bg-white/20"
             >
-              🔔<span className="hidden sm:inline"> {notifPerm === "granted" ? "Alerts on" : "Goal alerts"}</span>
+              {menuOpen ? "✕" : "☰"}
             </button>
-            {installPrompt && !appInstalled ? (
-              <button
-                type="button"
-                onClick={() => void installApp()}
-                className="hidden shrink-0 rounded-full bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-amber-300 sm:block"
-              >
-                📲 Install App
-              </button>
-            ) : null}
-            {authUser ? (
-              <span className="inline-flex items-center gap-2">
-                {authUser.avatar ? (
-                  <img
-                    src={authUser.avatar}
-                    alt={authUser.name}
-                    referrerPolicy="no-referrer"
-                    className="h-7 w-7 rounded-full object-cover ring-2 ring-white/40"
-                  />
-                ) : (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-xs font-extrabold text-emerald-950">
-                    {authUser.name.slice(0, 1).toUpperCase()}
-                  </span>
-                )}
-                <span className="hidden max-w-[8rem] truncate text-xs font-bold sm:inline">
-                  {authUser.name}
-                </span>
-                {isGmailAdmin ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAdmin(true)}
-                    className="shrink-0 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-amber-300 sm:px-3"
-                  >
-                    ⚙️ Admin
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => void signOut()}
-                  className="shrink-0 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-white/20 sm:px-3"
-                >
-                  Sign out
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={signInWithGmail}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1.5 text-xs font-extrabold text-zinc-800 hover:bg-emerald-50 sm:px-3"
-              >
-                <span className="font-black text-red-600">G</span> Sign in
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={toggleSound}
-              aria-label={soundOn ? "Mute goal sound" : "Unmute goal sound"}
-              className="shrink-0 rounded-full bg-white/10 px-2 py-1.5 text-sm hover:bg-white/20 sm:px-2.5"
-            >
-              {soundOn ? "🔊" : "🔇"}
-            </button>
-            <select
-              value={effectiveGoalSound}
-              aria-label="Goal sound"
-              title="Goal sound"
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setVisitorGoalSound(v);
-                try { window.localStorage.setItem("footgoal-goal-sound", String(v)); } catch { /* ignore */ }
-                setSoundOn(true);
-                try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
-                interactedRef.current = true;
-                testGoalSound(v);
-              }}
-              className="hidden max-w-[7.5rem] rounded-full border border-white/20 bg-white/10 px-2 py-1.5 text-xs font-bold text-white focus:outline-none sm:block [&>option]:text-zinc-900"
-            >
-              {GOAL_SOUNDS.map((gs) => (
-                <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
-              ))}
-            </select>
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="🔍 Search teams, players, leagues…"
-              className="hidden w-52 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm text-white placeholder:text-emerald-100/70 focus:border-emerald-300 focus:outline-none lg:block"
-            />
           </div>
         </div>
-        <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 pb-2.5 sm:px-4 lg:hidden">
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="🔍 Search teams, players, leagues…"
-            className="min-w-0 flex-1 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm text-white placeholder:text-emerald-100/70 focus:border-emerald-300 focus:outline-none"
-          />
-          <select
-            value={effectiveGoalSound}
-            aria-label="Goal sound"
-            title="Goal sound"
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setVisitorGoalSound(v);
-              try { window.localStorage.setItem("footgoal-goal-sound", String(v)); } catch { /* ignore */ }
-              setSoundOn(true);
-              try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
-              interactedRef.current = true;
-              testGoalSound(v);
-            }}
-            className="w-[6.5rem] shrink-0 rounded-full border border-white/20 bg-white/10 px-2 py-2 text-xs font-bold text-white focus:outline-none sm:hidden [&>option]:text-zinc-900"
-          >
-            {GOAL_SOUNDS.map((gs) => (
-              <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
-            ))}
-          </select>
-          {installPrompt && !appInstalled ? (
-            <button
-              type="button"
-              onClick={() => void installApp()}
-              aria-label="Install App"
-              title="Install App"
-              className="shrink-0 rounded-full bg-amber-400 px-2.5 py-2 text-xs font-extrabold text-emerald-950 hover:bg-amber-300 sm:hidden"
-            >
-              📲
-            </button>
-          ) : null}
-        </div>
+        {menuOpen ? (
+          <nav aria-label="FOOTGOAL menu" className="border-t border-white/10">
+            <div className="mx-auto max-h-[82dvh] max-w-7xl overflow-y-auto px-3 py-3 sm:px-4">
+              <div className="ml-auto w-full max-w-sm rounded-2xl bg-white p-3 text-zinc-900 shadow-xl">
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="🔍 Search teams, players, leagues…"
+                  aria-label="Search teams, players, leagues"
+                  className="w-full rounded-full border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void enableNotifications()}
+                  className={`mt-2 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold ${notifPerm === "granted" ? "bg-emerald-600 text-white" : "hover:bg-emerald-50"}`}
+                >
+                  <span>🔔</span>
+                  <span className="flex-1">Notifications</span>
+                  <span className="text-xs font-extrabold">{notifPerm === "granted" ? "Alerts on" : "Goal alerts"}</span>
+                </button>
+                {authUser ? (
+                  <div className="mt-1 rounded-xl px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      {authUser.avatar ? (
+                        <img src={authUser.avatar} alt={authUser.name} referrerPolicy="no-referrer" className="h-8 w-8 rounded-full object-cover" />
+                      ) : (
+                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-400 text-xs font-extrabold text-emerald-950">{authUser.name.slice(0, 1).toUpperCase()}</span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-sm font-bold">{authUser.name}</span>
+                      <button type="button" onClick={() => void signOut()} className="shrink-0 rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-bold hover:bg-zinc-200">Sign out</button>
+                    </div>
+                    {isGmailAdmin ? (
+                      <button type="button" onClick={() => { setMenuOpen(false); setShowAdmin(true); }} className="mt-2 w-full rounded-full bg-amber-400 px-3 py-2 text-xs font-extrabold text-emerald-950 hover:bg-amber-300">⚙️ Admin</button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <button type="button" onClick={signInWithGmail} className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-extrabold hover:bg-emerald-50">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white font-black text-red-600 shadow-sm ring-1 ring-zinc-200">G</span>
+                    Sign in
+                  </button>
+                )}
+                <div className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2">
+                  <button type="button" onClick={toggleSound} aria-label={soundOn ? "Mute goal sound" : "Unmute goal sound"} className="flex items-center gap-3 text-sm font-bold">
+                    <span>{soundOn ? "🔊" : "🔇"}</span>
+                    <span>Sound {soundOn ? "on" : "off"}</span>
+                  </button>
+                  <select
+                    value={effectiveGoalSound}
+                    aria-label="Goal sound"
+                    title="Goal sound"
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setVisitorGoalSound(v);
+                      try { window.localStorage.setItem("footgoal-goal-sound", String(v)); } catch { /* ignore */ }
+                      setSoundOn(true);
+                      try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
+                      interactedRef.current = true;
+                      testGoalSound(v);
+                    }}
+                    className="ml-auto min-w-0 flex-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs font-bold text-zinc-800 focus:outline-none"
+                  >
+                    {GOAL_SOUNDS.map((gs) => (
+                      <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
+                    ))}
+                  </select>
+                </div>
+                {installPrompt && !appInstalled ? (
+                  <button type="button" onClick={() => void installApp()} className="mt-1 flex w-full items-center gap-3 rounded-xl bg-amber-400 px-3 py-2.5 text-left text-sm font-extrabold text-emerald-950 hover:bg-amber-300">
+                    <span>📲</span> Install App
+                  </button>
+                ) : null}
+                <div className="my-2 border-t border-zinc-100" />
+                <button type="button" onClick={() => { setMobileView("matches"); goHome(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-emerald-50"><span>⚽</span> Matches</button>
+                <button type="button" onClick={() => { setMenuOpen(false); setPage(null); setTeamPage(null); setPlayerPage(null); setMatchPage(null); setLeaguePage(null); setMobileView("leagues"); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-emerald-50"><span>🏆</span> Leagues</button>
+                <button type="button" onClick={() => { setMenuOpen(false); setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-emerald-50"><span>📰</span> News</button>
+                <button type="button" onClick={() => openPage("about")} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-emerald-50"><span>ℹ️</span> About</button>
+                <button type="button" onClick={() => openPage("contact")} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-emerald-50"><span>✉️</span> Contact</button>
+                <button type="button" onClick={() => openPage("privacy")} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-emerald-50"><span>🔒</span> Privacy Policy</button>
+                <button type="button" onClick={() => openPage("terms")} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-emerald-50"><span>📄</span> Terms</button>
+              </div>
+            </div>
+          </nav>
+        ) : null}
       </header>
 
       {query.trim().length >= 2 ? (
@@ -5313,10 +5262,10 @@ export function FootGoal() {
           <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 px-4 py-2.5 text-xs font-extrabold tracking-wide text-zinc-400 uppercase">Search results</p>
             {LEAGUES.filter((l) => `${l.name} ${l.country}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 4).map((l) => (
-              <button key={l.code} type="button" onClick={() => { pickLeague(l.code); setQuery(""); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-left text-sm hover:bg-emerald-50"><span>{l.flag}</span><span className="flex-1 font-bold">{l.name}</span><span className="text-xs text-zinc-400">League · {l.country}</span></button>
+              <button key={l.code} type="button" onClick={() => { pickLeague(l.code); setQuery(""); setMenuOpen(false); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-left text-sm hover:bg-emerald-50"><span>{l.flag}</span><span className="flex-1 font-bold">{l.name}</span><span className="text-xs text-zinc-400">League · {l.country}</span></button>
             ))}
             {searchResults.map((r) => (
-              <button key={`${r.type}-${r.id}`} type="button" onClick={() => { if (r.type === "team") openTeam({ id: r.id, name: r.name, league: r.league && LEAGUES.some((l) => l.code === r.league) ? r.league : "eng.1" }); else openPlayer({ id: r.id, name: r.name, league: r.league }); setQuery(""); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-emerald-50"><span>{r.type === "team" ? "⚽" : "👤"}</span><span className="flex-1 font-bold">{r.name}</span><span className="text-xs text-zinc-400">{r.type === "team" ? "Team" : "Player"}</span></button>
+              <button key={`${r.type}-${r.id}`} type="button" onClick={() => { if (r.type === "team") openTeam({ id: r.id, name: r.name, league: r.league && LEAGUES.some((l) => l.code === r.league) ? r.league : "eng.1" }); else openPlayer({ id: r.id, name: r.name, league: r.league }); setQuery(""); setMenuOpen(false); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-emerald-50"><span>{r.type === "team" ? "⚽" : "👤"}</span><span className="flex-1 font-bold">{r.name}</span><span className="text-xs text-zinc-400">{r.type === "team" ? "Team" : "Player"}</span></button>
             ))}
             {searchResults.length === 0 ? <p className="px-4 py-3 text-sm text-zinc-400">Searching… teams and players from the live feed.</p> : null}
           </div>
