@@ -403,38 +403,44 @@ async function fetchScoreboardRange(code: LeagueCode, from: Date, to: Date): Pro
   if (!res.ok) throw new Error(String(res.status));
   return parseMatches(await res.json(), code);
 }
-async function fetchLeagueForm(code: LeagueCode): Promise<Record<string, string>> {
-  const today = new Date();
-  let matches: Match[] = [];
+async function fetchDayEvents(code: LeagueCode, d: Date): Promise<any[]> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 9000);
   try {
-    // Primary: one ~45-day range request.
-    matches = await fetchScoreboardRange(code, addDays(today, -45), today);
-  } catch {
-    matches = [];
-  }
-  if (!matches.some((m) => m.state === "post")) {
-    // Fallback: weekly ranges over the same window, tolerating failures.
-    const weeks = await Promise.allSettled(
-      Array.from({ length: 7 }, (_, i) =>
-        fetchScoreboardRange(code, addDays(today, -45 + i * 7), addDays(today, Math.min(0, -39 + i * 7))),
-      ),
+    const res = await fetch(
+      `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(d)}&limit=100`,
+      { signal: ctrl.signal },
     );
-    matches = weeks.flatMap((w) => (w.status === "fulfilled" ? w.value : []));
-  }
-  let form = formFromMatches(matches);
-  // Sparse leagues (e.g. Champions League) may need a longer look-back
-  // before most teams reach 5 results; extend once, defensively.
-  const lengths = Object.values(form).map((f) => f.length);
-  const typical = lengths.length
-    ? lengths.sort((a, b) => a - b)[Math.floor(lengths.length / 2)]
-    : 0;
-  if (typical > 0 && typical < 5) {
-    try {
-      const older = await fetchScoreboardRange(code, addDays(today, -135), addDays(today, -46));
-      if (older.length > 0) form = formFromMatches([...older, ...matches]);
-    } catch {
-      /* keep 45-day form */
+    if (!res.ok) return [];
+    const data: any = await res.json();
+    return (data?.events ?? []) as any[];
+  } catch { return []; } finally { clearTimeout(t); }
+}
+async function fetchDaysBatched(code: LeagueCode, daysAgoFrom: number, daysAgoTo: number): Promise<any[]> {
+  const today = new Date(); const out: any[] = []; const seen = new Set<string>();
+  const offsets: number[] = [];
+  for (let i = daysAgoFrom; i <= daysAgoTo; i++) offsets.push(i);
+  for (let i = 0; i < offsets.length; i += 7) {
+    const batch = await Promise.all(offsets.slice(i, i + 7).map((o) => fetchDayEvents(code, addDays(today, -o))));
+    for (const evs of batch) for (const e of evs) {
+      const id = String(e.id ?? "");
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      out.push(e);
     }
+  }
+  return out;
+}
+async function fetchLeagueForm(code: LeagueCode): Promise<Record<string, string>> {
+  // Individual dates are reliable; ESPN range queries returned no completed
+  // matches in live verification, leaving every Form cell '-'.
+  let events = await fetchDaysBatched(code, 0, 34);
+  let form = formFromMatches(parseMatches({ events }, code));
+  const lengths = Object.values(form).map((f) => f.length).sort((a,b)=>a-b);
+  const typical = lengths.length ? lengths[Math.floor(lengths.length/2)] : 0;
+  if (typical < 5) {
+    const older = await fetchDaysBatched(code, 35, 75);
+    if (older.length) form = formFromMatches(parseMatches({ events: [...older, ...events] }, code));
   }
   return form;
 }
@@ -533,16 +539,9 @@ async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; ass
   for (let from = seasonStart; from <= today; from = addDays(from, 31)) {
     chunks.push({ from, to: addDays(from, 30) > today ? today : addDays(from, 30) });
   }
-  const results = await Promise.allSettled(
-    chunks.map(async ({ from, to }) => {
-      const res = await fetch(
-        `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(from)}-${ymd(to)}&limit=1000`,
-      );
-      if (!res.ok) throw new Error(String(res.status));
-      const data: any = await res.json();
-      return (data?.events ?? []) as any[];
-    }),
-  );
+  void chunks; void seasonStart;
+  const dayEvents = await fetchDaysBatched(code, 0, 60);
+  const results = [{ status: "fulfilled" as const, value: dayEvents }];
   const goalMap = new Map<string, Scorer & { total: number }>();
   const assistMap = new Map<string, Scorer & { total: number }>();
   const seenEvents = new Set<string>();
@@ -565,11 +564,19 @@ async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; ass
       const teamName = (id: any) =>
         String(cs.find((c) => String(c.team?.id) === String(id))?.team?.displayName ?? "");
       for (const d of comp.details ?? []) {
-        if (!d.scoringPlay || d.ownGoal) continue;
-        const athletes: any[] = d.athletesInvolved ?? [];
+        const typeText = String(d.type?.text ?? d.type?.name ?? "");
+        const isGoal = d.scoringPlay === true || /goal/i.test(typeText);
+        if (!isGoal || d.ownGoal || /own goal/i.test(typeText)) continue;
+        const athletes: any[] = d.athletesInvolved ?? d.athletes ?? [];
         const scorer = athletes[0];
         const team = teamName(d.team?.id);
-        bump(goalMap, String(scorer?.displayName ?? scorer?.shortName ?? ""), team);
+        let scorerName = String(scorer?.displayName ?? scorer?.shortName ?? scorer?.fullName ?? "");
+        if (!scorerName) {
+          const txt = String(d.text ?? d.shortText ?? "");
+          const m = txt.match(/goal[^.]*?[-–]\s*([A-Z][^,(]+?)(?:\s*\(|,|\.|$)/i) || txt.match(/^([A-Z][^,(]+?)\s*\(/);
+          if (m) scorerName = m[1].trim();
+        }
+        bump(goalMap, scorerName, team);
         const assist =
           d.assist ?? d.assistedBy ?? (athletes.length > 1 ? athletes[1] : undefined);
         if (assist) {
@@ -599,17 +606,15 @@ async function fetchLeagueLeaders(code: LeagueCode): Promise<LeagueLeaders> {
   ];
   let goals: Scorer[] = [];
   let assists: Scorer[] = [];
-  for (const url of urls) {
-    if (goals.length > 0 && assists.length > 0) break;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) continue;
-      const parsed = parseLeaders(await res.json());
-      if (goals.length === 0 && parsed.goals.length > 0) goals = await resolveAthleteRefs(parsed.goals);
-      if (assists.length === 0 && parsed.assists.length > 0) assists = await resolveAthleteRefs(parsed.assists);
-    } catch {
-      /* try next endpoint */
-    }
+  const leaderResults = await Promise.allSettled(urls.map(async (url) => {
+    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 7000);
+    try { const res = await fetch(url, { signal: ctrl.signal }); if (!res.ok) throw new Error(String(res.status)); return parseLeaders(await res.json()); }
+    finally { clearTimeout(t); }
+  }));
+  for (const r of leaderResults) {
+    if (r.status !== "fulfilled") continue;
+    if (goals.length === 0 && r.value.goals.length > 0) goals = await resolveAthleteRefs(r.value.goals);
+    if (assists.length === 0 && r.value.assists.length > 0) assists = await resolveAthleteRefs(r.value.assists);
   }
   let note = "";
   if (goals.length === 0 || assists.length === 0) {
@@ -1199,7 +1204,7 @@ function LeagueView({
     setFormLoading(true);
     fetchLeagueForm(code)
       .then((form) => {
-        FORM_CACHE.set(code, form);
+        if (Object.keys(form).length > 0) FORM_CACHE.set(code, form);
         if (!alive) return;
         setFormMap(form);
         setFormLoading(false);
