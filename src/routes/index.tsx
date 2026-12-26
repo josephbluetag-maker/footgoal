@@ -113,6 +113,7 @@ type Match = {
   state: "pre" | "in" | "post";
   detail: string;
   clock?: string;
+  clockSeconds?: number;
   home: Team;
   away: Team;
   venue?: string;
@@ -339,6 +340,7 @@ function parseMatches(data: any, league: LeagueCode): Match[] {
       state: e.status?.type?.state ?? "pre",
       detail: e.status?.type?.shortDetail ?? e.status?.type?.detail ?? "",
       clock: e.status?.displayClock,
+      clockSeconds: typeof e.status?.clock === "number" ? e.status.clock : undefined,
       home: mk(cs.find((c) => c.homeAway === "home") ?? cs[0]),
       away: mk(cs.find((c) => c.homeAway === "away") ?? cs[1]),
       venue: comp.venue?.fullName,
@@ -853,6 +855,29 @@ function TeamLogo({ team, size = 22 }: { team: Team; size?: number }) {
   );
 }
 
+/* Live match clock ticking every second on the device between score
+   fetches (scores themselves refetch about every 5s while live, so ESPN
+   is not hammered every second). Anchored to the feed clock each fetch. */
+function LiveClock({ seconds, fallback, detail, period }: { seconds?: number; fallback?: string; detail?: string; period?: number }) {
+  const halfTime = /half ?time|^HT$/i.test(detail ?? "");
+  const [anchor, setAnchor] = useState({ base: seconds ?? 0, at: Date.now() });
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { setAnchor({ base: seconds ?? 0, at: Date.now() }); setNow(Date.now()); }, [seconds]);
+  useEffect(() => {
+    if (seconds === undefined || halfTime) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [seconds, halfTime]);
+  if (halfTime) return <>HT</>;
+  if (seconds === undefined) return <>{fallback || detail || "LIVE"}</>;
+  const total = anchor.base + Math.max(0, Math.floor((now - anchor.at) / 1000));
+  const mins = Math.floor(total / 60);
+  const secs = String(total % 60).padStart(2, "0");
+  if (period === 1 && mins > 45) return <>{`45+${mins - 45}:${secs}`}</>;
+  if (period === 2 && mins > 90) return <>{`90+${mins - 90}:${secs}`}</>;
+  return <>{`${mins}:${secs}`}</>;
+}
+
 function MatchRow({
   m,
   fav,
@@ -891,7 +916,7 @@ function MatchRow({
             {live ? (
               <span className="inline-flex items-center gap-1">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-600" />
-                {m.clock || m.detail || "LIVE"}
+                <LiveClock seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} />
               </span>
             ) : done ? (
               "FT"
@@ -948,7 +973,7 @@ function MatchRow({
         <div className="space-y-1 bg-zinc-50 px-4 py-3 text-sm text-zinc-600 sm:px-16">
           <p className="font-semibold text-zinc-800">
             {m.home.name} vs {m.away.name}
-            {live ? <span className="text-red-600"> · LIVE {m.clock ?? m.detail}</span> : null}
+            {live ? <span className="text-red-600"> · LIVE <LiveClock seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} /></span> : null}
             {done ? <span className="text-zinc-400"> · Full time</span> : null}
           </p>
           <p>
@@ -1947,7 +1972,7 @@ type SiteSettings = {
   affiliateBannerImageUrl?: string;
 };
 const DEFAULT_SETTINGS: SiteSettings = {
-  refreshSeconds: 10,
+  refreshSeconds: 5,
   soundDefault: true,
   goalSound: 1,
   disabledLeagues: [],
@@ -1991,7 +2016,7 @@ function AdSlot({
   variant,
   settings,
 }: {
-  variant: "header" | "sidebar" | "in-feed";
+  variant: "sidebar" | "in-feed" | "footer";
   settings: SiteSettings;
 }) {
   const pub = (settings.adsensePublisherId ?? "").trim();
@@ -2001,7 +2026,7 @@ function AdSlot({
   const affiliateImage = (settings.affiliateBannerImageUrl ?? "").trim();
   const showAffiliate =
     Boolean(affiliateLink && (affiliateText || affiliateImage)) &&
-    (variant === "in-feed" || !client);
+    (variant !== "sidebar" || !client);
   const enabled = settings.adsEnabled !== false;
 
   useEffect(() => {
@@ -2025,11 +2050,11 @@ function AdSlot({
 
   if (!enabled) return null;
   const sizeHint =
-    variant === "header" ? "728 × 90 banner" : variant === "sidebar" ? "300 × 250" : "in-feed";
+    variant === "sidebar" ? "300 × 250" : variant === "footer" ? "banner" : "in-feed";
   return (
     <div
       aria-label="Advertisement"
-      className="overflow-hidden rounded-2xl border border-dashed border-zinc-300 bg-white px-4 py-3 text-center shadow-sm"
+      className="overflow-hidden rounded-2xl border border-dashed border-zinc-300 bg-white px-3 py-2 text-center shadow-sm"
     >
       <p className="text-[10px] font-extrabold tracking-[0.2em] text-zinc-400 uppercase">
         Advertisement
@@ -2045,16 +2070,16 @@ function AdSlot({
             <img
               src={affiliateImage}
               alt={affiliateText || "Advertisement"}
-              className="max-h-[250px] w-full object-cover"
+              className="max-h-[140px] w-full object-cover"
               loading="lazy"
               referrerPolicy="no-referrer"
             />
           ) : null}
-          {affiliateText ? <span className="block px-4 py-4">{affiliateText}</span> : null}
+          {affiliateText ? <span className="block px-4 py-2">{affiliateText}</span> : null}
         </a>
       ) : client ? (
         <ins
-          className="adsbygoogle mt-2 block min-h-[90px] w-full"
+          className="adsbygoogle mt-1 block min-h-[50px] w-full"
           style={{ display: "block" }}
           data-ad-client={client}
           data-ad-format="auto"
@@ -2062,8 +2087,8 @@ function AdSlot({
         />
       ) : (
         <div
-          className={`mt-2 flex items-center justify-center rounded-xl bg-zinc-50 px-4 font-bold text-zinc-400 ${
-            variant === "sidebar" ? "min-h-[180px]" : "min-h-[72px]"
+          className={`mt-1 flex items-center justify-center rounded-xl bg-zinc-50 px-4 text-sm font-bold text-zinc-400 ${
+            variant === "sidebar" ? "min-h-[120px]" : "min-h-[44px]"
           }`}
         >
           ⚽ Your ad here · {sizeHint}
@@ -2972,7 +2997,7 @@ function MatchView({
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
   const [playerStats, setPlayerStats] = useState<PlayerStat[]>([]);
-  const [liveScore, setLiveScore] = useState<{ home: string; away: string; clock: string; state: string } | null>(null);
+  const [liveScore, setLiveScore] = useState<{ home: string; away: string; clock: string; clockSeconds?: number; state: string } | null>(null);
   const [venueCity, setVenueCity] = useState("");
   const [venueInfo, setVenueInfo] = useState<{ capacity?: string; surface?: string; weather?: string }>({});
   const [tvChannels, setTvChannels] = useState("");
@@ -3021,6 +3046,7 @@ function MatchView({
           home: String(hh.score ?? match.home.score ?? "0"),
           away: String(ha.score ?? match.away.score ?? "0"),
           clock: String(data?.header?.status?.displayClock ?? hcomp?.status?.displayClock ?? ""),
+          clockSeconds: typeof (data?.header?.status?.clock ?? hcomp?.status?.clock) === "number" ? (data?.header?.status?.clock ?? hcomp?.status?.clock) : undefined,
           state: String(data?.header?.status?.type?.state ?? hcomp?.status?.type?.state ?? match.state),
         });
       }
@@ -3163,7 +3189,7 @@ function MatchView({
   // every 60s, and every 20s inside 75 minutes of kickoff / while live.
   useEffect(() => {
     const near = Math.abs(kickoffMs - Date.now()) < 75 * 60_000 || match.state === "in";
-    const t = setInterval(() => void loadSummary(), near ? 20_000 : 60_000);
+    const t = setInterval(() => void loadSummary(), match.state === "in" ? 10_000 : near ? 20_000 : 60_000);
     return () => clearInterval(t);
   }, [loadSummary, kickoffMs, match.state]);
 
@@ -3567,7 +3593,7 @@ function MatchView({
               <>
                 <p className="text-4xl font-black tabular-nums">{liveScore?.home ?? match.home.score ?? 0} - {liveScore?.away ?? match.away.score ?? 0}</p>
                 <p className={`mt-1 text-sm font-extrabold ${(liveScore?.state ?? match.state) === "in" ? "text-red-300" : "text-emerald-200"}`}>
-                  {(liveScore?.state ?? match.state) === "in" ? `● LIVE ${liveScore?.clock || match.clock || match.detail}` : "Full time"}
+                  {(liveScore?.state ?? match.state) === "in" ? <>● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /></> : "Full time"}
                 </p>
               </>
             )}
@@ -4002,7 +4028,7 @@ function MatchView({
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
               🎙️ Live commentary
-              {(liveScore?.state ?? match.state) === "in" ? <span className="ml-2 text-red-600">● LIVE {liveScore?.clock || match.clock || ""}</span> : null}
+              {(liveScore?.state ?? match.state) === "in" ? <span className="ml-2 text-red-600">● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={match.detail} period={match.period} /></span> : null}
             </p>
             {commentary.length > 0 ? (
               commentary.map((c, i) => (
@@ -5966,6 +5992,7 @@ export function FootGoal() {
     new Map(),
   );
   const prevDayRef = useRef<string>("");
+  const loadInFlightRef = useRef(false);
   const interactedRef = useRef(false);
   const audioRef = useRef<AudioContext | null>(null);
   const soundRef = useRef(true);
@@ -6297,6 +6324,9 @@ export function FootGoal() {
   }, []);
 
   const load = useCallback(async () => {
+    if (loadInFlightRef.current) return; // never stack score fetches
+    loadInFlightRef.current = true;
+    try {
     const results = await Promise.allSettled(
       enabledLeagues.map(async (l) => {
         const res = await fetch(
@@ -6398,6 +6428,9 @@ export function FootGoal() {
       setUpdated(fmtTime(new Date().toISOString()));
     }
     setLoading(false);
+    } finally {
+      loadInFlightRef.current = false;
+    }
   }, [day, pushAlert, enabledLeagues]);
 
   const anyLive = enabledLeagues.some((l) => (byLeague[l.code] ?? []).some((m) => m.state === "in"));
@@ -6406,7 +6439,7 @@ export function FootGoal() {
     void load();
   }, [load]);
   useEffect(() => {
-    const t = setInterval(() => void load(), anyLive ? settings.refreshSeconds * 1000 : 60_000);
+    const t = setInterval(() => void load(), anyLive ? Math.max(5, settings.refreshSeconds || 5) * 1000 : 60_000);
     return () => clearInterval(t);
   }, [load, anyLive, settings.refreshSeconds]);
 
@@ -6923,12 +6956,6 @@ export function FootGoal() {
         </div>
       ) : null}
 
-      {!showAdmin ? (
-        <div className="mx-auto max-w-7xl px-3 pt-4 sm:px-4">
-          <AdSlot variant="header" settings={settings} />
-        </div>
-      ) : null}
-
       {showAdmin ? (
         <AdminView
           onClose={closeAdmin}
@@ -7146,6 +7173,7 @@ export function FootGoal() {
                 {sectionIdx === 0 ? <AdSlot variant="in-feed" settings={settings} /> : null}
                 </Fragment>
               ))}
+              <AdSlot variant="in-feed" settings={settings} />
             </div>
           )}
         </main>
@@ -7215,6 +7243,11 @@ export function FootGoal() {
       )}
 
       <footer id="about" className="scroll-mt-24 border-t border-zinc-200 bg-white pb-20 lg:pb-0">
+        {!showAdmin ? (
+          <div className="mx-auto max-w-3xl px-4 pt-6">
+            <AdSlot variant="footer" settings={settings} />
+          </div>
+        ) : null}
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 text-sm text-zinc-500 md:grid-cols-[minmax(0,1fr)_220px]">
           <div>
             <p className="text-2xl font-extrabold text-zinc-800">
@@ -7225,7 +7258,7 @@ export function FootGoal() {
               player stats, transfers and news, all in Nigeria time.
             </p>
             <p className="mt-3">
-              Live scores refresh every {settings.refreshSeconds} seconds — goal alerts enter sharp sharp ⚽
+              Live clock ticks every second; scores refresh every {Math.max(5, settings.refreshSeconds || 5)} seconds — goal alerts enter sharp sharp ⚽
             </p>
             <p className="mt-3 font-semibold text-zinc-600">
               Contact:{" "}
@@ -7361,7 +7394,7 @@ export function FootGoal() {
               </p>
             ) : info === "faq" ? (
               <div className="mt-3 space-y-3 text-sm leading-relaxed text-zinc-600">
-                <p><strong className="text-zinc-800">How fast are scores?</strong> Live matches refresh every {settings.refreshSeconds} seconds, with goal, red-card and full-time alerts.</p>
+                <p><strong className="text-zinc-800">How fast are scores?</strong> The live clock ticks every second and scores refresh every 5 seconds while a match is live, with goal, red-card and full-time alerts.</p>
                 <p><strong className="text-zinc-800">Do I need an account?</strong> No. Star matches and follow leagues — they are saved on your device.</p>
                 <p><strong className="text-zinc-800">Which leagues?</strong> Premier League, Champions League, LaLiga, Bundesliga, Serie A, Europa League, Ligue 1, World Cup, NPFL and FA Cup.</p>
               </div>
