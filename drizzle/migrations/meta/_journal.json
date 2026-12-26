@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798242112220,
+      "tag": "0000_create_dating_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798243369692,
+      "tag": "0001_add_admin_and_moderation",
+      "breakpoints": true
+    }
+  ]
+}
