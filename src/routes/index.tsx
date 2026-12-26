@@ -1570,9 +1570,114 @@ type Announcement = { text: string; on: boolean; color: string };
 type SiteSettings = {
   refreshSeconds: number;
   soundDefault: boolean;
+  goalSound: number; // admin default: 1 Crowd Cheer, 2 Whistle+Horn, 3 Stadium Roar
   disabledLeagues: string[];
 };
-const DEFAULT_SETTINGS: SiteSettings = { refreshSeconds: 10, soundDefault: true, disabledLeagues: [] };
+const DEFAULT_SETTINGS: SiteSettings = { refreshSeconds: 10, soundDefault: true, goalSound: 1, disabledLeagues: [] };
+const GOAL_SOUNDS = [
+  { id: 1, name: "Crowd Cheer", icon: "🎉" },
+  { id: 2, name: "Whistle+Horn", icon: "📯" },
+  { id: 3, name: "Stadium Roar", icon: "🏟️" },
+];
+
+/* Proper GOAL celebration sounds, all synthesized with WebAudio (no files):
+   1 Crowd Cheer  - filtered crowd-noise swell + claps
+   2 Whistle+Horn - referee whistle blasts, then a rising stadium horn
+   3 Stadium Roar - deep roaring crowd + horn chord */
+function playGoalSound(ctx: AudioContext, variant: number) {
+  const t = ctx.currentTime;
+  const master = ctx.createGain();
+  master.gain.value = 0.9;
+  const comp = ctx.createDynamicsCompressor();
+  master.connect(comp).connect(ctx.destination);
+  const noiseBuffer = (seconds: number) => {
+    const buf = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * seconds), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < data.length; i++) {
+      const white = Math.random() * 2 - 1;
+      last = last * 0.72 + white * 0.28; // soften into crowd-like noise
+      data[i] = last * 2.2;
+    }
+    return buf;
+  };
+  const crowd = (seconds: number, freq: number, type: BiquadFilterType, peak: number, q = 0.7) => {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer(seconds);
+    const filter = ctx.createBiquadFilter();
+    filter.type = type; filter.frequency.value = freq; filter.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.18);
+    g.gain.setValueAtTime(peak, t + seconds * 0.45);
+    g.gain.exponentialRampToValueAtTime(0.001, t + seconds);
+    src.connect(filter).connect(g).connect(master);
+    src.start(t); src.stop(t + seconds);
+  };
+  const horn = (start: number, from: number, to: number, seconds: number, peak: number) => {
+    const osc = ctx.createOscillator(); osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(from, t + start);
+    osc.frequency.exponentialRampToValueAtTime(to, t + start + seconds * 0.7);
+    const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 1900;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t + start);
+    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.08);
+    g.gain.setValueAtTime(peak, t + start + seconds * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
+    osc.connect(filter).connect(g).connect(master);
+    osc.start(t + start); osc.stop(t + start + seconds + 0.05);
+  };
+  const whistle = (start: number, seconds: number) => {
+    const osc = ctx.createOscillator(); osc.type = "sine"; osc.frequency.value = 2350;
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 32;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 190;
+    lfo.connect(lfoGain).connect(osc.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t + start);
+    g.gain.exponentialRampToValueAtTime(0.16, t + start + 0.03);
+    g.gain.setValueAtTime(0.16, t + start + seconds - 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
+    osc.connect(g).connect(master);
+    osc.start(t + start); lfo.start(t + start);
+    osc.stop(t + start + seconds + 0.05); lfo.stop(t + start + seconds + 0.05);
+  };
+  if (variant === 2) {
+    whistle(0, 0.32); whistle(0.42, 0.42);
+    crowd(2.2, 1000, "bandpass", 0.32);
+    horn(0.85, 370, 740, 1.25, 0.2);
+    horn(0.85, 554, 1108, 1.25, 0.1);
+  } else if (variant === 3) {
+    crowd(3.2, 650, "lowpass", 0.75, 0.4);
+    crowd(3.2, 1100, "bandpass", 0.42);
+    horn(0.25, 261, 294, 2.2, 0.13);
+    horn(0.25, 329, 370, 2.2, 0.11);
+    horn(0.25, 392, 440, 2.2, 0.11);
+    whistle(0.05, 0.3);
+  } else {
+    crowd(2.6, 950, "bandpass", 0.55);
+    crowd(2.6, 1500, "bandpass", 0.3, 1.1);
+    // hand-claps sprinkled over the cheer
+    for (let i = 0; i < 26; i++) {
+      const at = 0.25 + Math.random() * 1.7;
+      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(0.06);
+      const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 1800;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.22, t + at);
+      g.gain.exponentialRampToValueAtTime(0.001, t + at + 0.06);
+      src.connect(hp).connect(g).connect(master);
+      src.start(t + at); src.stop(t + at + 0.08);
+    }
+  }
+}
+function testGoalSound(variant: number) {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    void ctx.resume();
+    playGoalSound(ctx, variant);
+  } catch { /* ignore */ }
+}
 const DEFAULT_ANNOUNCEMENT: Announcement = { text: "", on: false, color: "#b45309" };
 
 function hashPassword(s: string): string {
@@ -2183,7 +2288,24 @@ function AdminView({
                 />
                 Goal sound ON by default
               </label>
-              <button type="button" onClick={() => { try { const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext; if (!Ctx) return; const ctx = new Ctx(); void ctx.resume(); [880,1320,1760].forEach((f,i)=>{ const o=ctx.createOscillator(); const g=ctx.createGain(); o.frequency.value=f; o.type="sine"; g.gain.setValueAtTime(0.2, ctx.currentTime+i*0.22); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime+i*0.22+0.35); o.connect(g).connect(ctx.destination); o.start(ctx.currentTime+i*0.22); o.stop(ctx.currentTime+i*0.22+0.4); }); } catch {} }} className="mt-3 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white">🔊 Test goal sound</button>
+              <p className="mt-4 text-sm font-extrabold text-zinc-800">Goal sound (default for visitors)</p>
+              <div className="mt-2 space-y-1.5">
+                {GOAL_SOUNDS.map((gs) => (
+                  <div key={gs.id} className="flex items-center gap-2.5 rounded-xl bg-zinc-50 px-3.5 py-2">
+                    <label className="flex flex-1 cursor-pointer items-center gap-2.5 text-sm font-semibold text-zinc-700">
+                      <input
+                        type="radio"
+                        name="goal-sound"
+                        checked={(settings.goalSound ?? 1) === gs.id}
+                        onChange={() => onSettings({ ...settings, goalSound: gs.id })}
+                        className="h-5 w-5 accent-emerald-600"
+                      />
+                      {gs.icon} {gs.id}. {gs.name}
+                    </label>
+                    <button type="button" onClick={() => testGoalSound(gs.id)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500">🔊 Test</button>
+                  </div>
+                ))}
+              </div>
               <p className="mt-5 text-sm font-extrabold text-zinc-800">Leagues on homepage</p>
               <div className="mt-2 space-y-1.5">
                 {LEAGUES.map((l) => {
@@ -2342,10 +2464,12 @@ export function FootGoal() {
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterDone, setNewsletterDone] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+  const [visitorGoalSound, setVisitorGoalSound] = useState<number | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
   const [customNews, setCustomNews] = useState<CustomNews[]>([]);
   const [announcement, setAnnouncement] = useState<Announcement>(DEFAULT_ANNOUNCEMENT);
   const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SETTINGS);
+  const effectiveGoalSound = visitorGoalSound ?? settings.goalSound ?? 1;
   const enabledLeagues = useMemo(
     () => LEAGUES.filter((l) => !settings.disabledLeagues.includes(l.code)),
     [settings.disabledLeagues],
@@ -2407,6 +2531,8 @@ export function FootGoal() {
   const audioRef = useRef<AudioContext | null>(null);
   const soundRef = useRef(true);
   soundRef.current = soundOn;
+  const goalSoundRef = useRef(1);
+  goalSoundRef.current = effectiveGoalSound;
 
   const announcementRef = useRef<Announcement>(DEFAULT_ANNOUNCEMENT);
   const settingsRef = useRef<SiteSettings>(DEFAULT_SETTINGS);
@@ -2460,6 +2586,8 @@ export function FootGoal() {
       })();
     }
     try {
+      const gs = Number(window.localStorage.getItem("footgoal-goal-sound"));
+      if (gs >= 1 && gs <= 3) setVisitorGoalSound(gs);
       const snd = window.localStorage.getItem("footgoal-sound");
       if (snd === "off" || (snd === null && !st.soundDefault)) setSoundOn(false);
     } catch {
@@ -2547,17 +2675,7 @@ export function FootGoal() {
       audioRef.current = audioRef.current ?? new Ctx();
       const ctx = audioRef.current;
       void ctx.resume();
-      [880, 1320].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.frequency.value = freq;
-        osc.type = "sine";
-        gain.gain.setValueAtTime(0.18, ctx.currentTime + i * 0.22);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.22 + 0.35);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(ctx.currentTime + i * 0.22);
-        osc.stop(ctx.currentTime + i * 0.22 + 0.4);
-      });
+      playGoalSound(ctx, goalSoundRef.current);
     } catch {
       /* ignore */
     }
@@ -2894,6 +3012,25 @@ export function FootGoal() {
             >
               {soundOn ? "🔊" : "🔇"}
             </button>
+            <select
+              value={effectiveGoalSound}
+              aria-label="Goal sound"
+              title="Goal sound"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setVisitorGoalSound(v);
+                try { window.localStorage.setItem("footgoal-goal-sound", String(v)); } catch { /* ignore */ }
+                setSoundOn(true);
+                try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
+                interactedRef.current = true;
+                testGoalSound(v);
+              }}
+              className="max-w-[7.5rem] rounded-full border border-white/20 bg-white/10 px-2 py-1.5 text-xs font-bold text-white focus:outline-none [&>option]:text-zinc-900"
+            >
+              {GOAL_SOUNDS.map((gs) => (
+                <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
+              ))}
+            </select>
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
