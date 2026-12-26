@@ -1,7 +1,7 @@
 /* FOOTGOAL service worker — simple app-shell cache.
    Live scores always come from the network; only same-origin static
    assets and the app shell are cached so the installed app opens fast. */
-const CACHE = "footgoal-v2";
+const CACHE = "footgoal-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -61,17 +61,47 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-/* Phone notifications (goal, cards, subs, whistles...) are shown by the
-   page via registration.showNotification while FOOTGOAL is open or in a
-   background tab. Tapping one focuses/opens the app. True server push
-   (alerts while fully closed) needs a backend push service later. */
+/* Web Push: the push-sender Edge Function sends encrypted pushes via
+   VAPID; they arrive here even when FOOTGOAL is fully closed and are
+   shown in the phone notification panel like WhatsApp. Tapping opens
+   the relevant match page (hash route). In-page alerts while open also
+   use showNotification and share the click handler below. */
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data ? event.data.text() : "" }; }
+  const title = data.title || "FOOTGOAL";
+  const options = {
+    body: data.body || "",
+    icon: data.icon || "/favicon.svg",
+    badge: "/favicon.svg",
+    tag: data.tag || "footgoal",
+    renotify: true,
+    vibrate: [120, 60, 120],
+    data: { url: data.url || "/" },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+self.addEventListener("pushsubscriptionchange", (event) => {
+  // Browser rotated the subscription: re-subscribe with the same key;
+  // the page re-saves it to Supabase on next sign-in/open.
+  event.waitUntil(
+    self.registration.pushManager
+      .subscribe(event.oldSubscription ? { userVisibleOnly: true, applicationServerKey: event.oldSubscription.options.applicationServerKey } : { userVisibleOnly: true })
+      .catch(() => {}),
+  );
+});
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          if (url && url !== "/" && "navigate" in client) {
+            return client.navigate(url).then((c) => (c || client).focus()).catch(() => client.focus());
+          }
+          return client.focus();
+        }
       }
       return self.clients.openWindow(url);
     }),

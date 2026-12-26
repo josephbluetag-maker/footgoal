@@ -101,7 +101,7 @@ type Filter = "all" | "live" | "finished" | "upcoming" | "favorites" | "followin
 type Team = { id?: string; name: string; logo?: string; score?: string; winner?: boolean };
 type Goal = { minute: string; player: string; team: string; assist?: string; ownGoal?: boolean; penalty?: boolean };
 type Alert = { id: number; kind: "goal" | "red" | "yellow" | "ft" | "whistle" | "kickoff" | "sub"; title: string; body: string };
-type NotifEvent = "goal" | "missedPenalty" | "halfTime" | "fullTime" | "yellowCard" | "redCard" | "substitution" | "kickoff";
+type NotifEvent = "goal" | "missedPenalty" | "penalty" | "halfTime" | "fullTime" | "yellowCard" | "redCard" | "substitution" | "kickoff" | "lineup" | "breakingNews";
 type Match = {
   id: string;
   eventId?: string;
@@ -2074,6 +2074,7 @@ type SiteSettings = {
   affiliateLink?: string;
   affiliateBannerText?: string;
   affiliateBannerImageUrl?: string;
+  vapidPublicKey?: string; // Web Push public key (private key lives only as a Supabase secret)
 };
 const DEFAULT_SETTINGS: SiteSettings = {
   refreshSeconds: 5,
@@ -2085,6 +2086,7 @@ const DEFAULT_SETTINGS: SiteSettings = {
   affiliateLink: "",
   affiliateBannerText: "",
   affiliateBannerImageUrl: "",
+  vapidPublicKey: "",
 };
 const GOAL_SOUNDS = [
   { id: 1, name: "Crowd Cheer", icon: "🎉" },
@@ -2108,6 +2110,9 @@ const NOTIF_EVENTS: { key: NotifEvent; label: string; icon: string; def: number 
   { key: "redCard", label: "Red card", icon: "🟥", def: 2 },
   { key: "substitution", label: "Substitution", icon: "🔄", def: 7 },
   { key: "kickoff", label: "Kickoff / 15 min", icon: "🎺", def: 7 },
+  { key: "penalty", label: "Penalty", icon: "⚽", def: 2 },
+  { key: "lineup", label: "Starting lineups", icon: "📋", def: 7 },
+  { key: "breakingNews", label: "Breaking news", icon: "🚨", def: 2 },
 ];
 const DEFAULT_NOTIF_ENABLED: Record<NotifEvent, boolean> = Object.fromEntries(
   NOTIF_EVENTS.map((e) => [e.key, true]),
@@ -5196,6 +5201,100 @@ create policy "visits admin read" on public.site_visits
   for select to authenticated
   using (lower(auth.jwt()->>'email') = 'josephbluetag@gmail.com');`;
 
+/* ---- Web Push (phone panel, even when FOOTGOAL is closed) ----
+   The browser subscribes with the VAPID public key (Admin > Push
+   generates the pair; the private key is pasted once into Supabase
+   Edge Function secrets and never stored in this site or repo).
+   The subscription + preferences are saved in push_subscriptions;
+   the push-sender Edge Function polls ESPN and sends encrypted
+   pushes to favourite/followed teams only, deduped in push_events. */
+type PushPrefs = {
+  enabled: boolean;
+  events: Record<string, boolean>;
+  teams: string[];
+  leagues: string[];
+};
+function urlBase64ToUint8Array(base64: string): Uint8Array {
+  const pad = "=".repeat((4 - (base64.length % 4)) % 4);
+  const raw = window.atob((base64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+function pushSupported(): boolean {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+async function sbSavePushSubscription(
+  user: AuthUser, accessToken: string, sub: PushSubscription, prefs: PushPrefs,
+): Promise<boolean> {
+  if (!SUPABASE_ON || !user.id || !accessToken) return false;
+  const json = sub.toJSON();
+  const now = new Date().toISOString();
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?on_conflict=endpoint`, {
+      method: "POST",
+      headers: { ...sbAuthHeaders(accessToken), Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({
+        user_id: user.id,
+        endpoint: sub.endpoint,
+        data: {
+          userId: user.id, email: user.email.trim().toLowerCase(),
+          endpoint: sub.endpoint, keys: json.keys ?? {},
+          prefs, ua: (navigator.userAgent || "").slice(0, 180), updatedAt: now,
+        },
+        updated_at: now,
+      }),
+    });
+    return res.ok;
+  } catch { return false; }
+}
+async function sbDeletePushSubscription(accessToken: string, endpoint: string): Promise<void> {
+  if (!SUPABASE_ON || !accessToken || !endpoint) return;
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`, {
+      method: "DELETE", headers: sbAuthHeaders(accessToken),
+    });
+  } catch { /* best-effort */ }
+}
+const PUSH_SQL = `-- FOOTGOAL Web Push one-time setup: run in Supabase > SQL Editor
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null,
+  endpoint text not null unique,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.push_events (
+  id uuid primary key default gen_random_uuid(),
+  event_key text not null unique,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+alter table public.push_subscriptions enable row level security;
+alter table public.push_events enable row level security;
+grant select, insert, update, delete on public.push_subscriptions to authenticated;
+-- push_events: no public access; only the Edge Function (service role) writes it.
+drop policy if exists "push own insert" on public.push_subscriptions;
+create policy "push own insert" on public.push_subscriptions
+  for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "push own update" on public.push_subscriptions;
+create policy "push own update" on public.push_subscriptions
+  for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists "push own delete" on public.push_subscriptions;
+create policy "push own delete" on public.push_subscriptions
+  for delete to authenticated using (user_id = auth.uid());
+drop policy if exists "push own or admin read" on public.push_subscriptions;
+create policy "push own or admin read" on public.push_subscriptions
+  for select to authenticated
+  using (user_id = auth.uid() or lower(auth.jwt()->>'email') = 'josephbluetag@gmail.com');
+-- Cron: call the sender every minute (enable pg_cron + pg_net first in
+-- Database > Extensions). Replace YOUR_CRON_SECRET with the same value
+-- you set as the PUSH_CRON_SECRET Edge Function secret.
+-- select cron.schedule('footgoal-push', '* * * * *', $$
+--   select net.http_post(
+--     url := 'https://jjwzefxkdggatxugxlkn.supabase.co/functions/v1/push-sender',
+--     headers := jsonb_build_object('Content-Type','application/json','x-push-secret','YOUR_CRON_SECRET'),
+--     body := '{}'::jsonb);
+-- $$);`;
+
 async function sbLoadTransfers(): Promise<Transfer[]> {
   const merged = mergeById(loadTransfers(), sbCollection<Transfer>(await sbRows("transfers")));
   lsSet(KEY_TRANSFERS, merged);
@@ -5240,7 +5339,9 @@ function AdminView({
   const [authed, setAuthed] = useState(false);
   const [pw, setPw] = useState("");
   const [pwError, setPwError] = useState("");
-  const [tab, setTab] = useState<"overview" | "users" | "ads" | "news" | "transfers" | "banner" | "settings" | "newsletter" | "backup">("overview");
+  const [tab, setTab] = useState<"overview" | "users" | "push" | "ads" | "news" | "transfers" | "banner" | "settings" | "newsletter" | "backup">("overview");
+  const [vapidPrivateOnce, setVapidPrivateOnce] = useState("");
+  const [pushSetupNotice, setPushSetupNotice] = useState("");
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [subscribers, setSubscribers] = useState<string[]>([]);
@@ -5483,6 +5584,7 @@ function AdminView({
   const TABS = [
     ["overview", "Overview"],
     ["users", "👥 Users & Traffic"],
+    ["push", "🔔 Push notifications"],
     ["ads", "💰 Ads"],
     ["news", "News manager"],
     ["transfers", "Transfer manager"],
@@ -5653,6 +5755,60 @@ function AdminView({
                 </button>
               </div>
             ) : null}
+          </div>
+        ) : tab === "push" ? (
+          <div className={cardCls}>
+            <h2 className="text-xl font-extrabold text-zinc-900">🔔 Web Push notifications</h2>
+            <p className="mt-2 text-sm leading-relaxed text-zinc-500">
+              Real phone-panel alerts (goals, cards, subs, penalties, lineups, kickoff, half/full-time,
+              breaking news) for each fan's favourite teams — even when FOOTGOAL is closed.
+              One-time setup: 1) run the SQL below in Supabase, 2) generate VAPID keys here,
+              3) paste the private key + a cron secret into Supabase Edge Function secrets,
+              4) deploy the <span className="font-mono">push-sender</span> function from the repo
+              (<span className="font-mono">supabase/functions/push-sender</span>), 5) schedule the cron in the SQL.
+            </p>
+            <p className="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-900">
+              {settings.vapidPublicKey ? "✅ VAPID public key is set — fans who sign in will see the Enable Notifications prompt." : "⚠️ No VAPID public key yet — generate keys below to switch push on."}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className="rounded-full bg-[#0a3d2a] px-4 py-2 text-sm font-bold text-white"
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      const pair = await window.crypto.subtle.generateKey(
+                        { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+                      );
+                      const rawPub = new Uint8Array(await window.crypto.subtle.exportKey("raw", pair.publicKey));
+                      const jwk = await window.crypto.subtle.exportKey("jwk", pair.privateKey);
+                      const b64 = (bytes: Uint8Array) => window.btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+                      const pub = b64(rawPub);
+                      onSettings({ ...settings, vapidPublicKey: pub });
+                      setVapidPrivateOnce(String(jwk.d ?? ""));
+                      setPushSetupNotice("Keys generated. Copy the private key NOW into Supabase > Edge Functions > Secrets as VAPID_PRIVATE_KEY (and VAPID_PUBLIC_KEY = the public key below). It is shown once here and never saved on the site.");
+                    } catch { setPushSetupNotice("Key generation failed in this browser — try Chrome on desktop."); }
+                  })();
+                }}>
+                🔑 Generate VAPID keys
+              </button>
+            </div>
+            {settings.vapidPublicKey ? (
+              <label className="mt-4 block text-sm font-bold text-zinc-700">VAPID public key (safe to share)
+                <input readOnly value={settings.vapidPublicKey} className={`${inputCls} mt-1 font-mono text-xs`} onFocus={(e) => e.target.select()} />
+              </label>
+            ) : null}
+            {vapidPrivateOnce ? (
+              <label className="mt-3 block text-sm font-bold text-red-700">VAPID private key — copy once into Supabase secrets, never share
+                <textarea readOnly value={vapidPrivateOnce} rows={2} className={`${inputCls} mt-1 font-mono text-xs`} onFocus={(e) => e.target.select()} />
+              </label>
+            ) : null}
+            {pushSetupNotice ? <p className="mt-3 text-sm font-semibold text-zinc-600">{pushSetupNotice}</p> : null}
+            <label className="mt-4 block text-sm font-bold text-zinc-700">Supabase SQL (tables + cron)
+              <textarea readOnly value={PUSH_SQL} rows={14} className={`${inputCls} mt-1 font-mono text-xs`} />
+            </label>
+            <button type="button" className="mt-2 rounded-full bg-zinc-900 px-4 py-2 text-sm font-bold text-white"
+              onClick={() => void navigator.clipboard?.writeText(PUSH_SQL).then(() => setPushSetupNotice("SQL copied — paste it in Supabase > SQL Editor and run."))}>
+              Copy SQL
+            </button>
           </div>
         ) : tab === "ads" ? (
           <div className="grid gap-4 lg:grid-cols-2">
@@ -6289,6 +6445,9 @@ export function FootGoal() {
   const [notifSounds, setNotifSounds] = useState<Record<NotifEvent, number>>(DEFAULT_NOTIF_SOUNDS);
   const [notifEnabled, setNotifEnabled] = useState<Record<NotifEvent, boolean>>(DEFAULT_NOTIF_ENABLED);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [pushOn, setPushOn] = useState(false);
+  const [pushNotice, setPushNotice] = useState("");
+  const [pushPromptDismissed, setPushPromptDismissed] = useState(true);
   const [showAdmin, setShowAdmin] = useState(false);
   const [customNews, setCustomNews] = useState<CustomNews[]>([]);
   const [announcement, setAnnouncement] = useState<Announcement>(DEFAULT_ANNOUNCEMENT);
@@ -6896,6 +7055,93 @@ export function FootGoal() {
       /* ignore */
     }
   };
+
+  /* Web Push: subscribe this device and save subscription + preferences
+     in Supabase so the push-sender can alert this phone while closed. */
+  const currentPushPrefs = useCallback((enabled: boolean): PushPrefs => ({
+    enabled,
+    events: { ...notifEnabledRef.current },
+    teams: [...new Set([
+      ...favTeamsRef.current.map((f) => f.name),
+      ...followedList("footgoal-followed-teams"),
+    ])],
+    leagues: followedList("footgoal-followed-leagues"),
+  }), []);
+  const enablePush = useCallback(async (): Promise<boolean> => {
+    interactedRef.current = true;
+    try {
+      if (!pushSupported()) { setPushNotice("Push is not supported in this browser. On iPhone, install FOOTGOAL to the home screen first (iOS 16.4+)."); return false; }
+      if (!authUser?.id) { setPushNotice("Sign in with Gmail first, then enable notifications."); return false; }
+      const pub = (settingsRef.current.vapidPublicKey ?? "").trim();
+      if (!pub) { setPushNotice("Push is being set up by the admin — please try again soon."); return false; }
+      const perm = await Notification.requestPermission();
+      setNotifPerm(perm);
+      if (perm !== "granted") { setPushNotice("Notifications were not allowed. You can allow FOOTGOAL in your browser settings anytime."); return false; }
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(pub) as BufferSource,
+        });
+      }
+      const session = await sbEnsureFreshSession();
+      if (!session?.accessToken) { setPushNotice("Sign-in expired — sign in again, then enable notifications."); return false; }
+      const ok = await sbSavePushSubscription(authUser, session.accessToken, sub, currentPushPrefs(true));
+      setPushOn(ok);
+      setPushNotice(ok
+        ? "✅ Push on — goals, cards and more for your favourite teams will drop on this phone, even when FOOTGOAL is closed."
+        : "Could not save your subscription yet (push setup may not be finished). Please try again later.");
+      return ok;
+    } catch {
+      setPushNotice("Could not enable push on this device. Check browser notification settings and try again.");
+      return false;
+    }
+  }, [authUser, currentPushPrefs]);
+  const disablePush = useCallback(async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      const session = await sbEnsureFreshSession();
+      if (sub && session?.accessToken) await sbDeletePushSubscription(session.accessToken, sub.endpoint);
+      if (sub) await sub.unsubscribe();
+    } catch { /* still mark off locally */ }
+    setPushOn(false);
+    setPushNotice("Push notifications off for this device. You can turn them back on anytime here.");
+  }, []);
+  // On sign-in: reflect existing subscription, refresh saved preferences,
+  // and show the activation prompt once (never nag after decline/dismiss).
+  useEffect(() => {
+    try { setPushPromptDismissed(window.localStorage.getItem("footgoal-push-prompt-dismissed") === "1"); } catch { setPushPromptDismissed(false); }
+    if (!authUser?.id || !pushSupported()) return;
+    void (async () => {
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        setPushOn(Boolean(sub) && Notification.permission === "granted");
+        if (sub && Notification.permission === "granted") {
+          const session = await sbEnsureFreshSession();
+          if (session?.accessToken) void sbSavePushSubscription(authUser, session.accessToken, sub, currentPushPrefs(true));
+        }
+      } catch { /* ignore */ }
+    })();
+  }, [authUser, currentPushPrefs]);
+  // Keep saved preferences in sync when events/favourites change.
+  useEffect(() => {
+    if (!pushOn || !authUser?.id || !pushSupported()) return;
+    const t = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          const sub = await reg.pushManager.getSubscription();
+          const session = await sbEnsureFreshSession();
+          if (sub && session?.accessToken) void sbSavePushSubscription(authUser, session.accessToken, sub, currentPushPrefs(true));
+        } catch { /* ignore */ }
+      })();
+    }, 800);
+    return () => window.clearTimeout(t);
+  }, [pushOn, authUser, notifEnabled, favTeams, currentPushPrefs]);
 
   useEffect(() => {
     try {
@@ -7505,6 +7751,19 @@ export function FootGoal() {
                 <div className="mt-1 rounded-xl bg-zinc-50 px-3 py-2.5">
                   {notifOpen ? (
                     <div className="space-y-2 pt-2.5">
+                      <div className="rounded-lg bg-emerald-50 px-2.5 py-2">
+                        <p className="text-xs font-extrabold text-emerald-900">📲 Phone push {pushOn ? "ON" : "OFF"} — alerts in your phone panel, even when FOOTGOAL is closed, for your favourite/followed teams.</p>
+                        {authUser ? (
+                          pushOn ? (
+                            <button type="button" onClick={() => void disablePush()} className="mt-1.5 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white">Turn off push</button>
+                          ) : (
+                            <button type="button" onClick={() => void enablePush()} className="mt-1.5 rounded-full bg-[#0a3d2a] px-3 py-1.5 text-xs font-bold text-white">Enable Notifications</button>
+                          )
+                        ) : (
+                          <p className="mt-1 text-[11px] font-semibold text-zinc-500">Sign in with Gmail above first, then enable push here.</p>
+                        )}
+                        {pushNotice ? <p className="mt-1.5 text-[11px] font-semibold text-zinc-600">{pushNotice}</p> : null}
+                      </div>
                       <button type="button" onClick={toggleSound} aria-label={soundOn ? "Mute notifications" : "Unmute notifications"} className="flex w-full items-center gap-2 rounded-lg bg-zinc-100 px-2.5 py-2 text-left text-xs font-extrabold text-zinc-800">
                         <span>{soundOn ? "🔊" : "🔇"}</span>
                         <span>Notification sound {soundOn ? "on" : "off"} — tap to {soundOn ? "mute" : "unmute"}</span>
@@ -7559,7 +7818,7 @@ export function FootGoal() {
                           : notifPerm === "denied"
                             ? "⚠️ Notifications are blocked in your browser settings — allow FOOTGOAL notifications there to get phone alerts."
                             : "Tap Notifications above and allow, so alerts drop on your phone."}{" "}
-                        Tick each event on/off and pick its sound. Alerts work while FOOTGOAL is open or in a background tab / installed app; if you fully close it, alerts pause until you open it again.
+                        Tick each event on/off and pick its sound. With phone push ON above, alerts reach your phone panel even when FOOTGOAL is closed. Event ticks below control both in-app and push alerts.
                       </p>
                     </div>
                   ) : null}
@@ -7643,6 +7902,26 @@ export function FootGoal() {
           >
             ✕
           </button>
+        </div>
+      ) : null}
+
+      {authUser && !pushOn && !pushPromptDismissed && notifPerm !== "denied" && settings.vapidPublicKey ? (
+        <div className="mx-auto mt-3 w-full max-w-3xl px-3 sm:px-4">
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-[#0a3d2a] px-4 py-3.5 text-white shadow-lg">
+            <span className="text-2xl">🔔</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-extrabold">Never miss a goal from your team</p>
+              <p className="text-sm text-emerald-100">Goals, red cards, lineups and full-time results straight to your phone — even when FOOTGOAL is closed.</p>
+            </div>
+            <button type="button" onClick={() => void enablePush()} className="rounded-full bg-amber-400 px-4 py-2 text-sm font-black text-zinc-900 hover:bg-amber-300">
+              Enable Notifications
+            </button>
+            <button type="button" aria-label="Not now" className="rounded-full bg-white/10 px-3 py-2 text-sm font-bold hover:bg-white/20"
+              onClick={() => { setPushPromptDismissed(true); try { window.localStorage.setItem("footgoal-push-prompt-dismissed", "1"); } catch { /* ignore */ } }}>
+              Not now
+            </button>
+          </div>
+          {pushNotice ? <p className="mt-2 text-center text-sm font-semibold text-zinc-600">{pushNotice}</p> : null}
         </div>
       ) : null}
 
