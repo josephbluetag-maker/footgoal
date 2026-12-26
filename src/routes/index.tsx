@@ -2222,7 +2222,7 @@ function AdminView({
   );
 }
 
-function FootGoal() {
+export function FootGoal() {
   const [today] = useState<Date>(() => new Date());
   const [day, setDay] = useState<Date>(() => new Date());
   const [filter, setFilter] = useState<Filter>("all");
@@ -2274,9 +2274,15 @@ function FootGoal() {
     } catch {
       /* ignore */
     }
-    // Admin is intentionally not linked anywhere on the homepage;
-    // it opens only via the direct /#admin URL.
-    const checkHash = () => setShowAdmin(window.location.hash === "#admin");
+    // Admin is intentionally not linked anywhere on the homepage.
+    // Secret entry: /money (also #money, with #admin kept as fallback).
+    const checkHash = () =>
+      setShowAdmin(
+        window.location.pathname === "/money" ||
+          window.location.pathname === "/money/" ||
+          window.location.hash === "#money" ||
+          window.location.hash === "#admin",
+      );
     checkHash();
     window.addEventListener("hashchange", checkHash);
     return () => window.removeEventListener("hashchange", checkHash);
@@ -2285,7 +2291,11 @@ function FootGoal() {
   const closeAdmin = useCallback(() => {
     setShowAdmin(false);
     try {
-      window.history.pushState(null, "", window.location.pathname + window.location.search);
+      const path =
+        window.location.pathname === "/money" || window.location.pathname === "/money/"
+          ? "/"
+          : window.location.pathname + window.location.search;
+      window.history.pushState(null, "", path);
     } catch {
       window.location.hash = "";
     }
