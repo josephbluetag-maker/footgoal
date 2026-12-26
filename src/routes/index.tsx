@@ -1411,6 +1411,7 @@ const LEAGUE_TABS: { key: LeagueTab; label: string }[] = [
 function LeagueView({
   code,
   initialTab,
+  onTabChange,
   favorites,
   flashIds,
   onFav,
@@ -1421,6 +1422,7 @@ function LeagueView({
 }: {
   code: LeagueCode;
   initialTab: LeagueTab;
+  onTabChange?: (t: LeagueTab) => void;
   favorites: string[];
   flashIds: string[];
   onFav: (m: Match) => void;
@@ -1430,7 +1432,9 @@ function LeagueView({
   onPlayer?: (p: PlayerRef) => void;
 }) {
   const league = leagueOf(code);
-  const [tab, setTab] = useState<LeagueTab>(initialTab);
+  const [tab, setTabState] = useState<LeagueTab>(initialTab);
+  useEffect(() => { setTabState(initialTab); }, [initialTab]);
+  const setTab = (t: LeagueTab) => { setTabState(t); onTabChange?.(t); };
   const [rows, setRows] = useState<Row[]>([]);
   const [seasonRows, setSeasonRows] = useState<Row[] | null>(null);
   const [season, setSeason] = useState(2026);
@@ -2996,6 +3000,8 @@ function resultOf(m: Match, team: string): string {
 
 function MatchView({
   match,
+  initialTab = "facts",
+  onTabChange,
   followed,
   onFollow,
   onBack,
@@ -3003,6 +3009,8 @@ function MatchView({
   onPlayer,
 }: {
   match: Match;
+  initialTab?: MatchTab;
+  onTabChange?: (t: MatchTab) => void;
   followed: boolean;
   onFollow: (m: Match) => void;
   onBack: () => void;
@@ -3010,7 +3018,9 @@ function MatchView({
   onPlayer?: (p: PlayerRef) => void;
 }) {
   const league = leagueOf(match.league);
-  const [tab, setTab] = useState<MatchTab>("facts");
+  const [tab, setTabState] = useState<MatchTab>(initialTab);
+  useEffect(() => { setTabState(initialTab); }, [initialTab]);
+  const setTab = (t: MatchTab) => { setTabState(t); onTabChange?.(t); };
   const [lineups, setLineups] = useState<TeamLineup[]>([]);
   const [predicted, setPredicted] = useState<TeamLineup[]>([]);
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
@@ -5841,6 +5851,128 @@ function AdminView({
   );
 }
 
+/* Refresh-stays routing: the current view lives in the URL hash
+   (#/match/eng.1/401…/lineup, #/league/eng.1/table, #/team?…,
+   #/news?nt=top, #/matches?date=…&filter=live) plus sessionStorage,
+   so reload restores the same page and Back/Forward work. Admin
+   (#money/#admin, /money) and Gmail OAuth (#access_token=…) hashes
+   are never touched by this. */
+type RouteState = {
+  day: string; filter: Filter; focusLeague: LeagueCode | null;
+  newsTab: "foryou" | "latest" | "top" | "rumours";
+  mobileView: "matches" | "leagues" | "news";
+  page: InfoPageKey | null;
+  leaguePage: { code: LeagueCode; tab: LeagueTab } | null;
+  matchPage: Match | null; matchTab: MatchTab;
+  teamPage: TeamRef | null; playerPage: PlayerRef | null;
+};
+const ROUTE_KEY = "footgoal-route-v1";
+const LEAGUE_TAB_KEYS: LeagueTab[] = ["overview", "table", "fixtures", "players", "teams", "transfers", "seasons", "news"];
+const MATCH_TAB_KEYS: MatchTab[] = ["facts", "commentary", "lineup", "table", "stats", "h2h"];
+const FILTER_KEYS: Filter[] = ["all", "live", "finished", "upcoming", "favorites", "following", "ontv"];
+function dateKey(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function isSpecialLocation(): boolean {
+  try {
+    const h = window.location.hash;
+    return window.location.pathname === "/money" || window.location.pathname === "/money/"
+      || h === "#money" || h === "#admin"
+      || /(?:^#|&)access_token=/.test(h) || /(?:^#|&)error(_description)?=/.test(h);
+  } catch { return false; }
+}
+function serializeRoute(r: RouteState, todayKey: string): string {
+  const q = new URLSearchParams();
+  if (r.day && r.day !== todayKey) q.set("date", r.day);
+  if (r.filter !== "all") q.set("filter", r.filter);
+  if (r.focusLeague) q.set("league", r.focusLeague);
+  if (r.newsTab !== "foryou") q.set("nt", r.newsTab);
+  let path = "/matches";
+  if (r.playerPage) {
+    path = "/player";
+    if (r.playerPage.id) q.set("id", r.playerPage.id);
+    q.set("name", r.playerPage.name);
+    if (r.playerPage.team) q.set("team", r.playerPage.team);
+    if (r.playerPage.league) q.set("pl", r.playerPage.league);
+  } else if (r.teamPage) {
+    path = "/team";
+    if (r.teamPage.id) q.set("id", r.teamPage.id);
+    q.set("name", r.teamPage.name);
+    if (r.teamPage.logo) q.set("logo", r.teamPage.logo);
+    q.set("tl", r.teamPage.league);
+  } else if (r.matchPage) {
+    const eventId = r.matchPage.eventId ?? r.matchPage.id.replace(`${r.matchPage.league}-`, "");
+    path = `/match/${r.matchPage.league}/${encodeURIComponent(eventId)}/${r.matchTab}`;
+    q.set("md", r.matchPage.date);
+    q.set("home", r.matchPage.home.name);
+    q.set("away", r.matchPage.away.name);
+    if (r.matchPage.home.id) q.set("hid", r.matchPage.home.id);
+    if (r.matchPage.away.id) q.set("aid", r.matchPage.away.id);
+    if (r.matchPage.home.logo) q.set("hlogo", r.matchPage.home.logo);
+    if (r.matchPage.away.logo) q.set("alogo", r.matchPage.away.logo);
+    if (r.matchPage.home.score) q.set("hs", r.matchPage.home.score);
+    if (r.matchPage.away.score) q.set("as", r.matchPage.away.score);
+    if (r.matchPage.venue) q.set("venue", r.matchPage.venue);
+  } else if (r.leaguePage) {
+    path = `/league/${r.leaguePage.code}/${r.leaguePage.tab}`;
+  } else if (r.page) {
+    path = `/page/${r.page}`;
+  } else if (r.mobileView === "news") {
+    path = "/news";
+  } else if (r.mobileView === "leagues") {
+    path = "/leagues";
+  }
+  const qs = q.toString();
+  return `#${path}${qs ? `?${qs}` : ""}`;
+}
+function parseRoute(hash: string, todayKey: string, storedMatch?: Match | null): RouteState | null {
+  if (!hash.startsWith("#/")) return null;
+  const [rawPath, rawQuery = ""] = hash.slice(1).split("?");
+  const parts = rawPath.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  const q = new URLSearchParams(rawQuery);
+  const cap = (v: string | null, n = 120) => (v ? v.slice(0, n) : "");
+  const date = q.get("date");
+  const r: RouteState = {
+    day: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayKey,
+    filter: FILTER_KEYS.includes(q.get("filter") as Filter) ? (q.get("filter") as Filter) : "all",
+    focusLeague: LEAGUES.some((l) => l.code === q.get("league")) ? q.get("league") : null,
+    newsTab: (["foryou", "latest", "top", "rumours"].includes(q.get("nt") ?? "") ? q.get("nt") : "foryou") as RouteState["newsTab"],
+    mobileView: "matches", page: null, leaguePage: null,
+    matchPage: null, matchTab: "facts", teamPage: null, playerPage: null,
+  };
+  const kind = parts[0] ?? "matches";
+  if (kind === "player" && cap(q.get("name"))) {
+    r.playerPage = { id: cap(q.get("id"), 40) || undefined, name: cap(q.get("name")), team: cap(q.get("team")) || undefined, league: LEAGUES.some((l) => l.code === q.get("pl")) ? (q.get("pl") as LeagueCode) : undefined };
+  } else if (kind === "team" && cap(q.get("name"))) {
+    r.teamPage = { id: cap(q.get("id"), 40) || undefined, name: cap(q.get("name")), logo: cap(q.get("logo"), 500) || undefined, league: LEAGUES.some((l) => l.code === q.get("tl")) ? (q.get("tl") as LeagueCode) : "eng.1" };
+  } else if (kind === "match" && LEAGUES.some((l) => l.code === parts[1]) && parts[2]) {
+    const league = parts[1] as LeagueCode;
+    const eventId = parts[2].slice(0, 40);
+    r.matchTab = MATCH_TAB_KEYS.includes(parts[3] as MatchTab) ? (parts[3] as MatchTab) : "facts";
+    r.matchPage = storedMatch && storedMatch.id === `${league}-${eventId}` ? storedMatch : {
+      id: `${league}-${eventId}`, eventId, league,
+      date: cap(q.get("md"), 40) || new Date().toISOString(),
+      state: "pre", detail: "",
+      home: { id: cap(q.get("hid"), 40) || undefined, name: cap(q.get("home")) || "Home", logo: cap(q.get("hlogo"), 500) || undefined, score: cap(q.get("hs"), 10) || undefined },
+      away: { id: cap(q.get("aid"), 40) || undefined, name: cap(q.get("away")) || "Away", logo: cap(q.get("alogo"), 500) || undefined, score: cap(q.get("as"), 10) || undefined },
+      venue: cap(q.get("venue")) || undefined,
+      goals: [], yellowCards: [], redCards: [],
+    };
+  } else if (kind === "league" && LEAGUES.some((l) => l.code === parts[1])) {
+    r.leaguePage = { code: parts[1] as LeagueCode, tab: LEAGUE_TAB_KEYS.includes(parts[2] as LeagueTab) ? (parts[2] as LeagueTab) : "overview" };
+  } else if (kind === "page" && ["about", "contact", "privacy", "terms"].includes(parts[1] ?? "")) {
+    r.page = parts[1] as InfoPageKey;
+  } else if (kind === "news") {
+    r.mobileView = "news";
+  } else if (kind === "leagues") {
+    r.mobileView = "leagues";
+  } else if (kind !== "matches") {
+    return null;
+  }
+  return r;
+}
+
 export function FootGoal() {
   const [today] = useState<Date>(() => new Date());
   const [day, setDay] = useState<Date>(() => new Date());
@@ -5898,6 +6030,12 @@ export function FootGoal() {
   const [newsTab, setNewsTab] = useState<"foryou" | "latest" | "top" | "rumours">("foryou");
   const [teamPage, setTeamPage] = useState<TeamRef | null>(null);
   const [playerPage, setPlayerPage] = useState<PlayerRef | null>(null);
+  const [matchTab, setMatchTab] = useState<MatchTab>("facts");
+  const [routeReady, setRouteReady] = useState(false);
+  const routeFirstSyncRef = useRef(true);
+  const routeApplyingRef = useRef(false);
+  const routeLastRef = useRef("");
+  const routeCanBackRef = useRef(false);
   const [leagueQuery, setLeagueQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ id: string; name: string; type: string; league?: string }[]>([]);
   const [prefs, setPrefs] = useState({ theme: "light", language: "English", currency: "NGN ₦", odds: "Decimal", temperature: "°C" });
@@ -5914,6 +6052,101 @@ export function FootGoal() {
       return next;
     });
   };
+
+  // Refresh-stays: restore the view from the hash (or sessionStorage
+  // when returning from Gmail sign-in / opening /money), then keep the
+  // hash + sessionStorage in sync so reload and Back stay put.
+  const applyRoute = useCallback((r: RouteState) => {
+    const [y, m, d] = r.day.split("-").map(Number);
+    if (y && m && d) setDay(new Date(y, m - 1, d, 12));
+    setFilter(r.filter);
+    setFocusLeague(r.focusLeague);
+    setNewsTab(r.newsTab);
+    setMobileView(r.mobileView);
+    setPage(r.page);
+    setLeaguePage(r.leaguePage);
+    setMatchPage(r.matchPage);
+    setMatchTab(r.matchTab);
+    setTeamPage(r.teamPage);
+    setPlayerPage(r.playerPage);
+    setMenuOpen(false);
+    setMoreOpen(false);
+  }, []);
+  useEffect(() => {
+    try {
+      let stored: { hash?: string; match?: Match | null } = {};
+      try { stored = JSON.parse(window.sessionStorage.getItem(ROUTE_KEY) ?? "{}") as typeof stored; } catch { /* ignore */ }
+      const todayKey = dateKey(new Date());
+      const fromHash = isSpecialLocation() ? null : parseRoute(window.location.hash, todayKey, stored.match);
+      const restored = fromHash ?? (stored.hash ? parseRoute(stored.hash, todayKey, stored.match) : null);
+      if (restored) {
+        routeApplyingRef.current = true;
+        applyRoute(restored);
+        routeLastRef.current = serializeRoute(restored, todayKey);
+      }
+    } catch { /* routing is best-effort; scores still work */ }
+    setRouteReady(true);
+    const onPop = () => {
+      if (isSpecialLocation()) return;
+      const hash = window.location.hash;
+      if (hash && hash === routeLastRef.current) return;
+      let stored: { match?: Match | null } = {};
+      try { stored = JSON.parse(window.sessionStorage.getItem(ROUTE_KEY) ?? "{}") as typeof stored; } catch { /* ignore */ }
+      const todayKey = dateKey(new Date());
+      const r = parseRoute(hash, todayKey, stored.match) ?? parseRoute("#/matches", todayKey);
+      if (!r) return;
+      routeApplyingRef.current = true;
+      routeLastRef.current = hash || "#/matches";
+      applyRoute(r);
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("hashchange", onPop);
+    };
+  }, [applyRoute]);
+  useEffect(() => {
+    if (!routeReady || showAdmin || isSpecialLocation()) return;
+    const hash = serializeRoute({
+      day: dateKey(day), filter, focusLeague, newsTab, mobileView, page,
+      leaguePage, matchPage, matchTab, teamPage, playerPage,
+    }, dateKey(today));
+    try {
+      window.sessionStorage.setItem(ROUTE_KEY, JSON.stringify({ hash, match: matchPage }));
+    } catch { /* ignore */ }
+    if (hash === window.location.hash) {
+      routeLastRef.current = hash;
+      routeApplyingRef.current = false;
+      routeFirstSyncRef.current = false;
+      return;
+    }
+    if (routeApplyingRef.current) {
+      // State just came from the URL/session (restore or Back): align
+      // the address bar without adding a history entry.
+      routeApplyingRef.current = false;
+      routeFirstSyncRef.current = false;
+      routeLastRef.current = hash;
+      try { window.history.replaceState(null, "", window.location.pathname + window.location.search + hash); } catch { /* ignore */ }
+      return;
+    }
+    if (routeFirstSyncRef.current || (!window.location.hash && routeLastRef.current === hash)) {
+      // First sync, or the hash was stripped by the Gmail OAuth return /
+      // closing admin: restore it in place, no extra Back step.
+      routeFirstSyncRef.current = false;
+      routeLastRef.current = hash;
+      try { window.history.replaceState(null, "", window.location.pathname + window.location.search + hash); } catch { /* ignore */ }
+      return;
+    }
+    routeLastRef.current = hash;
+    routeCanBackRef.current = true;
+    try { window.history.pushState(null, "", window.location.pathname + window.location.search + hash); } catch { /* ignore */ }
+  }, [routeReady, showAdmin, authUser, authNotice, day, filter, focusLeague, newsTab, mobileView, page, leaguePage, matchPage, matchTab, teamPage, playerPage, today]);
+  const goBackOr = useCallback((clear: () => void) => {
+    if (routeCanBackRef.current) window.history.back();
+    else clear();
+  }, []);
 
   // PWA: register the service worker and capture Chrome's install prompt.
   useEffect(() => {
@@ -6847,6 +7080,7 @@ export function FootGoal() {
   const openMatch = (m: Match) => {
     interactedRef.current = true;
     setTeamPage(null); setPlayerPage(null);
+    setMatchTab("facts");
     setMatchPage(m);
     setPage(null);
     setMobileView("matches");
@@ -7179,7 +7413,7 @@ export function FootGoal() {
           onSettings={updateSettings}
         />
       ) : page ? (
-        <InfoPage page={page} onBack={goHome} onNavigate={openPage} />
+        <InfoPage page={page} onBack={() => goBackOr(goHome)} onNavigate={openPage} />
       ) : (
       <div className="mx-auto grid max-w-7xl gap-4 px-3 py-4 sm:px-4 lg:grid-cols-[220px_minmax(0,1fr)_300px]">
         {/* Left sidebar — popular leagues */}
@@ -7258,28 +7492,31 @@ export function FootGoal() {
         {/* Main column */}
         <div className={`min-w-0 ${mobileView !== "matches" ? "max-lg:hidden" : ""}`}>
         {playerPage ? (
-          <PlayerView key={playerPage.id ?? playerPage.name} player={playerPage} onBack={() => setPlayerPage(null)} />
+          <PlayerView key={playerPage.id ?? playerPage.name} player={playerPage} onBack={() => goBackOr(() => setPlayerPage(null))} />
         ) : teamPage ? (
-          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => setTeamPage(null)} onOpenMatch={openMatch} onOpenPlayer={openPlayer} onTeam={openTeam} />
+          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => goBackOr(() => setTeamPage(null))} onOpenMatch={openMatch} onOpenPlayer={openPlayer} onTeam={openTeam} />
         ) : matchPage ? (
           <MatchView
             key={matchPage.id}
             match={allMatches.find((m) => m.id === matchPage.id) ?? matchPage}
+            initialTab={matchTab}
+            onTabChange={setMatchTab}
             followed={favorites.includes(favKey(matchPage))}
             onFollow={toggleFav}
-            onBack={() => setMatchPage(null)}
+            onBack={() => goBackOr(() => setMatchPage(null))}
             onTeam={openTeam}
             onPlayer={openPlayer}
           />
         ) : leaguePage ? (
           <LeagueView
-            key={`${leaguePage.code}-${leaguePage.tab}`}
+            key={leaguePage.code}
             code={leaguePage.code}
             initialTab={leaguePage.tab}
+            onTabChange={(t) => setLeaguePage((prev) => (prev ? { ...prev, tab: t } : prev))}
             favorites={favorites}
             flashIds={flashIds}
             onFav={toggleFav}
-            onBack={goHome}
+            onBack={() => goBackOr(goHome)}
             onOpenMatch={openMatch}
             onTeam={openTeam}
             onPlayer={openPlayer}
