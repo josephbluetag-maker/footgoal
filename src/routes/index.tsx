@@ -320,6 +320,63 @@ function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
     assists: pick(/assist/i),
   };
 }
+/* ESPN news images: the array mixes big photos with tiny headshots/logos,
+   so pick the largest real photo instead of blindly taking images[0]
+   (that was why pictures looked blurry / wrong). Normalise protocol-
+   relative and http URLs, and ask ESPN's CDN combiner for a sharp
+   16:9 crop when the source is an ESPN photo. */
+function cleanImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  let u = raw.trim();
+  if (!u) return undefined;
+  if (u.startsWith("//")) u = `https:${u}`;
+  if (u.startsWith("http://")) u = `https://${u.slice(7)}`;
+  return /^https:\/\//i.test(u) ? u : undefined;
+}
+function espnSized(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.hostname.endsWith("espncdn.com") &&
+      parsed.pathname.startsWith("/photo/") &&
+      !parsed.searchParams.has("w")
+    ) {
+      return `https://a.espncdn.com/combiner/i?img=${encodeURIComponent(parsed.pathname)}&w=960&h=540&scale=crop&location=origin`;
+    }
+  } catch {
+    /* keep original */
+  }
+  return url;
+}
+function bestNewsImage(a: any): string | undefined {
+  const pool: any[] = [
+    ...(Array.isArray(a?.images) ? a.images : []),
+    ...(a?.image ? [a.image] : []),
+    ...(a?.thumbnail ? [a.thumbnail] : []),
+    ...(Array.isArray(a?.media) ? a.media : []),
+  ];
+  const candidates = pool
+    .map((im) => {
+      const url = cleanImageUrl(
+        typeof im === "string" ? im : (im?.url ?? im?.href ?? im?.src),
+      );
+      if (!url) return null;
+      const width = Number(im?.width ?? 0) || 0;
+      const height = Number(im?.height ?? 0) || 0;
+      const label = `${im?.name ?? ""} ${im?.type ?? ""} ${url}`.toLowerCase();
+      const tiny = /headshot|logo|icon|avatar|badge/.test(label);
+      const landscape = width > 0 && height > 0 ? width / height : 1.6;
+      // Prefer large landscape photos; demote tiny headshots/logos hard.
+      const score =
+        (width * height || width * 600 || 300000) *
+        (tiny ? 0.01 : 1) *
+        (landscape >= 1.2 ? 1.5 : landscape < 0.8 ? 0.4 : 1);
+      return { url, score };
+    })
+    .filter((x): x is { url: string; score: number } => Boolean(x))
+    .sort((x, y) => y.score - x.score);
+  return candidates[0] ? espnSized(candidates[0].url) : undefined;
+}
 function parseNews(data: any): Article[] {
   const articles: any[] = data?.articles ?? data?.news ?? [];
   return articles
@@ -327,7 +384,7 @@ function parseNews(data: any): Article[] {
       id: String(a.id ?? a.links?.web?.href ?? i),
       headline: String(a.headline ?? a.title ?? ""),
       description: String(a.description ?? ""),
-      image: a.images?.[0]?.url ?? a.image?.url,
+      image: bestNewsImage(a),
       published: String(a.published ?? a.lastModified ?? ""),
       url: String(a.links?.web?.href ?? a.link ?? ""),
     }))
@@ -890,9 +947,47 @@ function NewsChip({ article }: { article: Article }) {
     </span>
   );
 }
-function NewsImage({ article, className }: { article: Article; className: string }) {
-  if (article.image) {
-    return <img src={article.image} alt="" className={`${className} object-cover`} loading="lazy" />;
+function NewsImage({
+  article,
+  className,
+  variant = "card",
+}: {
+  article: Article;
+  className: string;
+  variant?: "featured" | "card" | "thumb";
+}) {
+  const [src, setSrc] = useState(article.image);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setSrc(article.image);
+    setFailed(false);
+  }, [article.image]);
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt=""
+        className={`${className} block bg-zinc-100 object-cover object-center`}
+        loading={variant === "featured" ? "eager" : "lazy"}
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          // If ESPN's sized combiner URL fails, retry the original photo
+          // once before giving up to the FOOTGOAL placeholder.
+          try {
+            const parsed = new URL(src);
+            const original = parsed.searchParams.get("img");
+            if (parsed.hostname.endsWith("espncdn.com") && original?.startsWith("/")) {
+              setSrc(`https://a.espncdn.com${original}`);
+              return;
+            }
+          } catch {
+            /* fall through to placeholder */
+          }
+          setFailed(true);
+        }}
+      />
+    );
   }
   return (
     <span
@@ -900,8 +995,10 @@ function NewsImage({ article, className }: { article: Article; className: string
       aria-hidden="true"
     >
       <span className="text-center">
-        <span className="block text-4xl">⚽</span>
-        <span className="mt-1 block text-xs font-extrabold tracking-widest">FOOTGOAL</span>
+        <span className={`block ${variant === "thumb" ? "text-2xl" : "text-4xl"}`}>⚽</span>
+        {variant !== "thumb" ? (
+          <span className="mt-1 block text-xs font-extrabold tracking-widest">FOOTGOAL</span>
+        ) : null}
       </span>
     </span>
   );
@@ -932,7 +1029,7 @@ function NewsList({
       rel="noreferrer"
       className="block overflow-hidden rounded-2xl bg-white shadow-sm transition hover:shadow-md"
     >
-      <NewsImage article={a} className="h-36 w-full" />
+      <NewsImage article={a} className="aspect-[16/9] w-full" variant="card" />
       <span className="block px-4 py-3">
         <NewsChip article={a} />
         <span className="mt-2 block font-extrabold leading-snug text-zinc-900">{a.headline}</span>
@@ -956,7 +1053,7 @@ function NewsList({
           rel="noreferrer"
           className="block"
         >
-          <NewsImage article={first} className="h-56 w-full sm:h-64" />
+          <NewsImage article={first} className="aspect-[16/9] w-full" variant="featured" />
           <div className="px-4 py-4">
             <NewsChip article={first} />
             <p className="mt-2 text-lg font-extrabold leading-snug text-zinc-900 sm:text-xl">
@@ -984,7 +1081,11 @@ function NewsList({
             rel="noreferrer"
             className="flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
           >
-            <NewsImage article={a} className="h-[72px] w-24 shrink-0 rounded-xl" />
+            <NewsImage
+              article={a}
+              className="aspect-[4/3] w-24 shrink-0 self-start rounded-xl sm:w-28"
+              variant="thumb"
+            />
             <span className="min-w-0">
               <NewsChip article={a} />
               <span className="mt-1 block text-sm font-extrabold leading-snug text-zinc-900">
@@ -3527,7 +3628,10 @@ export function FootGoal() {
         id: n.id,
         headline: n.title,
         description: n.excerpt,
-        image: n.image || undefined,
+        image: (() => {
+          const cleaned = cleanImageUrl(n.image);
+          return cleaned ? espnSized(cleaned) : undefined;
+        })(),
         published: n.createdAt,
         url: n.url,
         source: "FOOTGOAL",
