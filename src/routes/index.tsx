@@ -78,6 +78,73 @@ type Article = {
   source?: string;
   category?: string;
 };
+type Transfer = {
+  id: string;
+  player: string;
+  from: string;
+  to: string;
+  fee: string;
+  type: "Permanent" | "Loan" | "Free";
+  date: string;
+  league: string; // LeagueCode or "all"
+};
+const KEY_TRANSFERS = "footgoal_transfers";
+function loadTransfers(): Transfer[] {
+  try {
+    const raw = window.localStorage.getItem(KEY_TRANSFERS);
+    const list = raw ? (JSON.parse(raw) as Transfer[]) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+/* Seeded FOOTGOAL stories (our own words, no copied text or images).
+   Admin news still shows above these; ESPN news follows. */
+const SEED_NEWS: Article[] = [
+  {
+    id: "seed-boxing-day",
+    headline:
+      "Boxing Day football is here: Aston Villa vs Leeds, Tottenham vs Bournemouth, Hull vs Liverpool, Newcastle vs Man City",
+    description:
+      "Four Premier League matches today, Saturday 26 December (Nigeria time): Aston Villa vs Leeds United 1:30pm, Tottenham Hotspur vs AFC Bournemouth 4:00pm, Hull City vs Liverpool 6:30pm, and Newcastle United vs Manchester City 9:00pm. Follow every goal live on FOOTGOAL.",
+    published: "2026-12-26T08:00:00+01:00",
+    url: "",
+    source: "FOOTGOAL",
+    category: "Premier League",
+  },
+  {
+    id: "seed-footgoal-live",
+    headline: "FOOTGOAL is live: live scores, goal alerts sharp sharp, Powered by JOETECH SOLUTIONS",
+    description:
+      "Your new home for live football scores, fixtures, tables, player stats, transfers and news — all in Nigeria time, with goal alerts that enter sharp sharp. FOOTGOAL, Powered by JOETECH SOLUTIONS.",
+    published: "2026-12-26T07:30:00+01:00",
+    url: "",
+    source: "FOOTGOAL",
+    category: "FOOTGOAL",
+  },
+  {
+    id: "seed-arsenal-top",
+    headline: "Premier League table: Arsenal top with 37 points as Boxing Day fixtures begin",
+    description:
+      "Arsenal sit top of the Premier League table on 37 points going into the Boxing Day round. Check the full table, form and today's fixtures on FOOTGOAL.",
+    published: "2026-12-26T07:00:00+01:00",
+    url: "",
+    source: "FOOTGOAL",
+    category: "Premier League",
+  },
+];
+function mergeSeedNews(articles: Article[], leagueName?: string): Article[] {
+  const seeds = leagueName
+    ? SEED_NEWS.filter((a) => a.category === "FOOTGOAL" || a.category === leagueName)
+    : SEED_NEWS;
+  const seen = new Set<string>();
+  return [...seeds, ...articles].filter((a) => {
+    const key = a.headline.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 type LeagueTab =
   | "overview"
   | "table"
@@ -798,44 +865,176 @@ function FormBadges({ form, loading = false }: { form: string; loading?: boolean
   );
 }
 
-function NewsList({ articles, featured = false }: { articles: Article[]; featured?: boolean }) {
+function NewsChip({ article }: { article: Article }) {
+  const label = article.category || article.source || "ESPN";
+  const ours = article.source === "FOOTGOAL";
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-extrabold tracking-wide uppercase ${
+        ours ? "bg-[#0a3d2a] text-white" : "bg-emerald-100 text-emerald-800"
+      }`}
+    >
+      {ours ? `⚽ FOOTGOAL · ${label}` : label}
+    </span>
+  );
+}
+function NewsImage({ article, className }: { article: Article; className: string }) {
+  if (article.image) {
+    return <img src={article.image} alt="" className={`${className} object-cover`} loading="lazy" />;
+  }
+  return (
+    <span
+      className={`${className} flex items-center justify-center bg-gradient-to-br from-[#0a3d2a] via-emerald-700 to-emerald-500 text-white`}
+      aria-hidden="true"
+    >
+      <span className="text-center">
+        <span className="block text-4xl">⚽</span>
+        <span className="mt-1 block text-xs font-extrabold tracking-widest">FOOTGOAL</span>
+      </span>
+    </span>
+  );
+}
+function NewsList({
+  articles,
+  featured = false,
+  grid = false,
+}: {
+  articles: Article[];
+  featured?: boolean;
+  grid?: boolean;
+}) {
   if (articles.length === 0) {
-    return <p className="px-4 py-8 text-center text-sm text-zinc-400">News loading or not available right now.</p>;
+    return (
+      <p className="px-4 py-8 text-center text-sm text-zinc-400">
+        ⚽ News loading… if it stays empty, check back in a moment.
+      </p>
+    );
   }
   const [first, ...rest] = articles;
-  const shown = featured ? rest.slice(0, 7) : articles.slice(0, 12);
+  const shown = featured || grid ? rest.slice(0, 11) : articles.slice(0, 12);
+  const card = (a: Article) => (
+    <a
+      key={a.id}
+      href={a.url || undefined}
+      target={a.url ? "_blank" : undefined}
+      rel="noreferrer"
+      className="block overflow-hidden rounded-2xl bg-white shadow-sm transition hover:shadow-md"
+    >
+      <NewsImage article={a} className="h-36 w-full" />
+      <span className="block px-4 py-3">
+        <NewsChip article={a} />
+        <span className="mt-2 block font-extrabold leading-snug text-zinc-900">{a.headline}</span>
+        {a.description ? (
+          <span className="mt-1.5 line-clamp-2 block text-sm leading-relaxed text-zinc-500">
+            {a.description}
+          </span>
+        ) : null}
+        <span className="mt-2 block text-xs text-zinc-400">
+          {a.source ?? "ESPN"} · {timeAgo(a.published)}
+        </span>
+      </span>
+    </a>
+  );
   return (
     <div>
-      {featured ? (
-        <a href={first.url || undefined} target={first.url ? "_blank" : undefined} rel="noreferrer" className="block">
-          {first.image ? (
-            <img src={first.image} alt="" className="h-44 w-full object-cover" loading="lazy" />
-          ) : null}
-          <div className="px-4 py-3">
-            <p className="font-extrabold leading-snug text-zinc-900">{first.headline}</p>
-            <p className="mt-1 text-xs text-zinc-400">{first.source ?? "ESPN"}{first.category ? ` · ${first.category}` : ""} · {timeAgo(first.published)}</p>
+      {featured || grid ? (
+        <a
+          href={first.url || undefined}
+          target={first.url ? "_blank" : undefined}
+          rel="noreferrer"
+          className="block"
+        >
+          <NewsImage article={first} className="h-56 w-full sm:h-64" />
+          <div className="px-4 py-4">
+            <NewsChip article={first} />
+            <p className="mt-2 text-lg font-extrabold leading-snug text-zinc-900 sm:text-xl">
+              {first.headline}
+            </p>
+            {first.description ? (
+              <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-zinc-500">
+                {first.description}
+              </p>
+            ) : null}
+            <p className="mt-2 text-xs text-zinc-400">
+              {first.source ?? "ESPN"} · {timeAgo(first.published)}
+            </p>
           </div>
         </a>
       ) : null}
-      {shown.map((a) => (
-        <a
-          key={a.id}
-          href={a.url || undefined}
-          target={a.url ? "_blank" : undefined}
-          rel="noreferrer"
-          className="flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
-        >
-          {a.image ? (
-            <img src={a.image} alt="" className="h-16 w-20 shrink-0 rounded-lg object-cover" loading="lazy" />
-          ) : (
-            <span className="flex h-16 w-20 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-xl">⚽</span>
-          )}
-          <span className="min-w-0">
-            <span className="block text-sm font-bold leading-snug text-zinc-800">{a.headline}</span>
-            <span className="mt-1 block text-xs text-zinc-400">{a.source ?? "ESPN"}{a.category ? ` · ${a.category}` : ""} · {timeAgo(a.published)}</span>
-          </span>
-        </a>
-      ))}
+      {grid ? (
+        <div className="grid gap-4 bg-zinc-50 p-4 sm:grid-cols-2">{shown.map(card)}</div>
+      ) : (
+        shown.map((a) => (
+          <a
+            key={a.id}
+            href={a.url || undefined}
+            target={a.url ? "_blank" : undefined}
+            rel="noreferrer"
+            className="flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
+          >
+            <NewsImage article={a} className="h-[72px] w-24 shrink-0 rounded-xl" />
+            <span className="min-w-0">
+              <NewsChip article={a} />
+              <span className="mt-1 block text-sm font-extrabold leading-snug text-zinc-900">
+                {a.headline}
+              </span>
+              {a.description ? (
+                <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-zinc-500">
+                  {a.description}
+                </span>
+              ) : null}
+              <span className="mt-1 block text-xs text-zinc-400">
+                {a.source ?? "ESPN"} · {timeAgo(a.published)}
+              </span>
+            </span>
+          </a>
+        ))
+      )}
+    </div>
+  );
+}
+
+function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; leagueName: string }) {
+  if (transfers.length === 0) {
+    return (
+      <div className="px-4 py-8 text-center">
+        <p className="text-3xl">🔁</p>
+        <p className="mt-2 font-bold text-zinc-700">No confirmed transfers added yet</p>
+        <p className="mt-1 text-sm text-zinc-400">
+          Add confirmed {leagueName} deals in Admin → Transfer manager, and they will show here
+          grouped by club. Rumours and transfer news are below.
+        </p>
+      </div>
+    );
+  }
+  const clubs = [...new Set(transfers.flatMap((t) => [t.to, t.from]).filter(Boolean))].sort();
+  const row = (t: Transfer, dir: "in" | "out") => (
+    <div key={`${dir}-${t.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-50 px-4 py-2.5 text-sm last:border-b-0">
+      <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white ${dir === "in" ? "bg-emerald-600" : "bg-red-500"}`}>
+        {dir === "in" ? "IN" : "OUT"}
+      </span>
+      <span className="font-extrabold text-zinc-900">{t.player}</span>
+      <span className="text-zinc-500">
+        {t.from || "Free agent"} → {t.to || "Released"}
+      </span>
+      <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-bold text-zinc-600">{t.type}</span>
+      {t.fee ? <span className="font-bold text-emerald-700">{t.fee}</span> : null}
+      {t.date ? <span className="ml-auto text-xs text-zinc-400">{t.date}</span> : null}
+    </div>
+  );
+  return (
+    <div>
+      {clubs.map((club) => {
+        const ins = transfers.filter((t) => t.to === club);
+        const outs = transfers.filter((t) => t.from === club);
+        return (
+          <div key={club} className="border-b border-zinc-100 last:border-b-0">
+            <p className="bg-emerald-50/70 px-4 py-2 text-sm font-extrabold text-zinc-800">{club}</p>
+            {ins.map((t) => row(t, "in"))}
+            {outs.map((t) => row(t, "out"))}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -938,6 +1137,7 @@ function LeagueView({
   );
   const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(code));
   const [news, setNews] = useState<Article[]>([]);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [split, setSplit] = useState<"all" | "home" | "away">("all");
   const [following, setFollowing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -966,6 +1166,10 @@ function LeagueView({
       return !prev;
     });
   };
+
+  useEffect(() => {
+    setTransfers(loadTransfers());
+  }, [code]);
 
   useEffect(() => {
     let alive = true;
@@ -1116,6 +1320,9 @@ function LeagueView({
       .sort((a, b) => b.total - a.total)
       .map((s) => ({ ...s, goals: String(s.total) }));
   })();
+  const leagueTransfers = transfers
+    .filter((t) => !t.league || t.league === "all" || t.league === code)
+    .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const transferNews = news.filter((a) =>
     /transfer|sign|deal|loan|rumou?r|bid|contract|move|join/i.test(`${a.headline} ${a.description}`),
   );
@@ -1266,15 +1473,25 @@ function LeagueView({
             <TeamStatCard title="Fewest defeats" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.l || 0) })).sort((a, b) => a.v - b.v)} value={(v) => String(v)} />
           </div>
         ) : tab === "transfers" ? (
-          <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-            <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
-              Transfer centre · {league.name}
-            </p>
-            <p className="px-4 pt-3 text-xs text-zinc-400">
-              Latest transfer stories from the ESPN news feed. Confirmed deals and rumours are labelled by the source article.
-            </p>
-            <NewsList articles={transferNews.length > 0 ? transferNews : news} />
-          </section>
+          <div className="space-y-4">
+            <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+              <p className="border-b border-zinc-100 bg-[#0a3d2a] px-4 py-3 text-sm font-extrabold text-white">
+                ✅ Confirmed transfers · {league.name}
+              </p>
+              <ConfirmedTransfers transfers={leagueTransfers} leagueName={league.name} />
+            </section>
+            <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+              <p className="border-b border-zinc-100 bg-amber-50 px-4 py-3 text-sm font-extrabold text-amber-900">
+                🗞️ Rumours &amp; transfer news
+              </p>
+              <p className="px-4 pt-3 text-xs text-zinc-400">
+                {transferNews.length > 0
+                  ? "Transfer stories from the ESPN news feed — treat these as rumours until a club confirms."
+                  : "Latest football news from ESPN while transfer stories load."}
+              </p>
+              <NewsList articles={transferNews.length > 0 ? transferNews : mergeSeedNews(news, league.name)} />
+            </section>
+          </div>
         ) : tab === "seasons" ? (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="flex flex-wrap items-center gap-3 border-b border-zinc-100 bg-zinc-50 px-4 py-3">
@@ -1299,7 +1516,7 @@ function LeagueView({
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
               {league.name} news
             </p>
-            <NewsList articles={news} featured />
+            <NewsList articles={mergeSeedNews(news, league.name)} featured grid />
           </section>
         )}
       </div>
@@ -1319,6 +1536,7 @@ const KEY_ANNOUNCEMENT = "footgoal_announcement";
 const KEY_SETTINGS = "footgoal_settings";
 const KEY_SUBSCRIBERS = "footgoal_newsletter_subscribers";
 const KEY_PW_HASH = "footgoal_admin_password_hash";
+// KEY_TRANSFERS ("footgoal_transfers") is defined with the Transfer type above.
 
 type CustomNews = {
   id: string;
@@ -1403,12 +1621,23 @@ function AdminView({
   const [authed, setAuthed] = useState(false);
   const [pw, setPw] = useState("");
   const [pwError, setPwError] = useState("");
-  const [tab, setTab] = useState<"overview" | "news" | "banner" | "settings" | "newsletter" | "backup">("overview");
+  const [tab, setTab] = useState<"overview" | "news" | "transfers" | "banner" | "settings" | "newsletter" | "backup">("overview");
   const [subscribers, setSubscribers] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ title: "", image: "", excerpt: "", url: "", category: "FOOTGOAL" });
   const [pwForm, setPwForm] = useState({ current: "", next: "", confirm: "" });
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [editingTransferId, setEditingTransferId] = useState<string | null>(null);
+  const [tForm, setTForm] = useState({
+    player: "",
+    from: "",
+    to: "",
+    fee: "",
+    type: "Permanent" as Transfer["type"],
+    date: new Date().toISOString().slice(0, 10),
+    league: "eng.1",
+  });
   const pwChanged = (() => {
     try {
       return Boolean(window.localStorage.getItem(KEY_PW_HASH));
@@ -1424,6 +1653,7 @@ function AdminView({
       /* ignore */
     }
     setSubscribers(loadSubscribers());
+    setTransfers(loadTransfers());
   }, []);
 
   const storedHash = () => {
@@ -1476,6 +1706,33 @@ function AdminView({
     setEditingId(null);
   };
 
+  const saveTransfers = (list: Transfer[]) => {
+    setTransfers(list);
+    lsSet(KEY_TRANSFERS, list);
+  };
+  const saveTransfer = () => {
+    if (!tForm.player.trim() || (!tForm.from.trim() && !tForm.to.trim())) {
+      setNotice("Transfer needs a player and at least one club (from or to).");
+      return;
+    }
+    const clean = {
+      ...tForm,
+      player: tForm.player.trim(),
+      from: tForm.from.trim(),
+      to: tForm.to.trim(),
+      fee: tForm.fee.trim(),
+    };
+    if (editingTransferId) {
+      saveTransfers(transfers.map((t) => (t.id === editingTransferId ? { ...t, ...clean } : t)));
+      setNotice("Transfer updated. It shows in the league Transfers tab on this device.");
+    } else {
+      saveTransfers([{ id: `tr-${Date.now()}`, ...clean }, ...transfers]);
+      setNotice("Confirmed transfer added. It shows in the league Transfers tab on this device.");
+    }
+    setTForm({ player: "", from: "", to: "", fee: "", type: "Permanent", date: new Date().toISOString().slice(0, 10), league: tForm.league });
+    setEditingTransferId(null);
+  };
+
   const saveSubscribers = (list: string[]) => {
     setSubscribers(list);
     lsSet(KEY_SUBSCRIBERS, list);
@@ -1489,6 +1746,7 @@ function AdminView({
           app: "FOOTGOAL",
           exportedAt: new Date().toISOString(),
           customNews,
+          transfers,
           announcement,
           settings,
           subscribers,
@@ -1507,6 +1765,7 @@ function AdminView({
       .then((text) => {
         const data = JSON.parse(text) as Record<string, unknown>;
         if (Array.isArray(data.customNews)) onCustomNews(data.customNews as CustomNews[]);
+        if (Array.isArray(data.transfers)) saveTransfers(data.transfers as Transfer[]);
         if (data.announcement && typeof data.announcement === "object")
           onAnnouncement({ ...DEFAULT_ANNOUNCEMENT, ...(data.announcement as Announcement) });
         if (data.settings && typeof data.settings === "object")
@@ -1574,6 +1833,7 @@ function AdminView({
   const TABS = [
     ["overview", "Overview"],
     ["news", "News manager"],
+    ["transfers", "Transfer manager"],
     ["banner", "Announcement"],
     ["settings", "Settings"],
     ["newsletter", "Newsletter"],
@@ -1631,6 +1891,7 @@ function AdminView({
               ["⚽ Matches loaded (selected day)", String(matchCount)],
               ["🔴 Live now", String(liveCount)],
               ["📰 Your FOOTGOAL news", String(customNews.length)],
+              ["🔁 Confirmed transfers", String(transfers.length)],
               ["✉️ Newsletter subscribers (this device)", String(subscribers.length)],
               ["★ Favorite matches (this device)", String(favoritesCount)],
             ].map(([label, value]) => (
@@ -1643,6 +1904,7 @@ function AdminView({
               <p className="font-extrabold text-zinc-800">Quick actions</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" onClick={() => setTab("news")} className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white">+ Add news</button>
+                <button type="button" onClick={() => setTab("transfers")} className="rounded-full bg-[#0a3d2a] px-4 py-2 text-sm font-bold text-white">+ Add transfer</button>
                 <button type="button" onClick={() => setTab("banner")} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Announcement banner</button>
                 <button type="button" onClick={() => setTab("settings")} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Site settings</button>
                 <button type="button" onClick={exportBackup} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Download backup</button>
@@ -1693,6 +1955,79 @@ function AdminView({
                           Delete
                         </button>
                       </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : tab === "transfers" ? (
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className={cardCls}>
+              <p className="font-extrabold text-zinc-800">{editingTransferId ? "Edit confirmed transfer" : "Add confirmed transfer"}</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                Confirmed deals show in the league Transfers tab, grouped by club In/Out. Rumours come
+                from the news feed automatically.
+              </p>
+              <div className="mt-3 space-y-3">
+                <input value={tForm.player} onChange={(e) => setTForm({ ...tForm, player: e.target.value })} placeholder="Player name *" className={inputCls} />
+                <div className="grid grid-cols-2 gap-3">
+                  <input value={tForm.from} onChange={(e) => setTForm({ ...tForm, from: e.target.value })} placeholder="From club" className={inputCls} />
+                  <input value={tForm.to} onChange={(e) => setTForm({ ...tForm, to: e.target.value })} placeholder="To club" className={inputCls} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <input value={tForm.fee} onChange={(e) => setTForm({ ...tForm, fee: e.target.value })} placeholder="Fee e.g. £50m (optional)" className={inputCls} />
+                  <select value={tForm.type} onChange={(e) => setTForm({ ...tForm, type: e.target.value as Transfer["type"] })} className={inputCls}>
+                    <option value="Permanent">Permanent</option>
+                    <option value="Loan">Loan</option>
+                    <option value="Free">Free</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <input type="date" value={tForm.date} onChange={(e) => setTForm({ ...tForm, date: e.target.value })} className={inputCls} />
+                  <select value={tForm.league} onChange={(e) => setTForm({ ...tForm, league: e.target.value })} className={inputCls}>
+                    <option value="all">All leagues</option>
+                    {LEAGUES.map((l) => (
+                      <option key={l.code} value={l.code}>{l.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={saveTransfer} className="rounded-full bg-emerald-600 px-5 py-2.5 font-extrabold text-white hover:bg-emerald-700">
+                    {editingTransferId ? "Save changes" : "Add confirmed transfer"}
+                  </button>
+                  {editingTransferId ? (
+                    <button type="button" onClick={() => { setEditingTransferId(null); setTForm({ player: "", from: "", to: "", fee: "", type: "Permanent", date: new Date().toISOString().slice(0, 10), league: "eng.1" }); }} className="rounded-full bg-zinc-100 px-5 py-2.5 font-bold text-zinc-700">
+                      Cancel
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+            <div className={`${cardCls} !p-0 overflow-hidden`}>
+              <p className="border-b border-zinc-100 bg-zinc-50 px-5 py-3 font-extrabold text-zinc-800">
+                Confirmed transfers ({transfers.length})
+              </p>
+              {transfers.length === 0 ? (
+                <p className="px-5 py-8 text-center text-sm text-zinc-400">
+                  No confirmed transfers yet. Add the first done deal.
+                </p>
+              ) : (
+                transfers.map((t) => (
+                  <div key={t.id} className="border-b border-zinc-50 px-5 py-3 last:border-b-0">
+                    <p className="text-sm font-extrabold text-zinc-900">
+                      {t.player} <span className="font-semibold text-zinc-500">{t.from || "Free agent"} → {t.to || "Released"}</span>
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {t.type}{t.fee ? ` · ${t.fee}` : ""}{t.date ? ` · ${t.date}` : ""} · {t.league === "all" ? "All leagues" : leagueOf(t.league as LeagueCode).name}
+                    </p>
+                    <div className="mt-1.5 flex gap-3 text-xs font-bold">
+                      <button type="button" className="text-emerald-700 hover:underline" onClick={() => { setEditingTransferId(t.id); setTForm({ player: t.player, from: t.from, to: t.to, fee: t.fee, type: t.type, date: t.date, league: t.league }); }}>
+                        Edit
+                      </button>
+                      <button type="button" className="text-red-600 hover:underline" onClick={() => { saveTransfers(transfers.filter((x) => x.id !== t.id)); setNotice("Transfer deleted."); }}>
+                        Delete
+                      </button>
                     </div>
                   </div>
                 ))
@@ -1859,7 +2194,7 @@ function AdminView({
           <div className={cardCls}>
             <p className="font-extrabold text-zinc-800">Backup &amp; restore</p>
             <p className="mt-1 text-sm leading-relaxed text-zinc-500">
-              Download all admin data (your news, announcement, settings, newsletter list and password
+              Download all admin data (your news, transfers, announcement, settings, newsletter list and password
               hash) as one JSON file. Import it on another device to carry your setup over.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -2257,7 +2592,7 @@ function FootGoal() {
         source: "FOOTGOAL",
         category: n.category || undefined,
       })),
-      ...news,
+      ...mergeSeedNews(news),
     ],
     [customNews, news],
   );
