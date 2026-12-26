@@ -2183,6 +2183,7 @@ function AdminView({
                 />
                 Goal sound ON by default
               </label>
+              <button type="button" onClick={() => { try { const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext; if (!Ctx) return; const ctx = new Ctx(); void ctx.resume(); [880,1320,1760].forEach((f,i)=>{ const o=ctx.createOscillator(); const g=ctx.createGain(); o.frequency.value=f; o.type="sine"; g.gain.setValueAtTime(0.2, ctx.currentTime+i*0.22); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime+i*0.22+0.35); o.connect(g).connect(ctx.destination); o.start(ctx.currentTime+i*0.22); o.stop(ctx.currentTime+i*0.22+0.4); }); } catch {} }} className="mt-3 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white">🔊 Test goal sound</button>
               <p className="mt-5 text-sm font-extrabold text-zinc-800">Leagues on homepage</p>
               <div className="mt-2 space-y-1.5">
                 {LEAGUES.map((l) => {
