@@ -2571,6 +2571,23 @@ export function FootGoal() {
   const [appInstalled, setAppInstalled] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authNotice, setAuthNotice] = useState("");
+  const [mobileView, setMobileView] = useState<"matches" | "leagues" | "news">("matches");
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [newsTab, setNewsTab] = useState<"foryou" | "latest">("foryou");
+  const [prefs, setPrefs] = useState({ theme: "light", language: "English", currency: "NGN ₦", odds: "Decimal", temperature: "°C" });
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("footgoal-prefs");
+      if (raw) setPrefs((prev) => ({ ...prev, ...(JSON.parse(raw) as typeof prev) }));
+    } catch { /* ignore */ }
+  }, []);
+  const updatePrefs = (patch: Partial<typeof prefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      try { window.localStorage.setItem("footgoal-prefs", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   // PWA: register the service worker and capture Chrome's install prompt.
   useEffect(() => {
@@ -3182,7 +3199,10 @@ export function FootGoal() {
   ];
 
   return (
-    <div className="min-h-dvh bg-zinc-100 font-sans text-zinc-900">
+    <div className={`min-h-dvh bg-zinc-100 font-sans text-zinc-900 ${prefs.theme === "dark" ? "fg-dark" : ""}`}>
+      {prefs.theme === "dark" ? (
+        <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}`}</style>
+      ) : null}
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
           <button type="button" onClick={goHome} className="flex items-center gap-2 text-2xl font-extrabold tracking-tight">
@@ -3415,7 +3435,23 @@ export function FootGoal() {
           </div>
         </aside>
 
+        {/* Mobile leagues view */}
+        {mobileView === "leagues" ? (
+          <section className="overflow-hidden rounded-2xl bg-white shadow-sm lg:hidden">
+            <p className="border-b border-zinc-100 px-4 py-3 text-base font-extrabold text-zinc-800">🏆 Leagues</p>
+            <button type="button" onClick={() => { pickLeague(null); setMobileView("matches"); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-3.5 text-left font-semibold text-zinc-700">🌍 All leagues</button>
+            {enabledLeagues.map((l) => (
+              <button key={l.code} type="button" onClick={() => { pickLeague(l.code); setMobileView("matches"); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-3.5 text-left last:border-b-0">
+                <span className="text-xl">{l.flag}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate font-bold text-zinc-800">{l.name}</span><span className="block text-xs text-zinc-400">{l.country}</span></span>
+                {(byLeague[l.code] ?? []).some((m) => m.state === "in") ? <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" /> : null}
+                <span className="text-zinc-300">›</span>
+              </button>
+            ))}
+          </section>
+        ) : null}
         {/* Main column */}
+        <div className={`min-w-0 ${mobileView !== "matches" ? "max-lg:hidden" : ""}`}>
         {leaguePage ? (
           <LeagueView
             key={`${leaguePage.code}-${leaguePage.tab}`}
@@ -3581,15 +3617,23 @@ export function FootGoal() {
           )}
         </main>
         )}
+        </div>
 
         {/* Right sidebar — News, PL table + scorers */}
-        <aside className="min-w-0">
+        <aside className={`min-w-0 ${mobileView !== "news" ? "max-lg:hidden" : ""}`}>
           <div className="space-y-4 lg:sticky lg:top-24">
             <section id="news" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                 📰 News
               </p>
-              <NewsList articles={mergedNews} featured />
+              <div className="flex gap-2 border-b border-zinc-100 px-4 py-2.5 lg:hidden">
+                {(["foryou", "latest"] as const).map((t) => (
+                  <button key={t} type="button" onClick={() => setNewsTab(t)} className={`rounded-full px-4 py-1.5 text-sm font-extrabold ${newsTab === t ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-600"}`}>
+                    {t === "foryou" ? "For you" : "Latest"}
+                  </button>
+                ))}
+              </div>
+              <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : mergedNews} featured />
             </section>
             <section id="pl-table" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
@@ -3636,7 +3680,7 @@ export function FootGoal() {
 
       )}
 
-      <footer id="about" className="scroll-mt-24 border-t border-zinc-200 bg-white">
+      <footer id="about" className="scroll-mt-24 border-t border-zinc-200 bg-white pb-20 lg:pb-0">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 text-sm text-zinc-500 md:grid-cols-[minmax(0,1fr)_220px]">
           <div>
             <p className="text-2xl font-extrabold text-zinc-800">
@@ -3669,6 +3713,71 @@ export function FootGoal() {
           </nav>
         </div>
       </footer>
+
+      {/* Mobile bottom navigation (phone only) */}
+      <nav className={`fixed inset-x-0 bottom-0 z-40 ${showAdmin ? "hidden" : "grid"} grid-cols-4 border-t border-white/10 bg-[#0a3d2a] pb-[env(safe-area-inset-bottom)] text-white shadow-2xl lg:hidden`} aria-label="FOOTGOAL">
+        {([
+          { key: "matches", icon: "⚽", label: "Matches" },
+          { key: "leagues", icon: "🏆", label: "Leagues" },
+          { key: "news", icon: "📰", label: "News" },
+          { key: "more", icon: "☰", label: "More" },
+        ] as const).map((item) => {
+          const active = item.key === "more" ? moreOpen : mobileView === item.key && !moreOpen;
+          return (
+            <button key={item.key} type="button" onClick={() => {
+              if (item.key === "more") { setMoreOpen(true); return; }
+              setMoreOpen(false); setMobileView(item.key);
+              if (item.key === "matches") goHome();
+              if (item.key === "news") setLeaguePage(null);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }} className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-extrabold ${active ? "text-amber-300" : "text-emerald-100/80"}`}>
+              <span className="text-xl leading-none">{item.icon}</span>{item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {moreOpen ? (
+        <div className="fixed inset-0 z-50 bg-black/50 lg:hidden" role="dialog" aria-modal="true" aria-label="More settings" onClick={() => setMoreOpen(false)}>
+          <div className="absolute inset-x-0 bottom-0 max-h-[88dvh] overflow-y-auto rounded-t-3xl bg-white p-5 pb-24 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-xl font-extrabold text-zinc-900">☰ More</h2>
+              <button type="button" aria-label="Close" onClick={() => setMoreOpen(false)} className="rounded-full bg-zinc-100 px-3 py-1 font-bold text-zinc-600">✕</button>
+            </div>
+            {authUser ? (
+              <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3">
+                {authUser.avatar ? <img src={authUser.avatar} alt="" referrerPolicy="no-referrer" className="h-10 w-10 rounded-full object-cover" /> : <span className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-400 font-extrabold text-emerald-950">{authUser.name.slice(0, 1).toUpperCase()}</span>}
+                <span className="min-w-0 flex-1"><span className="block truncate font-extrabold text-zinc-800">{authUser.name}</span><span className="block truncate text-xs text-zinc-500">{authUser.email}</span></span>
+                <button type="button" onClick={() => void signOut()} className="rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-700 shadow-sm">Sign out</button>
+              </div>
+            ) : (
+              <button type="button" onClick={signInWithGmail} className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-200 py-3 font-extrabold text-zinc-800 shadow-sm">
+                <span className="font-black text-red-600">G</span> Sign in with Gmail
+              </button>
+            )}
+            <p className="mt-5 text-xs font-extrabold tracking-wide text-zinc-400 uppercase">Theme</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {(["light", "dark"] as const).map((t) => (
+                <button key={t} type="button" onClick={() => updatePrefs({ theme: t })} className={`rounded-2xl py-3 font-extrabold capitalize ${prefs.theme === t ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-600"}`}>{t === "light" ? "☀️ Light" : "🌙 Dark"}</button>
+              ))}
+            </div>
+            {([
+              { label: "Language", key: "language", options: ["English"] },
+              { label: "Currency", key: "currency", options: ["NGN ₦", "USD $", "GBP £", "EUR €"] },
+              { label: "Odds format", key: "odds", options: ["Decimal", "Fractional", "American"] },
+              { label: "Temperature", key: "temperature", options: ["°C", "°F"] },
+            ] as const).map((row) => (
+              <label key={row.key} className="mt-4 flex items-center justify-between gap-3 border-b border-zinc-50 pb-3">
+                <span className="font-bold text-zinc-700">{row.label}</span>
+                <select value={prefs[row.key]} onChange={(e) => updatePrefs({ [row.key]: e.target.value })} className="rounded-full bg-zinc-100 px-3 py-2 text-sm font-extrabold text-zinc-800 focus:outline-none">
+                  {row.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </label>
+            ))}
+            <p className="mt-4 text-center text-xs text-zinc-400">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
+          </div>
+        </div>
+      ) : null}
 
       {info ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" role="dialog" aria-modal="true">
