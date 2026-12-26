@@ -3178,6 +3178,8 @@ function MatchView({
     return () => clearInterval(t);
   }, []);
 
+  const matchRef = useRef(match);
+  matchRef.current = match;
   const summaryBusyRef = useRef(false);
   const summaryFailuresRef = useRef(0);
   const summaryBackoffUntilRef = useRef(0);
@@ -3187,7 +3189,7 @@ function MatchView({
     summaryBusyRef.current = true;
     try {
       const res = await fetch(
-        `https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league}/summary?event=${encodeURIComponent(eventId)}`,
+`https://site.api.espn.com/apis/site/v2/sports/soccer/${matchRef.current.league}/summary?event=${encodeURIComponent(eventId)}&_=${Date.now()}`,
         { cache: "no-store" },
       );
       if (!res.ok) throw new Error(String(res.status));
@@ -3195,24 +3197,24 @@ function MatchView({
       /* eslint-disable @typescript-eslint/no-explicit-any */
       const data: any = await res.json();
       const receivedAt = Date.now();
-      setLineups(parseLineups(data));
+      setLineups((prev) => { const next = parseLineups(data); return next.length ? next : prev; });
       setInjuries(parseInjuries(data));
-      setSummaryH2H(parseH2H(data, match));
+      setSummaryH2H(parseH2H(data, matchRef.current));
       setCommentary(parseCommentary(data));
-      setMatchStats(parseMatchStats(data, match));
-      setPlayerStats(parsePlayerStats(data));
-      setKeyEvents(parseKeyEvents(data, match));
+      setMatchStats((prev) => { const next = parseMatchStats(data, matchRef.current); return next.length ? next : prev; });
+      setPlayerStats((prev) => { const next = parsePlayerStats(data); return next.length ? next : prev; });
+      setKeyEvents(parseKeyEvents(data, matchRef.current));
       const hcomp = data?.header?.competitions?.[0];
       const hcs: any[] = hcomp?.competitors ?? [];
       const hh = hcs.find((c: any) => c.homeAway === "home") ?? hcs[0];
       const ha = hcs.find((c: any) => c.homeAway === "away") ?? hcs[1];
       if (hh && ha) {
         setLiveScore({
-          home: String(hh.score ?? match.home.score ?? "0"),
-          away: String(ha.score ?? match.away.score ?? "0"),
+          home: String(hh.score ?? matchRef.current.home.score ?? "0"),
+          away: String(ha.score ?? matchRef.current.away.score ?? "0"),
           clock: String(data?.header?.status?.displayClock ?? hcomp?.status?.displayClock ?? ""),
           clockSeconds: typeof (data?.header?.status?.clock ?? hcomp?.status?.clock) === "number" ? (data?.header?.status?.clock ?? hcomp?.status?.clock) : undefined,
-          state: String(data?.header?.status?.type?.state ?? hcomp?.status?.type?.state ?? match.state),
+          state: String(data?.header?.status?.type?.state ?? hcomp?.status?.type?.state ?? matchRef.current.state),
           detail: String(data?.header?.status?.type?.shortDetail ?? data?.header?.status?.type?.detail ?? hcomp?.status?.type?.shortDetail ?? ""),
           period: Number(data?.header?.status?.period ?? hcomp?.status?.period) || undefined,
           clockReceivedAt: receivedAt,
@@ -3246,7 +3248,7 @@ function MatchView({
     } finally {
       summaryBusyRef.current = false;
     }
-  }, [eventId, match]);
+  }, [eventId]);
 
   useEffect(() => {
     let alive = true;
@@ -3369,9 +3371,12 @@ function MatchView({
   const liveNow = match.state === "in" || liveScore?.state === "in";
   useEffect(() => {
     const near = Math.abs(kickoffMs - Date.now()) < 75 * 60_000 || liveNow;
-    if (liveNow) void loadSummary();
+    void loadSummary();
     const t = setInterval(() => void loadSummary(), liveNow ? 1_000 : near ? 20_000 : 60_000);
-    return () => clearInterval(t);
+    const onWake = () => { if (!document.hidden) void loadSummary(); };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onWake); window.removeEventListener("focus", onWake); };
   }, [loadSummary, kickoffMs, liveNow]);
 
   const homeForm = lastFive(seasonMatches, match.home.name, match.date);
@@ -3713,8 +3718,9 @@ function MatchView({
   const seasonStatOf = (p: LineupPlayer) => {
     const g = leaders.goals.find((x) => (p.id && x.id === p.id) || normTeam(x.name) === normTeam(p.name));
     const a = leaders.assists.find((x) => (p.id && x.id === p.id) || normTeam(x.name) === normTeam(p.name));
-    const goals = g ? Number(g.goals) : p.goals;
-    const assists = a ? Number(a.goals) : p.assists;
+    const live = playerStats.find((x) => (p.id && x.id === p.id) || normTeam(x.name) === normTeam(p.name));
+    const goals = g ? Number(g.goals) + (live?.goals ?? 0) : p.goals;
+    const assists = a ? Number(a.goals) + (live?.assists ?? 0) : p.assists;
     if (goals === undefined && assists === undefined) return p.pos;
     return `${goals ?? 0}G · ${assists ?? 0}A`;
   };
