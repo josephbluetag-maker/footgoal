@@ -2351,6 +2351,54 @@ export function FootGoal() {
     [settings.disabledLeagues],
   );
   const [notifPerm, setNotifPerm] = useState<string>("default");
+  const [installPrompt, setInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: string }>;
+  } | null>(null);
+  const [appInstalled, setAppInstalled] = useState(false);
+
+  // PWA: register the service worker and capture Chrome's install prompt.
+  useEffect(() => {
+    try {
+      if ("serviceWorker" in navigator) {
+        void navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
+      if (window.matchMedia("(display-mode: standalone)").matches) setAppInstalled(true);
+    } catch {
+      /* ignore */
+    }
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: string }>;
+        },
+      );
+    };
+    const onInstalled = () => {
+      setAppInstalled(true);
+      setInstallPrompt(null);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  const installApp = useCallback(async () => {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") setAppInstalled(true);
+    } catch {
+      /* ignore */
+    }
+    setInstallPrompt(null);
+  }, [installPrompt]);
   const prevRef = useRef<Map<string, { home: number; away: number; state: string; reds: number }>>(
     new Map(),
   );
@@ -2829,6 +2877,15 @@ export function FootGoal() {
             >
               🔔 {notifPerm === "granted" ? "Alerts on" : "Goal alerts"}
             </button>
+            {installPrompt && !appInstalled ? (
+              <button
+                type="button"
+                onClick={() => void installApp()}
+                className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-emerald-950 hover:bg-amber-300"
+              >
+                📲 Install App
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={toggleSound}
@@ -3194,6 +3251,11 @@ export function FootGoal() {
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("newsletter")}>Newsletter</button>
+            {installPrompt && !appInstalled ? (
+              <button type="button" className="text-left font-extrabold text-emerald-700 hover:text-emerald-800" onClick={() => void installApp()}>📲 Install FOOTGOAL App</button>
+            ) : !appInstalled ? (
+              <span className="text-xs font-normal text-zinc-500">📲 Install FOOTGOAL: Chrome menu ⋮ → Install app / Add to Home screen</span>
+            ) : null}
           </nav>
         </div>
       </footer>

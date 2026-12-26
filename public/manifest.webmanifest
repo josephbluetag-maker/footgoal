@@ -1,0 +1,20 @@
+{
+  "background_color": "#0a3d2a",
+  "description": "FOOTGOAL: live football scores, fixtures, results, tables, player stats, transfers and news in Nigeria time.",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "id": "/",
+  "name": "FOOTGOAL",
+  "orientation": "portrait",
+  "scope": "/",
+  "short_name": "FOOTGOAL",
+  "start_url": "/",
+  "theme_color": "#0a3d2a"
+}
