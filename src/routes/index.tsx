@@ -3022,7 +3022,7 @@ export function FootGoal() {
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 text-sm text-zinc-500 md:grid-cols-[minmax(0,1fr)_220px]">
           <div>
             <p className="text-2xl font-extrabold text-zinc-800">
-              <span className="text-emerald-600">FOOT</span>GOAL ⚽ Powered by JOETECH SOLUTIONS
+              <span className="text-emerald-600">FOOT</span>GOAL ⚽ <span className="text-xs font-normal text-zinc-500">Powered by JOETECH SOLUTIONS</span>
             </p>
             <p className="mt-3 max-w-md text-base text-zinc-600">
               FOOTGOAL is the essential football site — live scores, fixtures, results, tables,
