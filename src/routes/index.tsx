@@ -20,12 +20,15 @@ export const Route = createFileRoute("/")({
 
 const LEAGUES = [
   { code: "eng.1", name: "Premier League", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿" },
-  { code: "esp.1", name: "La Liga", country: "Spain", flag: "🇪🇸" },
-  { code: "ita.1", name: "Serie A", country: "Italy", flag: "🇮🇹" },
-  { code: "ger.1", name: "Bundesliga", country: "Germany", flag: "🇩🇪" },
-  { code: "fra.1", name: "Ligue 1", country: "France", flag: "🇫🇷" },
   { code: "uefa.champions", name: "Champions League", country: "Europe", flag: "⭐" },
+  { code: "esp.1", name: "LaLiga", country: "Spain", flag: "🇪🇸" },
+  { code: "ger.1", name: "Bundesliga", country: "Germany", flag: "🇩🇪" },
+  { code: "ita.1", name: "Serie A", country: "Italy", flag: "🇮🇹" },
+  { code: "uefa.europa", name: "Europa League", country: "Europe", flag: "🟠" },
+  { code: "fra.1", name: "Ligue 1", country: "France", flag: "🇫🇷" },
+  { code: "fifa.world", name: "FIFA World Cup", country: "International", flag: "🏆" },
   { code: "nga.1", name: "NPFL", country: "Nigeria", flag: "🇳🇬" },
+  { code: "eng.fa", name: "FA Cup", country: "England", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿" },
 ] as const;
 
 type LeagueCode = (typeof LEAGUES)[number]["code"];
@@ -55,10 +58,33 @@ type Row = {
   w: string;
   d: string;
   l: string;
+  gf: string;
+  ga: string;
   gd: string;
   pts: string;
+  form: string;
+  cleanSheets: string;
+  home: { p: string; w: string; d: string; l: string; gf: string; ga: string } | null;
+  away: { p: string; w: string; d: string; l: string; gf: string; ga: string } | null;
 };
-type Scorer = { name: string; team: string; goals: string };
+type Scorer = { name: string; team: string; goals: string; headshot?: string };
+type Article = {
+  id: string;
+  headline: string;
+  description: string;
+  image?: string;
+  published: string;
+  url: string;
+};
+type LeagueTab =
+  | "overview"
+  | "table"
+  | "fixtures"
+  | "players"
+  | "teams"
+  | "transfers"
+  | "seasons"
+  | "news";
 
 function ymd(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -87,6 +113,18 @@ function fmtDay(d: Date): string {
 }
 function favKey(m: Match): string {
   return `${m.league}|${m.home.name}|${m.away.name}`;
+}
+function timeAgo(iso: string): string {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (!Number.isFinite(mins)) return "";
+  if (mins < 60) return `${Math.max(1, mins)} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} hr${hrs === 1 ? "" : "s"} ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+function leagueOf(code: LeagueCode) {
+  return LEAGUES.find((l) => l.code === code) ?? LEAGUES[0];
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -131,10 +169,24 @@ function parseMatches(data: any, league: LeagueCode): Match[] {
   });
 }
 function parseStandings(data: any): Row[] {
-  const entries: any[] = data?.children?.[0]?.standings?.entries ?? data?.standings?.entries ?? [];
+  const groups: any[] = data?.children?.length ? data.children : [data];
+  const entries: any[] = groups.flatMap((g: any) => g?.standings?.entries ?? []);
   return entries.map((en, i) => {
-    const stat = (n: string) =>
-      String(en.stats?.find((s: any) => s.name === n)?.displayValue ?? "-");
+    const raw = (n: string) => en.stats?.find((x: any) => x.name === n)?.displayValue;
+    const stat = (n: string) => String(raw(n) ?? "-");
+    const split = (prefix: string) => {
+      const w = raw(`${prefix}Wins`);
+      if (w === undefined) return null;
+      return {
+        p: String(raw(`${prefix}GamesPlayed`) ?? "-"),
+        w: String(w),
+        d: String(raw(`${prefix}Ties`) ?? "-"),
+        l: String(raw(`${prefix}Losses`) ?? "-"),
+        gf: String(raw(`${prefix}PointsFor`) ?? "-"),
+        ga: String(raw(`${prefix}PointsAgainst`) ?? "-"),
+      };
+    };
+    const formRaw = String(raw("form") ?? raw("overall") ?? "");
     return {
       pos: i + 1,
       name: en.team?.displayName ?? "",
@@ -143,21 +195,80 @@ function parseStandings(data: any): Row[] {
       w: stat("wins"),
       d: stat("ties"),
       l: stat("losses"),
+      gf: stat("pointsFor"),
+      ga: stat("pointsAgainst"),
       gd: stat("pointDifferential"),
       pts: stat("points"),
+      form: /^[WDL]+$/i.test(formRaw.trim()) ? formRaw.trim().toUpperCase().slice(-5) : "",
+      cleanSheets: String(raw("cleanSheets") ?? raw("shutouts") ?? "-"),
+      home: split("home"),
+      away: split("away"),
     };
   });
 }
-function parseScorers(data: any): Scorer[] {
+function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
   const cats: any[] = data?.categories ?? data?.leaders ?? [];
-  const goalsCat =
-    cats.find((c) => /goal/i.test(String(c?.name ?? c?.displayName ?? ""))) ?? cats[0];
-  const leaders: any[] = goalsCat?.leaders ?? [];
-  return leaders.slice(0, 5).map((l) => ({
-    name: l.athlete?.displayName ?? l.athlete?.shortName ?? "",
-    team: l.athlete?.team?.displayName ?? l.team?.displayName ?? "",
-    goals: String(l.displayValue ?? l.value ?? ""),
-  })).filter((s) => s.name);
+  const pick = (re: RegExp): Scorer[] => {
+    const cat = cats.find((c) => re.test(String(c?.name ?? c?.displayName ?? "")));
+    const leaders: any[] = cat?.leaders ?? [];
+    return leaders
+      .slice(0, 10)
+      .map((l) => ({
+        name: l.athlete?.displayName ?? l.athlete?.shortName ?? "",
+        team: l.athlete?.team?.displayName ?? l.team?.displayName ?? "",
+        goals: String(l.displayValue ?? l.value ?? ""),
+        headshot: l.athlete?.headshot?.href,
+      }))
+      .filter((x) => x.name);
+  };
+  return { goals: pick(/goal/i), assists: pick(/assist/i) };
+}
+function parseScorers(data: any): Scorer[] {
+  return parseLeaders(data).goals.slice(0, 5);
+}
+function parseNews(data: any): Article[] {
+  const articles: any[] = data?.articles ?? data?.news ?? [];
+  return articles
+    .map((a, i) => ({
+      id: String(a.id ?? a.links?.web?.href ?? i),
+      headline: String(a.headline ?? a.title ?? ""),
+      description: String(a.description ?? ""),
+      image: a.images?.[0]?.url ?? a.image?.url,
+      published: String(a.published ?? a.lastModified ?? ""),
+      url: String(a.links?.web?.href ?? a.link ?? ""),
+    }))
+    .filter((a) => a.headline);
+}
+async function fetchNews(code?: LeagueCode): Promise<Article[]> {
+  const urls = code
+    ? [
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/news`,
+        "https://site.api.espn.com/apis/site/v2/sports/soccer/news",
+      ]
+    : [
+        "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/news",
+        "https://site.api.espn.com/apis/site/v2/sports/soccer/news",
+      ];
+  const results = await Promise.allSettled(
+    urls.map(async (u) => {
+      const r = await fetch(u);
+      if (!r.ok) throw new Error(String(r.status));
+      return parseNews(await r.json());
+    }),
+  );
+  const seen = new Set<string>();
+  const out: Article[] = [];
+  for (const r of results) {
+    if (r.status !== "fulfilled") continue;
+    for (const a of r.value) {
+      const key = a.headline.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(a);
+      }
+    }
+  }
+  return out.sort((a, b) => b.published.localeCompare(a.published));
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
@@ -298,7 +409,7 @@ function MatchRow({
   );
 }
 
-function StandingsTable({ rows, mini = false }: { rows: Row[]; mini?: boolean }) {
+function StandingsTable({ rows, mini = false, full = false }: { rows: Row[]; mini?: boolean; full?: boolean }) {
   const shown = mini ? rows.slice(0, 10) : rows;
   if (rows.length === 0) {
     return <p className="px-4 py-6 text-center text-sm text-zinc-400">Table loading or not available.</p>;
@@ -310,12 +421,14 @@ function StandingsTable({ rows, mini = false }: { rows: Row[]; mini?: boolean })
           <tr className="border-b border-zinc-100 text-left text-xs text-zinc-400">
             <th className="px-3 py-2 font-semibold">#</th>
             <th className="px-2 py-2 font-semibold">Team</th>
-            <th className="px-1.5 py-2 text-center font-semibold">P</th>
+            <th className="px-1.5 py-2 text-center font-semibold">{full ? "PL" : "P"}</th>
             {!mini ? <th className="px-1.5 py-2 text-center font-semibold">W</th> : null}
             {!mini ? <th className="px-1.5 py-2 text-center font-semibold">D</th> : null}
             {!mini ? <th className="px-1.5 py-2 text-center font-semibold">L</th> : null}
+            {full ? <th className="px-1.5 py-2 text-center font-semibold">+/-</th> : null}
             <th className="px-1.5 py-2 text-center font-semibold">GD</th>
-            <th className="px-3 py-2 text-center font-semibold">Pts</th>
+            <th className="px-3 py-2 text-center font-semibold">PTS</th>
+            {full ? <th className="hidden px-2 py-2 font-semibold md:table-cell">Form</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -339,12 +452,448 @@ function StandingsTable({ rows, mini = false }: { rows: Row[]; mini?: boolean })
               {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.w}</td> : null}
               {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.d}</td> : null}
               {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.l}</td> : null}
+              {full ? (
+                <td className="whitespace-nowrap px-1.5 py-1.5 text-center tabular-nums">
+                  {r.gf}-{r.ga}
+                </td>
+              ) : null}
               <td className="px-1.5 py-1.5 text-center tabular-nums">{r.gd}</td>
               <td className="px-3 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</td>
+              {full ? (
+                <td className="hidden px-2 py-1.5 md:table-cell">
+                  <FormBadges form={r.form} />
+                </td>
+              ) : null}
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function FormBadges({ form }: { form: string }) {
+  if (!form) return <span className="text-zinc-300">-</span>;
+  return (
+    <span className="inline-flex gap-1">
+      {form.split("").map((r, i) => (
+        <span
+          key={i}
+          className={`flex h-5 w-5 items-center justify-center rounded text-[10px] font-extrabold text-white ${
+            r === "W" ? "bg-emerald-500" : r === "L" ? "bg-red-500" : "bg-zinc-400"
+          }`}
+        >
+          {r}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function NewsList({ articles, featured = false }: { articles: Article[]; featured?: boolean }) {
+  if (articles.length === 0) {
+    return <p className="px-4 py-8 text-center text-sm text-zinc-400">News loading or not available right now.</p>;
+  }
+  const [first, ...rest] = articles;
+  const shown = featured ? rest.slice(0, 7) : articles.slice(0, 12);
+  return (
+    <div>
+      {featured ? (
+        <a href={first.url || "#"} target="_blank" rel="noreferrer" className="block">
+          {first.image ? (
+            <img src={first.image} alt="" className="h-44 w-full object-cover" loading="lazy" />
+          ) : null}
+          <div className="px-4 py-3">
+            <p className="font-extrabold leading-snug text-zinc-900">{first.headline}</p>
+            <p className="mt-1 text-xs text-zinc-400">ESPN · {timeAgo(first.published)}</p>
+          </div>
+        </a>
+      ) : null}
+      {shown.map((a) => (
+        <a
+          key={a.id}
+          href={a.url || "#"}
+          target="_blank"
+          rel="noreferrer"
+          className="flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
+        >
+          {a.image ? (
+            <img src={a.image} alt="" className="h-16 w-20 shrink-0 rounded-lg object-cover" loading="lazy" />
+          ) : (
+            <span className="flex h-16 w-20 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-xl">⚽</span>
+          )}
+          <span className="min-w-0">
+            <span className="block text-sm font-bold leading-snug text-zinc-800">{a.headline}</span>
+            <span className="mt-1 block text-xs text-zinc-400">ESPN · {timeAgo(a.published)}</span>
+          </span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function LeaderCard({ title, rows, unit }: { title: string; rows: Scorer[]; unit: string }) {
+  return (
+    <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+      <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{title}</p>
+      {rows.length === 0 ? (
+        <p className="px-4 py-6 text-center text-sm text-zinc-400">Not available from the data feed yet.</p>
+      ) : (
+        rows.slice(0, 5).map((s, i) => (
+          <div key={`${s.name}-${i}`} className="flex items-center gap-3 border-b border-zinc-50 px-4 py-2 text-sm last:border-b-0">
+            <span className="w-4 text-zinc-400 tabular-nums">{i + 1}</span>
+            {s.headshot ? (
+              <img src={s.headshot} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" loading="lazy" />
+            ) : null}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-semibold text-zinc-800">{s.name}</span>
+              {s.team ? <span className="block truncate text-xs text-zinc-400">{s.team}</span> : null}
+            </span>
+            <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 font-extrabold text-white tabular-nums" title={unit}>
+              {s.goals}
+            </span>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
+function TeamStatCard({
+  title,
+  rows,
+  value,
+}: {
+  title: string;
+  rows: { name: string; logo?: string; v: number }[];
+  value: (v: number) => string;
+}) {
+  return (
+    <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+      <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{title}</p>
+      {rows.length === 0 ? (
+        <p className="px-4 py-6 text-center text-sm text-zinc-400">Not available yet.</p>
+      ) : (
+        rows.slice(0, 3).map((r, i) => (
+          <div key={r.name} className="flex items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-sm last:border-b-0">
+            <span className="w-4 text-zinc-400 tabular-nums">{i + 1}</span>
+            {r.logo ? <img src={r.logo} alt="" className="h-6 w-6 object-contain" loading="lazy" /> : null}
+            <span className="min-w-0 flex-1 truncate font-semibold text-zinc-800">{r.name}</span>
+            <span className="rounded-full bg-[#0a3d2a] px-2.5 py-0.5 font-extrabold text-white tabular-nums">{value(r.v)}</span>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
+const LEAGUE_TABS: { key: LeagueTab; label: string }[] = [
+  { key: "overview", label: "Overview" },
+  { key: "table", label: "Table" },
+  { key: "fixtures", label: "Fixtures" },
+  { key: "players", label: "Player stats" },
+  { key: "teams", label: "Team stats" },
+  { key: "transfers", label: "Transfers" },
+  { key: "seasons", label: "Seasons" },
+  { key: "news", label: "News" },
+];
+
+function LeagueView({
+  code,
+  initialTab,
+  favorites,
+  flashIds,
+  onFav,
+  onBack,
+}: {
+  code: LeagueCode;
+  initialTab: LeagueTab;
+  favorites: string[];
+  flashIds: string[];
+  onFav: (m: Match) => void;
+  onBack: () => void;
+}) {
+  const league = leagueOf(code);
+  const [tab, setTab] = useState<LeagueTab>(initialTab);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [seasonRows, setSeasonRows] = useState<Row[] | null>(null);
+  const [season, setSeason] = useState(2026);
+  const [seasonMsg, setSeasonMsg] = useState("");
+  const [fixtures, setFixtures] = useState<Match[]>([]);
+  const [leaders, setLeaders] = useState<{ goals: Scorer[]; assists: Scorer[] }>({ goals: [], assists: [] });
+  const [news, setNews] = useState<Article[]>([]);
+  const [split, setSplit] = useState<"all" | "home" | "away">("all");
+  const [following, setFollowing] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("footgoal-followed-leagues");
+      setFollowing(raw ? (JSON.parse(raw) as string[]).includes(code) : false);
+    } catch {
+      /* ignore */
+    }
+  }, [code]);
+
+  const toggleFollow = () => {
+    setFollowing((prev) => {
+      try {
+        const raw = window.localStorage.getItem("footgoal-followed-leagues");
+        const list: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+        const next = prev ? list.filter((c) => c !== code) : [...new Set([...list, code])];
+        window.localStorage.setItem("footgoal-followed-leagues", JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return !prev;
+    });
+  };
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    const today = new Date();
+    const range = `${ymd(today)}-${ymd(addDays(today, 14))}`;
+    Promise.allSettled([
+      fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${code}/standings`).then((r) => r.json()),
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${range}`).then((r) => r.json()),
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/leaders`).then((r) => r.json()),
+      fetchNews(code),
+    ]).then(([st, fx, ld, nw]) => {
+      if (!alive) return;
+      if (st.status === "fulfilled") setRows(parseStandings(st.value));
+      if (fx.status === "fulfilled") {
+        setFixtures(
+          parseMatches(fx.value, code)
+            .filter((m) => m.state !== "post")
+            .sort((a, b) => a.date.localeCompare(b.date)),
+        );
+      }
+      if (ld.status === "fulfilled") setLeaders(parseLeaders(ld.value));
+      if (nw.status === "fulfilled") setNews(nw.value);
+      setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [code]);
+
+  const pickSeason = async (year: number) => {
+    setSeason(year);
+    setSeasonMsg("Loading season…");
+    try {
+      const res = await fetch(
+        `https://site.api.espn.com/apis/v2/sports/soccer/${code}/standings?season=${year}`,
+      );
+      const parsed = parseStandings(await res.json());
+      if (parsed.length > 0) {
+        setSeasonRows(parsed);
+        setSeasonMsg("");
+      } else {
+        setSeasonRows(null);
+        setSeasonMsg(`Season ${year}/${year + 1} table is not available from the data feed.`);
+      }
+    } catch {
+      setSeasonRows(null);
+      setSeasonMsg(`Season ${year}/${year + 1} table is not available from the data feed.`);
+    }
+  };
+
+  const hasSplit = rows.some((r) => r.home && r.away);
+  const splitRows: Row[] =
+    split === "all"
+      ? rows
+      : rows
+          .map((r) => {
+            const s = split === "home" ? r.home : r.away;
+            if (!s) return r;
+            return {
+              ...r,
+              p: s.p,
+              w: s.w,
+              d: s.d,
+              l: s.l,
+              gf: s.gf,
+              ga: s.ga,
+              gd: String(Number(s.gf || 0) - Number(s.ga || 0)),
+              pts: String(Number(s.w || 0) * 3 + Number(s.d || 0)),
+            };
+          })
+          .sort((a, b) => Number(b.pts) - Number(a.pts) || Number(b.gd) - Number(a.gd))
+          .map((r, i) => ({ ...r, pos: i + 1 }));
+
+  const perMatch = (pick: (r: Row) => string, asc = false) =>
+    rows
+      .filter((r) => Number(r.p) > 0 && pick(r) !== "-")
+      .map((r) => ({ name: r.name, logo: r.logo, v: Number(pick(r)) / Number(r.p) }))
+      .sort((a, b) => (asc ? a.v - b.v : b.v - a.v));
+  const cleanSheets = rows
+    .filter((r) => r.cleanSheets !== "-")
+    .map((r) => ({ name: r.name, logo: r.logo, v: Number(r.cleanSheets) }))
+    .sort((a, b) => b.v - a.v);
+  const goalsPlusAssists: Scorer[] = (() => {
+    const map = new Map<string, Scorer & { total: number }>();
+    for (const s of [...leaders.goals, ...leaders.assists]) {
+      const cur = map.get(s.name) ?? { ...s, total: 0 };
+      cur.total += Number(s.goals || 0);
+      map.set(s.name, cur);
+    }
+    return [...map.values()]
+      .sort((a, b) => b.total - a.total)
+      .map((s) => ({ ...s, goals: String(s.total) }));
+  })();
+  const transferNews = news.filter((a) =>
+    /transfer|sign|deal|loan|rumou?r|bid|contract|move|join/i.test(`${a.headline} ${a.description}`),
+  );
+  const fixtureDays = [...new Set(fixtures.map((m) => fmtDay(new Date(m.date))))];
+
+  return (
+    <div className="min-w-0">
+      <button type="button" onClick={onBack} className="mb-3 text-sm font-bold text-emerald-700 hover:underline">
+        ← All matches
+      </button>
+      <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+        <div className="flex flex-wrap items-center gap-3 px-5 py-4">
+          <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-3xl">{league.flag}</span>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-2xl font-extrabold text-zinc-900">{league.name}</h1>
+            <p className="text-sm text-zinc-400">{league.country}</p>
+          </div>
+          <button
+            type="button"
+            onClick={toggleFollow}
+            className={`rounded-full px-5 py-2 text-sm font-extrabold ${
+              following ? "bg-emerald-600 text-white" : "bg-zinc-900 text-white hover:bg-zinc-700"
+            }`}
+          >
+            {following ? "★ Following" : "Follow"}
+          </button>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto border-t border-zinc-100 px-3">
+          {LEAGUE_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setTab(t.key)}
+              className={`whitespace-nowrap border-b-[3px] px-3 py-3 text-sm font-bold ${
+                tab === t.key
+                  ? "border-emerald-600 text-zinc-900"
+                  : "border-transparent text-zinc-400 hover:text-zinc-700"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      </section>
+
+      <div className="mt-4">
+        {loading ? (
+          <div className="rounded-2xl bg-white py-16 text-center text-zinc-400 shadow-sm">⚽ Loading {league.name}…</div>
+        ) : tab === "overview" ? (
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+            <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+              <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Table</p>
+              <StandingsTable rows={rows} full />
+            </section>
+            <LeaderCard title="👟 Top scorers" rows={leaders.goals} unit="Goals" />
+          </div>
+        ) : tab === "table" ? (
+          <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+            {hasSplit ? (
+              <div className="flex gap-2 border-b border-zinc-100 px-4 py-3">
+                {(["all", "home", "away"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setSplit(k)}
+                    className={`rounded-full px-4 py-1.5 text-sm font-bold capitalize ${
+                      split === k ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600"
+                    }`}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <StandingsTable rows={splitRows} full />
+          </section>
+        ) : tab === "fixtures" ? (
+          fixtures.length === 0 ? (
+            <div className="rounded-2xl bg-white py-16 text-center text-zinc-400 shadow-sm">
+              No upcoming {league.name} fixtures in the next 14 days.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {fixtureDays.map((d) => (
+                <section key={d} className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                  <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-2.5 text-sm font-extrabold text-zinc-700">{d}</p>
+                  {fixtures
+                    .filter((m) => fmtDay(new Date(m.date)) === d)
+                    .map((m) => (
+                      <MatchRow key={m.id} m={m} fav={favorites.includes(favKey(m))} flash={flashIds.includes(m.id)} onFav={onFav} />
+                    ))}
+                </section>
+              ))}
+            </div>
+          )
+        ) : tab === "players" ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <LeaderCard title="Top scorer" rows={leaders.goals} unit="Goals" />
+            <LeaderCard title="Assists" rows={leaders.assists} unit="Assists" />
+            <LeaderCard title="Goals + Assists" rows={goalsPlusAssists} unit="Goal involvements" />
+          </div>
+        ) : tab === "teams" ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <TeamStatCard title="Goals per match" rows={perMatch((r) => r.gf)} value={(v) => v.toFixed(1)} />
+            <TeamStatCard title="Goals conceded per match" rows={perMatch((r) => r.ga, true)} value={(v) => v.toFixed(1)} />
+            {cleanSheets.length > 0 ? (
+              <TeamStatCard title="Clean sheets" rows={cleanSheets} value={(v) => String(v)} />
+            ) : (
+              <TeamStatCard title="Goals scored" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.gf || 0) })).sort((a, b) => b.v - a.v)} value={(v) => String(v)} />
+            )}
+            <TeamStatCard title="Best goal difference" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.gd || 0) })).sort((a, b) => b.v - a.v)} value={(v) => (v > 0 ? `+${v}` : String(v))} />
+            <TeamStatCard title="Most wins" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.w || 0) })).sort((a, b) => b.v - a.v)} value={(v) => String(v)} />
+            <TeamStatCard title="Fewest defeats" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.l || 0) })).sort((a, b) => a.v - b.v)} value={(v) => String(v)} />
+          </div>
+        ) : tab === "transfers" ? (
+          <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+            <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
+              Transfer centre · {league.name}
+            </p>
+            <p className="px-4 pt-3 text-xs text-zinc-400">
+              Latest transfer stories from the ESPN news feed. Confirmed deals and rumours are labelled by the source article.
+            </p>
+            <NewsList articles={transferNews.length > 0 ? transferNews : news} />
+          </section>
+        ) : tab === "seasons" ? (
+          <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+            <div className="flex flex-wrap items-center gap-3 border-b border-zinc-100 bg-zinc-50 px-4 py-3">
+              <p className="text-sm font-extrabold text-zinc-800">Season</p>
+              <select
+                value={season}
+                onChange={(e) => void pickSeason(Number(e.target.value))}
+                className="rounded-full border border-zinc-200 bg-white px-4 py-1.5 text-sm font-bold text-zinc-700"
+              >
+                {Array.from({ length: 17 }, (_, i) => 2026 - i).map((y) => (
+                  <option key={y} value={y}>
+                    {y}/{y + 1}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {seasonMsg ? <p className="px-4 py-6 text-center text-sm text-zinc-400">{seasonMsg}</p> : null}
+            <StandingsTable rows={seasonRows ?? rows} full />
+          </section>
+        ) : (
+          <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+            <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
+              {league.name} news
+            </p>
+            <NewsList articles={news} featured />
+          </section>
+        )}
+      </div>
     </div>
   );
 }
@@ -365,6 +914,11 @@ function FootGoal() {
   const [updated, setUpdated] = useState("");
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [flashIds, setFlashIds] = useState<string[]>([]);
+  const [news, setNews] = useState<Article[]>([]);
+  const [leaguePage, setLeaguePage] = useState<{ code: LeagueCode; tab: LeagueTab } | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [newsletterEmail, setNewsletterEmail] = useState("");
+  const [newsletterDone, setNewsletterDone] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [notifPerm, setNotifPerm] = useState<string>("default");
   const prevRef = useRef<Map<string, { home: number; away: number; state: string; reds: number }>>(
@@ -590,6 +1144,17 @@ function FootGoal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const loadNews = () => {
+      fetchNews()
+        .then(setNews)
+        .catch(() => undefined);
+    };
+    loadNews();
+    const t = setInterval(loadNews, 10 * 60_000);
+    return () => clearInterval(t);
+  }, []);
+
   const allMatches = useMemo(() => LEAGUES.flatMap((l) => byLeague[l.code] ?? []), [byLeague]);
   const liveCount = allMatches.filter((m) => m.state === "in").length;
 
@@ -637,8 +1202,19 @@ function FootGoal() {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const pickLeague = (code: LeagueCode | null) => {
-    setFocusLeague(code);
-    window.setTimeout(() => scrollTo(code ? `league-${code}` : "matches"), 60);
+    if (code) {
+      setLeaguePage({ code, tab: "overview" });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      setLeaguePage(null);
+      setFocusLeague(null);
+      window.setTimeout(() => scrollTo("matches"), 60);
+    }
+  };
+  const goHome = () => {
+    setLeaguePage(null);
+    setFocusLeague(null);
+    window.setTimeout(() => scrollTo("matches"), 60);
   };
   const toggleTable = (code: LeagueCode) => {
     if (openTable === code) {
@@ -661,21 +1237,21 @@ function FootGoal() {
     <div className="min-h-dvh bg-zinc-100 font-sans text-zinc-900">
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
-          <p className="flex items-center gap-2 text-2xl font-extrabold tracking-tight">
+          <button type="button" onClick={goHome} className="flex items-center gap-2 text-2xl font-extrabold tracking-tight">
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-lg">⚽</span>
             <span>
               <span className="text-emerald-300">FOOT</span>GOAL
             </span>
-          </p>
+          </button>
           <nav className="ml-2 hidden items-center gap-1 text-sm font-semibold md:flex">
-            <button type="button" onClick={() => scrollTo("matches")} className="rounded-full px-3 py-1.5 hover:bg-white/10">
+            <button type="button" onClick={goHome} className="rounded-full px-3 py-1.5 hover:bg-white/10">
               Matches
             </button>
-            <button type="button" onClick={() => scrollTo("leagues")} className="rounded-full px-3 py-1.5 hover:bg-white/10">
-              Leagues
+            <button type="button" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("news"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
+              News
             </button>
-            <button type="button" onClick={() => scrollTo("pl-table")} className="rounded-full px-3 py-1.5 hover:bg-white/10">
-              Table
+            <button type="button" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("about"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
+              About
             </button>
           </nav>
           <div className="ml-auto flex items-center gap-3">
@@ -757,13 +1333,13 @@ function FootGoal() {
         <aside id="leagues" className="hidden scroll-mt-24 lg:block">
           <div className="sticky top-24 overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 px-4 py-3 text-xs font-extrabold tracking-wide text-zinc-400 uppercase">
-              Popular leagues
+              Top leagues
             </p>
             <button
               type="button"
               onClick={() => pickLeague(null)}
               className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-semibold hover:bg-emerald-50 ${
-                focusLeague === null ? "bg-emerald-50 text-emerald-800" : "text-zinc-700"
+                leaguePage === null ? "bg-emerald-50 text-emerald-800" : "text-zinc-700"
               }`}
             >
               🌍 All leagues
@@ -774,7 +1350,7 @@ function FootGoal() {
                 type="button"
                 onClick={() => pickLeague(l.code)}
                 className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm hover:bg-emerald-50 ${
-                  focusLeague === l.code
+                  leaguePage?.code === l.code
                     ? "bg-emerald-50 font-bold text-emerald-800"
                     : "font-medium text-zinc-700"
                 }`}
@@ -793,6 +1369,17 @@ function FootGoal() {
         </aside>
 
         {/* Main column */}
+        {leaguePage ? (
+          <LeagueView
+            key={`${leaguePage.code}-${leaguePage.tab}`}
+            code={leaguePage.code}
+            initialTab={leaguePage.tab}
+            favorites={favorites}
+            flashIds={flashIds}
+            onFav={toggleFav}
+            onBack={goHome}
+          />
+        ) : (
         <main id="matches" className="min-w-0 scroll-mt-24">
           {/* Date strip */}
           <div className="mb-3 grid grid-cols-7 overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -827,7 +1414,7 @@ function FootGoal() {
               type="button"
               onClick={() => pickLeague(null)}
               className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-semibold shadow-sm ${
-                focusLeague === null ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-700"
+                leaguePage === null ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-700"
               }`}
             >
               🌍 All
@@ -838,7 +1425,7 @@ function FootGoal() {
                 type="button"
                 onClick={() => pickLeague(l.code)}
                 className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-semibold shadow-sm ${
-                  focusLeague === l.code ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-700"
+                  leaguePage?.code === l.code ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-700"
                 }`}
               >
                 {l.flag} {l.name}
@@ -906,10 +1493,9 @@ function FootGoal() {
                 >
                   <div className="flex items-center gap-2.5 border-b border-zinc-100 bg-zinc-50 px-4 py-2.5">
                     <span className="text-base">{l.flag}</span>
-                    <p className="min-w-0 flex-1 truncate text-sm">
-                      <span className="font-extrabold text-zinc-800">{l.name}</span>
-                      <span className="text-zinc-400"> · {l.country}</span>
-                    </p>
+                    <button type="button" onClick={() => pickLeague(l.code)} className="min-w-0 flex-1 truncate text-left text-sm hover:underline">
+                      <span className="font-extrabold text-zinc-800">{l.country} - {l.name}</span>
+                    </button>
                     {matches.some((m) => m.state === "in") ? (
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-red-600">
                         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-600" />
@@ -947,10 +1533,17 @@ function FootGoal() {
             </div>
           )}
         </main>
+        )}
 
-        {/* Right sidebar — PL table + scorers */}
+        {/* Right sidebar — News, PL table + scorers */}
         <aside className="min-w-0">
           <div className="space-y-4 lg:sticky lg:top-24">
+            <section id="news" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
+              <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
+                📰 News
+              </p>
+              <NewsList articles={news} featured />
+            </section>
             <section id="pl-table" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                 🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League
@@ -960,9 +1553,8 @@ function FootGoal() {
               <button
                 type="button"
                 onClick={() => {
-                  pickLeague("eng.1");
-                  setOpenTable("eng.1");
-                  void loadStandings("eng.1");
+                  setLeaguePage({ code: "eng.1", tab: "table" });
+                  window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
                 className="w-full border-t border-zinc-100 px-4 py-2.5 text-center text-sm font-bold text-emerald-700 hover:bg-emerald-50"
               >
@@ -995,14 +1587,96 @@ function FootGoal() {
         </aside>
       </div>
 
-      <footer className="border-t border-zinc-200 bg-white">
-        <div className="mx-auto max-w-7xl px-4 py-6 text-center text-sm text-zinc-500">
-          <p className="font-extrabold text-zinc-800">
-            <span className="text-emerald-600">FOOT</span>GOAL ⚽ Powered by JOETECH SOLUTIONS
-          </p>
-          <p>Live scores, fixtures, results &amp; tables — all times Nigeria (WAT). Live scores refresh every 10 seconds — goal alerts enter sharp sharp ⚽</p>
+      <footer id="about" className="scroll-mt-24 border-t border-zinc-200 bg-white">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 text-sm text-zinc-500 md:grid-cols-[minmax(0,1fr)_220px]">
+          <div>
+            <p className="text-2xl font-extrabold text-zinc-800">
+              <span className="text-emerald-600">FOOT</span>GOAL ⚽ Powered by JOETECH SOLUTIONS
+            </p>
+            <p className="mt-3 max-w-md text-base text-zinc-600">
+              FOOTGOAL is the essential football site — live scores, fixtures, results, tables,
+              player stats, transfers and news, all in Nigeria time.
+            </p>
+            <p className="mt-3">
+              Live scores refresh every 10 seconds — goal alerts enter sharp sharp ⚽
+            </p>
+          </div>
+          <nav className="grid content-start gap-2 font-semibold text-zinc-700">
+            <button type="button" className="text-left hover:text-emerald-700" onClick={goHome}>Matches</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("news"), 60); }}>News</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Transfer Center</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Rumors</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("tv")}>TV schedules</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => scrollTo("about")}>About</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("faq")}>FAQ</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
+            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("newsletter")}>Newsletter</button>
+          </nav>
         </div>
       </footer>
+
+      {info ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="text-xl font-extrabold text-zinc-900">
+                {info === "tv" ? "TV schedules" : info === "faq" ? "FAQ" : info === "predictor" ? "Predictor" : "Newsletter"}
+              </h2>
+              <button type="button" aria-label="Close" onClick={() => setInfo(null)} className="rounded-full bg-zinc-100 px-2.5 py-1 font-bold text-zinc-600">✕</button>
+            </div>
+            {info === "tv" ? (
+              <p className="mt-3 text-sm leading-relaxed text-zinc-600">
+                TV channel listings are coming soon. For now, kickoff times for every match are shown
+                on the home page in Nigeria time (WAT), and live matches are marked LIVE.
+              </p>
+            ) : info === "faq" ? (
+              <div className="mt-3 space-y-3 text-sm leading-relaxed text-zinc-600">
+                <p><strong className="text-zinc-800">How fast are scores?</strong> Live matches refresh every 10 seconds, with goal, red-card and full-time alerts.</p>
+                <p><strong className="text-zinc-800">Do I need an account?</strong> No. Star matches and follow leagues — they are saved on your device.</p>
+                <p><strong className="text-zinc-800">Which leagues?</strong> Premier League, Champions League, LaLiga, Bundesliga, Serie A, Europa League, Ligue 1, World Cup, NPFL and FA Cup.</p>
+              </div>
+            ) : info === "predictor" ? (
+              <p className="mt-3 text-sm leading-relaxed text-zinc-600">
+                The FOOTGOAL Predictor game is coming soon — predict scores, earn points and compete
+                with friends. Keep following your favorite leagues meanwhile.
+              </p>
+            ) : newsletterDone ? (
+              <p className="mt-3 text-sm leading-relaxed text-zinc-600">
+                ✅ You are on the list on this device. FOOTGOAL news updates will launch soon.
+              </p>
+            ) : (
+              <form
+                className="mt-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  try {
+                    window.localStorage.setItem("footgoal-newsletter", newsletterEmail);
+                  } catch {
+                    /* ignore */
+                  }
+                  setNewsletterDone(true);
+                }}
+              >
+                <p className="text-sm leading-relaxed text-zinc-600">
+                  Get FOOTGOAL headlines and big-match alerts. Sign-up is saved on this device for now.
+                </p>
+                <input
+                  type="email"
+                  required
+                  value={newsletterEmail}
+                  onChange={(e) => setNewsletterEmail(e.target.value)}
+                  placeholder="Your email address"
+                  className="mt-3 w-full rounded-full border border-zinc-200 px-4 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
+                />
+                <button type="submit" className="mt-3 w-full rounded-full bg-emerald-600 py-2.5 font-extrabold text-white hover:bg-emerald-700">
+                  Join newsletter
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
