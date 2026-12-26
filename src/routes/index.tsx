@@ -2799,11 +2799,6 @@ function MatchView({
                 Follow the match on FOOTGOAL for live scores, goal alerts, lineups about an hour
                 before kickoff, the league table and head-to-head history.
               </p>
-              <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
-                🔔 Tap <strong>Follow</strong> and FOOTGOAL will alert you 15 minutes before kickoff,
-                blow the whistle at kickoff, half-time and full-time — with sound and a notification
-                while the site or app is open on your phone. Keep the speaker on 🔊.
-              </p>
             </section>
             {shownNews.length > 0 ? (
               <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
