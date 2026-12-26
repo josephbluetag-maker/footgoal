@@ -14,8 +14,8 @@ export type CheckResult =
   | { status: "blocked"; category: string }
   | { status: "unavailable"; reason: ModerationUnavailableReason };
 
-const MODERATION_MODEL = "gemini-helium";
-const FALLBACK_MODEL = "gemini-flash-lite-latest";
+const MODERATION_MODEL = "gemini-flash-lite-latest";
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const REQUEST_TIMEOUT_MS = 25_000;
 
 const PHOTO_RULES = `You review profile photos for a dating app for adults that does not allow explicit content.
