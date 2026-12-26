@@ -3828,7 +3828,6 @@ function MatchView({
                   <span className="h-px flex-1 bg-zinc-700" />
                 </div>
                 <p className="mt-5 text-sm font-semibold text-zinc-300">+{Math.max(addedFirstHalf, 1)} minute{Math.max(addedFirstHalf, 1) === 1 ? "" : "s"} added</p>
-                <p className="mt-1 text-[11px] text-zinc-500">Countdown approximate — second half about 15 minutes after half-time</p>
               </section>
             ) : null}
             {timeline.length > 0 ? (
@@ -3858,7 +3857,6 @@ function MatchView({
             {matchStats.length > 0 ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
                 <p className="text-center font-extrabold text-white">Momentum</p>
-                <p className="text-center text-[11px] text-zinc-500">FOOTGOAL estimate from match events and possession</p>
                 <div className="relative mt-4">
                   {timeline.filter((e) => e.kind === "goal" || e.kind === "ownGoal").map((e, i) => (
                     <span key={i} className="absolute -top-3 z-10 -translate-x-1/2 text-sm" style={{ left: `${Math.min(98, Math.max(2, (e.minute / 90) * 100))}%` }} title={`${e.player} ${e.clock}`}>{e.kind === "ownGoal" ? "🔴" : "⚽"}</span>
@@ -3885,13 +3883,13 @@ function MatchView({
                   </div>
                 ) : null}
                 <div className="mt-2">
-                  {xgEstimate ? factsRow(xgEstimate.real ? "Expected goals (xG)" : "Expected goals (xG) · FOOTGOAL estimate", xgEstimate.home.toFixed(2), xgEstimate.away.toFixed(2), xgEstimate.home, xgEstimate.away) : null}
+                  {xgEstimate ? factsRow("Expected goals (xG)", xgEstimate.home.toFixed(2), xgEstimate.away.toFixed(2), xgEstimate.home, xgEstimate.away) : null}
                   {["Total shots", "Shots on target"].map((label) => {
                     const st = statOfLabel(label);
                     return st ? <div key={label}>{factsRow(label, st.home, st.away, st.homeNum, st.awayNum)}</div> : null;
                   })}
                   {touchesStat ? factsRow("Touches in opposition box", touchesStat.home, touchesStat.away, touchesStat.homeNum, touchesStat.awayNum)
-                    : touchesApprox && (touchesApprox.home > 0 || touchesApprox.away > 0) ? factsRow("Touches in opposition box · approx.", String(touchesApprox.home), String(touchesApprox.away), touchesApprox.home, touchesApprox.away) : null}
+                    : touchesApprox && (touchesApprox.home > 0 || touchesApprox.away > 0) ? factsRow("Touches in opposition box", String(touchesApprox.home), String(touchesApprox.away), touchesApprox.home, touchesApprox.away) : null}
                 </div>
               </section>
             ) : null}
@@ -4047,14 +4045,6 @@ function MatchView({
                   <p className="text-lg font-extrabold text-white">
                     {allConfirmed ? (match.state === "in" ? "Live Lineup" : "Confirmed Lineup") : anyPredicted ? "Predicted Lineup" : "Lineup"}
                   </p>
-                  <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-zinc-400">
-                    {allConfirmed
-                      ? "✅ Lineups are out. This page refreshes itself, so changes and substitutes appear here."
-                      : `Predicted from each team's last match. Confirmed lineups usually land about 1 hour before kickoff${match.state === "pre" && now < lineupAt ? ` (around ${fmtTime(new Date(lineupAt).toISOString())} WAT, in ${countdownText(lineupAt - now)})` : ""} and this page will switch by itself.`}
-                  </p>
-                  {displayLineups.filter((t) => t.source).map((t) => (
-                    <p key={t.team} className="mt-0.5 text-[11px] text-zinc-500">{t.source}</p>
-                  ))}
                   <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
                     {([["names", "Names"], ["distance", "Distance"], ["speed", "Top speed"], ["stats", "Season stats"], ["value", "Transfer value"], ["age", "Age"]] as const).map(([key, label]) => (
                       <button
@@ -4068,7 +4058,6 @@ function MatchView({
                     ))}
                   </div>
                 </div>
-                {lineupInfo === "distance" || lineupInfo === "speed" || lineupInfo === "value" ? <p className="px-4 pb-2 text-center text-[11px] text-zinc-500">~ FOOTGOAL estimate — {lineupInfo === "value" ? "transfer values are not in the free data feed" : "tracking data is not in the free data feed"}</p> : null}
                 <div className="relative mx-2 mb-3 overflow-hidden rounded-xl bg-zinc-950">
                   <div className="pointer-events-none absolute inset-x-6 top-0 h-14 rounded-b-lg border-2 border-t-0 border-white/15" />
                   <div className="pointer-events-none absolute inset-x-6 bottom-0 h-14 rounded-t-lg border-2 border-b-0 border-white/15" />
@@ -4090,7 +4079,7 @@ function MatchView({
                   {displayLineups.map((lu) => (
                     <div key={`coach-${lu.team}`} className="flex flex-col items-center">
                       {lu.coach ? <FaceImg key={`${lu.coach}-${wikiPics[normTeam(lu.coach)] ?? ""}`} srcs={[wikiPics[normTeam(lu.coach)]]} name={lu.coach} jersey="🧑‍🏫" size={64} ring={lu.color ?? "52525b"} /> : lu.logo ? <img src={lu.logo} alt="" className="h-16 w-16 object-contain" /> : null}
-                      <p className="mt-2 font-bold text-white">{lu.coach || "Not in feed yet"}</p>
+                      <p className="mt-2 font-bold text-white">{lu.coach || "—"}</p>
                       <p className="text-xs text-zinc-400">{lu.team}</p>
                     </div>
                   ))}
@@ -4124,7 +4113,7 @@ function MatchView({
                     })}
                   </div>
                 ) : (
-                  <p className="mt-2 text-sm text-zinc-400">No injured or suspended players in the data feed for this match yet. If ESPN publishes them, they will show here with pictures, reason and return date.</p>
+                  <p className="mt-2 text-sm text-zinc-400">No injured or suspended players yet.</p>
                 )}
               </section>
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
@@ -4133,7 +4122,6 @@ function MatchView({
                     <p key={label} className="flex items-center gap-2.5"><span className="w-8 shrink-0 text-center">{icon}</span>{label}</p>
                   ))}
                 </div>
-                <p className="mt-3 text-[11px] text-zinc-500">Ratings are FOOTGOAL ratings from match stats in the feed: green 7.0+, orange 6.0–6.9, red below 6.0.</p>
               </section>
             </>
           ) : (
@@ -4173,7 +4161,6 @@ function MatchView({
             </p>
             {rows.length > 0 ? (
               <>
-                {tableSplit === "xg" ? <p className="px-4 pt-1 text-[11px] font-semibold text-zinc-400">xG table · FOOTGOAL estimate from goals and games played (ESPN free feed has no official xG) · sorted by xGD</p> : null}
                 <StandingsTable rows={tableMode === "short" ? shortRows : splitRows} full={tableMode !== "short"} highlight={[match.home.name, match.away.name]} legend leagueCode={match.league} onTeam={onTeam} xg={tableSplit === "xg"} />
               </>
             ) : (
@@ -4340,9 +4327,6 @@ function MatchView({
                 </span>
               ) : <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/55 px-3 py-1.5 text-sm font-bold text-white">{state === "pre" ? "Pitch ready — commentary starts at kickoff" : "Waiting for the first event…"}</span>}
             </div>
-            <p className="bg-emerald-950 px-4 py-2 text-center text-[11px] font-bold text-emerald-100">
-              {possession ? `Possession shading: ${match.home.name} ${possession.home} · ${match.away.name} ${possession.away} · ` : ""}{phase ? `${phase.label} phase is a FOOTGOAL estimate from latest events and possession · ` : ""}{latest ? hasFeedPos ? "Latest event position from the data feed" : "Latest event position approximate" : "Live pitch"}
-            </p>
           </section>
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
@@ -4417,7 +4401,6 @@ function MatchView({
                 <p className="text-center text-sm font-extrabold text-zinc-800">Attacking zones</p>
                 {zoneShare.homeAtt !== null && zoneShare.awayAtt !== null ? (
                   <>
-                    <p className="text-center text-[11px] text-zinc-400">Approximate, from {zoneShare.count} match-event positions in the feed</p>
                     <div className="relative mt-3 grid grid-cols-3 overflow-hidden rounded-xl border-2 border-emerald-900/30 bg-emerald-800 text-center text-sm font-black text-white">
                       <div className="space-y-3 py-4"><p className="rounded-full px-2 py-0.5" style={{ backgroundColor: `#${homeColor}`, color: teamTextOn(homeColor) }}>{zoneShare.homeDef}%</p><p className="rounded-full px-2 py-0.5" style={{ backgroundColor: `#${awayColor}`, color: teamTextOn(awayColor) }}>{zoneShare.awayAtt}%</p></div>
                       <div className="space-y-3 border-x-2 border-white/30 py-4"><p>{Math.max(0, 100 - (zoneShare.homeAtt ?? 0) - (zoneShare.homeDef ?? 0))}%</p><p>{Math.max(0, 100 - (zoneShare.awayAtt ?? 0) - (zoneShare.awayDef ?? 0))}%</p></div>
@@ -4425,11 +4408,7 @@ function MatchView({
                     </div>
                     <div className="mt-2 flex justify-between text-xs font-bold text-zinc-500"><span>{match.home.name} attacking →</span><span>← {match.away.name} attacking</span></div>
                   </>
-                ) : <p className="mt-2 text-center text-sm text-zinc-400">Not enough event positions in the feed yet to estimate attacking zones for this match.</p>}
-              </section>
-              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-                <p className="text-center text-sm font-extrabold text-zinc-800">Physical performance</p>
-                <p className="mt-2 text-center text-sm text-zinc-400">Distance, speed and sprint data are not in the free data feed, so FOOTGOAL does not invent them. They will show here if the feed publishes them.</p>
+                ) : <p className="mt-2 text-center text-sm text-zinc-400">No attacking-zone data yet.</p>}
               </section>
               {playerStats.some((x) => x.rating !== null) ? (
                 <section className="space-y-4">
