@@ -1856,7 +1856,7 @@ function InfoPage({
                 josephbluetag@gmail.com
               </a>
             </p>
-            <h2 className={h}>Phone &amp; WhatsApp</h2>
+            <h2 className={h}>Phone &amp; WhatsApp Business</h2>
             <p className={para}>
               <a
                 href="tel:+2348105787940"
@@ -1867,12 +1867,12 @@ function InfoPage({
             </p>
             <p className={para}>
               <a
-                href="https://wa.me/2348105787940"
+                href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat."
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 rounded-full bg-[#25D366] px-5 py-2.5 font-extrabold text-white shadow-sm hover:brightness-95"
               >
-                💬 Chat on WhatsApp
+                💬 Chat on WhatsApp Business
               </a>
             </p>
             <h2 className={h}>Advertise with FOOTGOAL</h2>
@@ -4280,12 +4280,12 @@ export function FootGoal() {
               </a>{" "}
               ·{" "}
               <a
-                href="https://wa.me/2348105787940"
+                href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat."
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-extrabold text-emerald-700 hover:underline"
               >
-                💬 WhatsApp
+                💬 WhatsApp Business
               </a>{" "}
               ·{" "}
               <a href="mailto:josephbluetag@gmail.com" className="font-extrabold text-emerald-700 hover:underline">
