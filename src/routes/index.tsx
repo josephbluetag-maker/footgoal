@@ -1929,6 +1929,7 @@ type SiteSettings = {
   adsensePublisherId?: string; // e.g. ca-pub-1234567890123456
   affiliateLink?: string;
   affiliateBannerText?: string;
+  affiliateBannerImageUrl?: string;
 };
 const DEFAULT_SETTINGS: SiteSettings = {
   refreshSeconds: 10,
@@ -1939,6 +1940,7 @@ const DEFAULT_SETTINGS: SiteSettings = {
   adsensePublisherId: "",
   affiliateLink: "",
   affiliateBannerText: "",
+  affiliateBannerImageUrl: "",
 };
 const GOAL_SOUNDS = [
   { id: 1, name: "Crowd Cheer", icon: "🎉" },
@@ -1962,7 +1964,10 @@ function AdSlot({
   const client = pub ? (pub.startsWith("ca-") ? pub : `ca-${pub}`) : "";
   const affiliateLink = (settings.affiliateLink ?? "").trim();
   const affiliateText = (settings.affiliateBannerText ?? "").trim();
-  const showAffiliate = Boolean(affiliateLink && affiliateText) && (variant === "in-feed" || !client);
+  const affiliateImage = (settings.affiliateBannerImageUrl ?? "").trim();
+  const showAffiliate =
+    Boolean(affiliateLink && (affiliateText || affiliateImage)) &&
+    (variant === "in-feed" || !client);
   const enabled = settings.adsEnabled !== false;
 
   useEffect(() => {
@@ -2000,9 +2005,18 @@ function AdSlot({
           href={affiliateLink}
           target="_blank"
           rel="sponsored noopener noreferrer"
-          className="mt-2 block rounded-xl bg-[#0a3d2a] px-4 py-4 text-base font-extrabold text-white hover:bg-emerald-800"
+          className="mt-2 block overflow-hidden rounded-xl bg-[#0a3d2a] text-base font-extrabold text-white hover:bg-emerald-800"
         >
-          {affiliateText}
+          {affiliateImage ? (
+            <img
+              src={affiliateImage}
+              alt={affiliateText || "Advertisement"}
+              className="max-h-[250px] w-full object-cover"
+              loading="lazy"
+              referrerPolicy="no-referrer"
+            />
+          ) : null}
+          {affiliateText ? <span className="block px-4 py-4">{affiliateText}</span> : null}
         </a>
       ) : client ? (
         <ins
@@ -2144,7 +2158,10 @@ function InfoPage({
             <p className={para}>
               FOOTGOAL works without an account. If you sign in with Gmail, we receive your name,
               email address and profile picture from Google through our sign-in provider
-              (Supabase) so we can show you as signed in. If you join our newsletter, we store the
+              (Supabase) so we can show you as signed in, and we keep a simple account record
+              (name, email, profile picture, first and last visit) so we can see how many people
+              use FOOTGOAL. We also count visits (date, page and browser type, once per session)
+              to understand our traffic. If you join our newsletter, we store the
               email address you give us. Your favourites, followed leagues, goal-sound choice and
               display settings are saved on your own device in your browser storage.
             </p>
@@ -3613,6 +3630,215 @@ async function sbRefreshSession(session: AuthSession): Promise<AuthSession | nul
     return null;
   }
 }
+/* ---- Users & traffic (profiles / site_visits) ----
+   Tables use the same shape as the other Supabase tables
+   (id uuid, data jsonb, updated_at). A profile row's id is the
+   signed-in user's Supabase Auth id, so re-signing-in updates the
+   same row instead of creating duplicates. RLS (see admin Users &
+   Traffic tab) lets a signed-in user write only their own profile,
+   lets anyone record an anonymous visit, and lets only the admin
+   Gmail read the lists — emails are never public. Every call is
+   best-effort: if the tables are not created yet, the site works
+   exactly as before. */
+type UserProfile = {
+  email: string;
+  name: string;
+  avatar: string;
+  firstSeen: string;
+  lastSeen: string;
+  visits: number;
+};
+function watDate(d = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+function sbAuthHeaders(accessToken?: string): Record<string, string> {
+  return {
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${accessToken || SUPABASE_ANON_KEY}`,
+    "Content-Type": "application/json",
+  };
+}
+async function sbRecordProfile(user: AuthUser, accessToken: string) {
+  if (!SUPABASE_ON || !user.id || !user.email || !accessToken) return;
+  const guard = `footgoal_profile_seen_${user.id}`;
+  try {
+    if (window.sessionStorage.getItem(guard) === "1") return;
+    window.sessionStorage.setItem(guard, "1");
+  } catch {
+    /* still try once */
+  }
+  const now = new Date().toISOString();
+  let existing: Partial<UserProfile> = {};
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?select=data&id=eq.${encodeURIComponent(user.id)}`,
+      { headers: sbAuthHeaders(accessToken) },
+    );
+    if (res.ok) {
+      const rows = (await res.json()) as { data?: Partial<UserProfile> }[];
+      if (Array.isArray(rows) && rows[0]?.data) existing = rows[0].data;
+    }
+  } catch {
+    /* first visit or tables not created yet */
+  }
+  const profile: UserProfile = {
+    email: user.email.trim().toLowerCase(),
+    name: user.name || existing.name || user.email.split("@")[0],
+    avatar: user.avatar || existing.avatar || "",
+    firstSeen: existing.firstSeen || now,
+    lastSeen: now,
+    visits: (typeof existing.visits === "number" ? existing.visits : 0) + 1,
+  };
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/profiles?on_conflict=id`, {
+      method: "POST",
+      headers: { ...sbAuthHeaders(accessToken), Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ id: user.id, data: profile, updated_at: now }),
+    });
+  } catch {
+    /* tables not created yet — admin tab explains the one-time setup */
+  }
+}
+async function sbRecordVisit() {
+  if (!SUPABASE_ON) return;
+  try {
+    if (window.sessionStorage.getItem("footgoal_visit_seen") === "1") return;
+    window.sessionStorage.setItem("footgoal_visit_seen", "1");
+  } catch {
+    /* still try once */
+  }
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/site_visits`, {
+      method: "POST",
+      headers: { ...sbAuthHeaders(), Prefer: "return=minimal" },
+      body: JSON.stringify({
+        data: {
+          date: watDate(),
+          at: new Date().toISOString(),
+          path: window.location.pathname || "/",
+          ua: (navigator.userAgent || "").slice(0, 180),
+        },
+      }),
+    });
+  } catch {
+    /* tables not created yet */
+  }
+}
+type AdminStats = {
+  profiles: UserProfile[];
+  visitsToday: number;
+  visitsTotal: number;
+  setupNeeded: boolean;
+  message: string;
+};
+async function sbCount(table: string, accessToken: string, filter = ""): Promise<number | null> {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/${table}?select=id&limit=1${filter}`,
+      { headers: { ...sbAuthHeaders(accessToken), Prefer: "count=exact" } },
+    );
+    if (!res.ok) return null;
+    const range = res.headers.get("content-range") ?? "";
+    const total = Number(range.split("/")[1]);
+    return Number.isFinite(total) ? total : null;
+  } catch {
+    return null;
+  }
+}
+async function sbLoadAdminStats(): Promise<AdminStats> {
+  const empty: AdminStats = { profiles: [], visitsToday: 0, visitsTotal: 0, setupNeeded: true, message: "" };
+  if (!SUPABASE_ON) return { ...empty, message: "Supabase is not connected on this deployment yet." };
+  const session = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+  const token = session?.accessToken ?? "";
+  if (!token || !isAdminEmail(session?.user?.email)) {
+    return {
+      ...empty,
+      message:
+        "Sign in with the admin Gmail to see users and traffic. (For privacy, only the admin Gmail can read the user list — the admin password alone cannot.)",
+    };
+  }
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?select=id,data,updated_at&order=updated_at.desc&limit=1000`,
+      { headers: sbAuthHeaders(token) },
+    );
+    if (!res.ok) {
+      return {
+        ...empty,
+        message:
+          res.status === 404
+            ? "One-time setup needed: the profiles / site_visits tables are not created in Supabase yet. Run the SQL in the box below, then press Refresh."
+            : `Could not load users (Supabase answered ${res.status}). If the tables were just created, press Refresh; otherwise run the SQL in the box below.`,
+      };
+    }
+    const rows = (await res.json()) as { data?: Partial<UserProfile> }[];
+    const profiles = (Array.isArray(rows) ? rows : [])
+      .map((r) => r.data)
+      .filter((d): d is UserProfile => Boolean(d && typeof d.email === "string"))
+      .sort((a, b) => (b.lastSeen || "").localeCompare(a.lastSeen || ""));
+    const [visitsTotal, visitsToday] = await Promise.all([
+      sbCount("site_visits", token),
+      sbCount("site_visits", token, `&data->>date=eq.${watDate()}`),
+    ]);
+    if (visitsTotal === null) {
+      return {
+        profiles,
+        visitsToday: 0,
+        visitsTotal: 0,
+        setupNeeded: true,
+        message:
+          "Users loaded, but the site_visits table is not created yet. Run the SQL in the box below, then press Refresh.",
+      };
+    }
+    return { profiles, visitsToday: visitsToday ?? 0, visitsTotal, setupNeeded: false, message: "" };
+  } catch {
+    return { ...empty, message: "Could not reach Supabase. Check your connection and press Refresh." };
+  }
+}
+const ADMIN_STATS_SQL = `-- FOOTGOAL one-time setup: run in Supabase > SQL Editor
+create table if not exists public.profiles (
+  id uuid primary key,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.site_visits (
+  id uuid primary key default gen_random_uuid(),
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+alter table public.site_visits enable row level security;
+-- A signed-in user can create/update/read only their own profile;
+-- only the admin Gmail can read everybody.
+drop policy if exists "profiles own insert" on public.profiles;
+create policy "profiles own insert" on public.profiles
+  for insert to authenticated
+  with check (lower(data->>'email') = lower(auth.jwt()->>'email'));
+drop policy if exists "profiles own update" on public.profiles;
+create policy "profiles own update" on public.profiles
+  for update to authenticated
+  using (lower(data->>'email') = lower(auth.jwt()->>'email'))
+  with check (lower(data->>'email') = lower(auth.jwt()->>'email'));
+drop policy if exists "profiles own or admin read" on public.profiles;
+create policy "profiles own or admin read" on public.profiles
+  for select to authenticated
+  using (
+    lower(data->>'email') = lower(auth.jwt()->>'email')
+    or lower(auth.jwt()->>'email') = 'josephbluetag@gmail.com'
+  );
+-- Anyone can record a visit; only the admin Gmail can read traffic.
+drop policy if exists "visits insert" on public.site_visits;
+create policy "visits insert" on public.site_visits
+  for insert to anon, authenticated with check (true);
+drop policy if exists "visits admin read" on public.site_visits;
+create policy "visits admin read" on public.site_visits
+  for select to authenticated
+  using (lower(auth.jwt()->>'email') = 'josephbluetag@gmail.com');`;
+
 async function sbLoadTransfers(): Promise<Transfer[]> {
   const merged = mergeById(loadTransfers(), sbCollection<Transfer>(await sbRows("transfers")));
   lsSet(KEY_TRANSFERS, merged);
@@ -3657,7 +3883,9 @@ function AdminView({
   const [authed, setAuthed] = useState(false);
   const [pw, setPw] = useState("");
   const [pwError, setPwError] = useState("");
-  const [tab, setTab] = useState<"overview" | "news" | "transfers" | "banner" | "settings" | "newsletter" | "backup">("overview");
+  const [tab, setTab] = useState<"overview" | "users" | "ads" | "news" | "transfers" | "banner" | "settings" | "newsletter" | "backup">("overview");
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
   const [subscribers, setSubscribers] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -3694,6 +3922,16 @@ function AdminView({
     setTransfers(loadTransfers());
     void sbLoadTransfers().then(setTransfers);
   }, []);
+
+  const refreshStats = useCallback(() => {
+    setStatsLoading(true);
+    void sbLoadAdminStats()
+      .then(setStats)
+      .finally(() => setStatsLoading(false));
+  }, []);
+  useEffect(() => {
+    if (authed || gmailAdmin) refreshStats();
+  }, [authed, gmailAdmin, refreshStats]);
 
   const storedHash = () => {
     // Synced hash (Supabase site_settings) wins, then this browser, then default.
@@ -3884,6 +4122,8 @@ function AdminView({
 
   const TABS = [
     ["overview", "Overview"],
+    ["users", "👥 Users & Traffic"],
+    ["ads", "💰 Ads"],
     ["news", "News manager"],
     ["transfers", "Transfer manager"],
     ["banner", "Announcement"],
@@ -3938,6 +4178,8 @@ function AdminView({
         {tab === "overview" ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
+              ["👥 Accounts created", stats ? String(stats.profiles.length) : "…"],
+              ["📈 Visits today / total", stats ? `${stats.visitsToday} / ${stats.visitsTotal}` : "…"],
               ["🏆 Leagues showing", `${enabledCount} of ${LEAGUES.filter((l) => l.top).length} top leagues (${LEAGUES.length} in catalogue)`],
               ["⚽ Matches loaded (selected day)", String(matchCount)],
               ["🔴 Live now", String(liveCount)],
@@ -3954,11 +4196,196 @@ function AdminView({
             <div className={`${cardCls} sm:col-span-2 lg:col-span-3`}>
               <p className="font-extrabold text-zinc-800">Quick actions</p>
               <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => setTab("users")} className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white">👥 Users &amp; Traffic</button>
+                <button type="button" onClick={() => setTab("ads")} className="rounded-full bg-amber-500 px-4 py-2 text-sm font-bold text-white">💰 Manage ads</button>
                 <button type="button" onClick={() => setTab("news")} className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white">+ Add news</button>
                 <button type="button" onClick={() => setTab("transfers")} className="rounded-full bg-[#0a3d2a] px-4 py-2 text-sm font-bold text-white">+ Add transfer</button>
                 <button type="button" onClick={() => setTab("banner")} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Announcement banner</button>
                 <button type="button" onClick={() => setTab("settings")} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Site settings</button>
                 <button type="button" onClick={exportBackup} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-700">Download backup</button>
+              </div>
+            </div>
+          </div>
+        ) : tab === "users" ? (
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-3">
+              {[
+                ["👥 Accounts created", stats ? String(stats.profiles.length) : "…"],
+                ["📈 Visits today", stats ? String(stats.visitsToday) : "…"],
+                ["🌍 Visits total", stats ? String(stats.visitsTotal) : "…"],
+              ].map(([label, value]) => (
+                <div key={label} className={cardCls}>
+                  <p className="text-sm font-bold text-zinc-400">{label}</p>
+                  <p className="mt-1 text-3xl font-extrabold text-zinc-900">{value}</p>
+                </div>
+              ))}
+            </div>
+            <div className={`${cardCls} !p-0 overflow-hidden`}>
+              <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50 px-5 py-3">
+                <p className="flex-1 font-extrabold text-zinc-800">
+                  People who created an account ({stats?.profiles.length ?? 0})
+                </p>
+                <button
+                  type="button"
+                  onClick={refreshStats}
+                  disabled={statsLoading}
+                  className="rounded-full bg-[#0a3d2a] px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {statsLoading ? "Refreshing…" : "🔄 Refresh"}
+                </button>
+              </div>
+              {stats?.message ? (
+                <p className="mx-5 mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+                  {stats.message}
+                </p>
+              ) : null}
+              {!stats || stats.profiles.length === 0 ? (
+                <p className="px-5 py-8 text-center text-sm text-zinc-400">
+                  No accounts recorded yet. When somebody signs in with Gmail, they will appear here
+                  with their first and last visit.
+                </p>
+              ) : (
+                stats.profiles.map((u) => (
+                  <div key={u.email} className="flex items-center gap-3 border-b border-zinc-50 px-5 py-3 last:border-b-0">
+                    {u.avatar ? (
+                      <img src={u.avatar} alt="" referrerPolicy="no-referrer" className="h-10 w-10 shrink-0 rounded-full object-cover" loading="lazy" />
+                    ) : (
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-400 font-extrabold text-emerald-950">
+                        {(u.name || u.email).slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-extrabold text-zinc-900">{u.name || "FOOTGOAL fan"}</p>
+                      <p className="truncate text-xs text-zinc-500">{u.email}</p>
+                      <p className="text-xs text-zinc-400">
+                        Joined {u.firstSeen ? new Date(u.firstSeen).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos" }) : "—"}
+                        {" · "}Last seen {u.lastSeen ? timeAgo(u.lastSeen) : "—"}
+                        {" · "}{u.visits ?? 1} visit{(u.visits ?? 1) === 1 ? "" : "s"}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+              <p className="px-5 py-3 text-xs leading-relaxed text-zinc-400">
+                Visits count one per browser session, signed in or not. Accounts are recorded when a
+                visitor signs in with Gmail. For privacy, only the admin Gmail can read this list.
+              </p>
+            </div>
+            {stats?.setupNeeded ? (
+              <div className={cardCls}>
+                <p className="font-extrabold text-zinc-800">One-time Supabase setup</p>
+                <p className="mt-1 text-sm leading-relaxed text-zinc-500">
+                  Open Supabase → your footgoal project → SQL Editor, paste this, press Run, then come
+                  back and press Refresh. You only do this once.
+                </p>
+                <textarea readOnly value={ADMIN_STATS_SQL} rows={12} className={`${inputCls} mt-3 font-mono text-xs`} />
+                <button
+                  type="button"
+                  className="mt-3 rounded-full bg-emerald-600 px-5 py-2.5 font-extrabold text-white"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(ADMIN_STATS_SQL).then(
+                      () => setNotice("Setup SQL copied. Paste it in Supabase SQL Editor and press Run."),
+                      () => setNotice("Copy failed — select the SQL text and copy it manually."),
+                    );
+                  }}
+                >
+                  Copy setup SQL
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : tab === "ads" ? (
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className={cardCls}>
+              <p className="text-lg font-extrabold text-zinc-800">💰 Ads — add or change anytime</p>
+              <p className="mt-1 text-sm leading-relaxed text-zinc-500">
+                Changes save and sync to every visitor automatically. Add your AdSense ID when Google
+                approves you, or put your own advert (banner picture + link) below.
+              </p>
+              <label className="mt-4 flex items-center gap-2 text-sm font-bold text-zinc-700">
+                <input
+                  type="checkbox"
+                  checked={settings.adsEnabled !== false}
+                  onChange={(e) => onSettings({ ...settings, adsEnabled: e.target.checked })}
+                  className="h-5 w-5 accent-emerald-600"
+                />
+                Show ad slots (labelled “Advertisement”)
+              </label>
+              <label className="mt-4 block text-sm font-bold text-zinc-700">
+                Google AdSense publisher ID
+                <input
+                  value={settings.adsensePublisherId ?? ""}
+                  onChange={(e) => onSettings({ ...settings, adsensePublisherId: e.target.value })}
+                  placeholder="ca-pub-1234567890123456"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <p className="mt-4 text-sm font-extrabold text-zinc-800">Your own advert / affiliate banner</p>
+              <label className="mt-3 block text-sm font-bold text-zinc-700">
+                Advert link (where visitors go when they tap)
+                <input
+                  value={settings.affiliateLink ?? ""}
+                  onChange={(e) => onSettings({ ...settings, affiliateLink: e.target.value })}
+                  placeholder="https://partner.example/?ref=footgoal"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <label className="mt-3 block text-sm font-bold text-zinc-700">
+                Banner picture URL (optional)
+                <input
+                  value={settings.affiliateBannerImageUrl ?? ""}
+                  onChange={(e) => onSettings({ ...settings, affiliateBannerImageUrl: e.target.value })}
+                  placeholder="https://example.com/banner.jpg"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <label className="mt-3 block text-sm font-bold text-zinc-700">
+                Banner text (optional if picture is set)
+                <input
+                  value={settings.affiliateBannerText ?? ""}
+                  onChange={(e) => onSettings({ ...settings, affiliateBannerText: e.target.value })}
+                  placeholder="e.g. 🔥 Bet on tonight's big match — join here"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <button
+                type="button"
+                className="mt-4 rounded-full bg-[#0a3d2a] px-5 py-2.5 font-extrabold text-white hover:bg-emerald-800"
+                onClick={() => {
+                  onSettings({ ...settings });
+                  setNotice("Ads saved and syncing to every visitor via Supabase.");
+                }}
+              >
+                Save ads
+              </button>
+              <p className="mt-3 text-xs leading-relaxed text-zinc-400">
+                Your own banner shows in the in-feed slot (and everywhere until AdSense is added).
+                With nothing set, slots show “Your ad here”. Never click your own ads.
+              </p>
+            </div>
+            <div className={cardCls}>
+              <p className="font-extrabold text-zinc-800">Preview</p>
+              <p className="mt-1 text-xs text-zinc-400">This is how your advert slot looks to visitors.</p>
+              <div className="mt-3">
+                {settings.adsEnabled === false ? (
+                  <p className="rounded-xl bg-zinc-50 px-4 py-6 text-center text-sm font-bold text-zinc-400">
+                    Ads are OFF — visitors see no ad slots.
+                  </p>
+                ) : (settings.affiliateLink ?? "").trim() &&
+                  ((settings.affiliateBannerText ?? "").trim() ||
+                    (settings.affiliateBannerImageUrl ?? "").trim()) ? (
+                  <AdSlot variant="in-feed" settings={settings} />
+                ) : (settings.adsensePublisherId ?? "").trim() ? (
+                  <div className="overflow-hidden rounded-2xl border border-dashed border-zinc-300 bg-white px-4 py-3 text-center">
+                    <p className="text-[10px] font-extrabold tracking-[0.2em] text-zinc-400 uppercase">Advertisement</p>
+                    <p className="mt-2 rounded-xl bg-emerald-50 px-4 py-6 text-sm font-bold text-emerald-800">
+                      ✅ Google AdSense is set ({(settings.adsensePublisherId ?? "").trim()}). Real
+                      Google ads will show here for visitors.
+                    </p>
+                  </div>
+                ) : (
+                  <AdSlot variant="in-feed" settings={settings} />
+                )}
               </div>
             </div>
           </div>
@@ -4180,6 +4607,15 @@ function AdminView({
                   value={settings.affiliateLink ?? ""}
                   onChange={(e) => onSettings({ ...settings, affiliateLink: e.target.value })}
                   placeholder="https://partner.example/?ref=footgoal"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+              <label className="mt-3 block text-sm font-bold text-zinc-700">
+                Affiliate banner picture URL
+                <input
+                  value={settings.affiliateBannerImageUrl ?? ""}
+                  onChange={(e) => onSettings({ ...settings, affiliateBannerImageUrl: e.target.value })}
+                  placeholder="https://example.com/banner.jpg"
                   className={`${inputCls} mt-1.5`}
                 />
               </label>
@@ -4529,6 +4965,19 @@ export function FootGoal() {
       }
     })();
   }, []);
+
+  // Traffic: one anonymous visit per browser session.
+  useEffect(() => {
+    void sbRecordVisit();
+  }, []);
+  // Accounts: record/update the signed-in user's profile once per session.
+  useEffect(() => {
+    if (!authUser?.id || !authUser.email) return;
+    const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+    if (!saved?.accessToken || saved.user?.id !== authUser.id) return;
+    if (saved.expiresAt <= Math.floor(Date.now() / 1000)) return; // refresh flow re-runs this
+    void sbRecordProfile(authUser, saved.accessToken);
+  }, [authUser]);
 
   const signInWithGmail = useCallback(() => {
     if (!SUPABASE_ON) {
