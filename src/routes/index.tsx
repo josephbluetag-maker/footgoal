@@ -998,7 +998,7 @@ function FootGoal() {
       <footer className="border-t border-zinc-200 bg-white">
         <div className="mx-auto max-w-7xl px-4 py-6 text-center text-sm text-zinc-500">
           <p className="font-extrabold text-zinc-800">
-            <span className="text-emerald-600">FOOT</span>GOAL ⚽
+            <span className="text-emerald-600">FOOT</span>GOAL ⚽ Powered by JOETECH SOLUTIONS
           </p>
           <p>Live scores, fixtures, results &amp; tables — all times Nigeria (WAT). Live scores refresh every 10 seconds — goal alerts enter sharp sharp ⚽</p>
         </div>
