@@ -2817,12 +2817,14 @@ function teamTextOn(color?: string): string {
    Home attacks right in the 1st half, left in the 2nd (teams flip halves);
    away attacks the opposite way. Movement is animated on the device from
    the latest event/phase — a visual guide, not tracking data. */
+type PitchEvent = { label: string; icon: string; minute?: string; player?: string; isHome: boolean; x?: number; y?: number; period?: number; seq: number };
 function Pitch2D(props: {
   home: Team; away: Team; homeColor: string; awayColor: string;
   lineups: TeamLineup[]; period?: number; state: string; halfLabel: string;
   clock: ReactNode; possession?: MatchStat;
   phase: { label: string; icon: string } | null; phaseIsHome: boolean; phaseTeamName: string;
   eventLabel?: string; eventIcon?: string; eventMinute?: string; eventPlayer?: string; eventIsHome: boolean;
+  events?: PitchEvent[];
   kickoffLabel: string;
 }) {
   const [t, setT] = useState(() => Date.now());
@@ -2848,7 +2850,7 @@ function Pitch2D(props: {
       : attacking ? (props.phase?.label === "Dangerous Attack" ? 26 : props.phase?.label === "Attack" ? 17 : 9)
       : -4; // defending team drops toward its own goal
     const lines = formationLines(lu);
-    const dots: { x: number; y: number; jersey: string; gk: boolean }[] = [];
+    const dots: { x: number; y: number; jersey: string; gk: boolean; name: string }[] = [];
     lines.forEach((line, li) => {
       const depth = lines.length <= 1 ? 0.2 : li / (lines.length - 1); // 0 GK .. 1 forwards
       const baseProgress = 3 + depth * 40; // own goal -> just past halfway at most
@@ -2858,45 +2860,138 @@ function Pitch2D(props: {
         const swayY = Math.cos(t / 1100 + li * 2.1 + pi * 1.9) * 1.4;
         const x = clamp(ownGoalX + dir * (baseProgress + (li === 0 ? push * 0.15 : push * (0.45 + depth * 0.55))) + sway, 2.5, 97.5);
         const y = clamp(spread + swayY, 4, 58);
-        dots.push({ x, y, jersey: pl.jersey || "", gk: li === 0 });
+        dots.push({ x, y, jersey: pl.jersey || "", gk: li === 0, name: pl.name });
       });
     });
     return dots;
   };
-  const homeDots = dotsFor(true);
-  const awayDots = dotsFor(false);
-  const attDots = (props.phaseIsHome ? homeDots : awayDots).filter((d) => !d.gk);
+  const baseHomeDots = dotsFor(true);
+  const baseAwayDots = dotsFor(false);
   const attDir = props.phaseIsHome ? homeDir : -homeDir;
   const goalX = attDir > 0 ? 97 : 3;
   const kind = props.eventLabel ?? "";
-  const isGoal = /goal/i.test(kind) && !/own/i.test(kind);
-  const isShot = /chance|blocked|penalty/i.test(kind);
-  /* Ball: passes between attacking players, or flies to goal on shot/goal. */
-  const ball = (() => {
-    if (props.state !== "in" || attDots.length < 2) return { x: 50, y: 31 };
-    if (isGoal || isShot) {
-      const cyc = (t % 2400) / 2400;
-      const from = attDots[attDots.length - 1];
-      const k = cyc < 0.35 ? cyc / 0.35 : 1;
-      const e = 1 - Math.pow(1 - k, 2);
-      return { x: from.x + (goalX - from.x) * e, y: from.y + (31 - from.y) * e };
+  const isGoal = /goal/i.test(kind) && !/own|goal kick/i.test(kind);
+  const isShot = /chance|blocked|penalty|save/i.test(kind);
+  /* ---- Ball-event animation -------------------------------------------
+     The ball is anchored to the commentary events themselves: each event's
+     ESPN fieldPositionX/Y (flipped when teams change ends in the 2nd half)
+     is where the ball goes, with a sensible spot per event type when the
+     feed gives no position (corner flag, penalty spot, touchline...).
+     On a new event the ball sequences through the last few events in order,
+     playing each one (corner cross, penalty kick, shot/save/block, throw-in,
+     goal kick, free kick, offside line), then settles on the latest event
+     with possession passing around it until the next event lands. */
+  const evts: PitchEvent[] = props.events && props.events.length
+    ? props.events
+    : kind ? [{ label: kind, icon: props.eventIcon ?? "", minute: props.eventMinute, player: props.eventPlayer, isHome: props.eventIsHome, seq: 0 }] : [];
+  const anchorOf = (ev: PitchEvent) => {
+    const dir = ev.isHome ? homeDir : -homeDir; // direction this team attacks
+    const attGoalX = dir > 0 ? 97 : 3;
+    const ownGoalX = dir > 0 ? 3 : 97;
+    const feed = ev.x !== undefined && ev.y !== undefined
+      ? { x: clamp((ev.period ?? props.period ?? 1) >= 2 ? 100 - ev.x : ev.x, 3, 97), y: clamp(3 + (ev.y / 100) * 56, 3, 59) }
+      : null;
+    switch (ev.label) {
+      case "Corner": return { x: attGoalX, y: feed && feed.y > 31 ? 58 : 4 };
+      case "Penalty": case "Missed penalty": return { x: dir > 0 ? 89 : 11, y: 31 };
+      case "Goal kick": return { x: dir > 0 ? 8 : 92, y: 31 };
+      case "Throw-in": return { x: feed?.x ?? 50 + dir * 18, y: feed && feed.y > 31 ? 59 : 3 };
+      case "Substitution": return { x: 50, y: 59 };
+      case "Kickoff": case "Half-time": case "Full-time": return { x: 50, y: 31 };
+      case "Goal": case "Own goal": return feed ?? { x: dir > 0 ? 88 : 12, y: 31 };
+      case "Chance": case "Save": case "Shot blocked": return feed ?? { x: dir > 0 ? 82 : 18, y: 31 };
+      case "Offside": return feed ?? { x: dir > 0 ? 78 : 22, y: 31 };
+      case "Free kick": case "Foul": return feed ?? { x: 50 + dir * 24, y: 31 };
+      default: return feed ?? { x: 50 + dir * 14, y: 31 };
     }
-    if (kind === "Corner") return { x: goalX, y: 4 };
-    if (kind === "Substitution") return { x: 50, y: 59 };
-    const sorted = [...attDots].sort((a, b) => (b.x - a.x) * attDir);
-    const pool = sorted.slice(0, Math.min(6, sorted.length));
-    const segMs = 1300;
+  };
+  /* Play the sequence once per new latest event, then settle on it. */
+  const seqKey = evts.length ? `${evts[evts.length - 1].seq}:${evts.length}` : "";
+  const seqRef = useRef<{ key: string; start: number }>({ key: "", start: 0 });
+  if (seqRef.current.key !== seqKey) seqRef.current = { key: seqKey, start: t };
+  const SEG = 1500; // ms per event in the sequence
+  const seqElapsed = t - seqRef.current.start;
+  const inSequence = props.state === "in" && evts.length > 1 && seqElapsed < evts.length * SEG;
+  const curIdx = inSequence ? Math.min(evts.length - 1, Math.floor(seqElapsed / SEG)) : evts.length - 1;
+  const curEv: PitchEvent | undefined = evts[curIdx];
+  const curKind = curEv?.label ?? kind;
+  const curDir = curEv ? (curEv.isHome ? homeDir : -homeDir) : attDir;
+  const curGoalX = curDir > 0 ? 97 : 3;
+  const ease = (k: number) => { const c = clamp(k, 0, 1); return c * c * (3 - 2 * c); };
+  const lerpPt = (a: { x: number; y: number }, b: { x: number; y: number }, k: number, arc = 0) => {
+    const e = ease(k);
+    return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e - Math.sin(clamp(k, 0, 1) * Math.PI) * arc };
+  };
+  /* The action each event plays once the ball reaches its spot. k: 0..1 */
+  const actionBall = (ev: PitchEvent, k: number) => {
+    const a = anchorOf(ev);
+    const dir = ev.isHome ? homeDir : -homeDir;
+    const gx = dir > 0 ? 97 : 3;
+    switch (ev.label) {
+      case "Corner": return lerpPt(a, { x: gx - dir * 9, y: 31 }, k, 3); // cross into the box
+      case "Penalty": return lerpPt(a, { x: gx, y: 27 }, Math.min(1, k * 1.6)); // kick to the corner
+      case "Missed penalty": return lerpPt(a, { x: gx + dir * 2, y: 20 }, Math.min(1, k * 1.6)); // wide
+      case "Goal": case "Own goal": return lerpPt(a, { x: gx, y: 31 }, Math.min(1, k * 1.8));
+      case "Save": return k < 0.5 ? lerpPt(a, { x: gx, y: 29 }, k * 2) : lerpPt({ x: gx, y: 29 }, { x: gx - dir * 14, y: 12 }, (k - 0.5) * 2, 2); // parried away
+      case "Shot blocked": return k < 0.5 ? lerpPt(a, { x: a.x + dir * 8, y: a.y }, k * 2) : lerpPt({ x: a.x + dir * 8, y: a.y }, { x: a.x - dir * 6, y: a.y + 9 }, (k - 0.5) * 2, 1.5); // bounces back
+      case "Chance": return lerpPt(a, { x: gx, y: 31 }, Math.min(1, k * 1.7));
+      case "Goal kick": return lerpPt(a, { x: 50 + dir * 6, y: 24 }, k, 4); // launched upfield
+      case "Throw-in": return lerpPt(a, { x: a.x + dir * 5, y: a.y < 31 ? 16 : 46 }, k, 2.5); // thrown infield
+      case "Free kick": return lerpPt(a, { x: gx - dir * 10, y: 31 }, k, 3.5); // delivery into the box
+      default: return { x: a.x + Math.sin(t / 700) * 1.6, y: a.y + Math.cos(t / 900) * 1.2 }; // ball held at the spot
+    }
+  };
+  const ball = (() => {
+    if (props.state !== "in" || !curEv) return { x: 50, y: 31 };
+    if (inSequence) {
+      const segT = (seqElapsed % SEG) / SEG;
+      const prev = curIdx > 0 ? anchorOf(evts[curIdx - 1]) : { x: 50, y: 31 };
+      return segT < 0.45 ? lerpPt(prev, anchorOf(curEv), segT / 0.45, 1.5) : actionBall(curEv, (segT - 0.45) / 0.55);
+    }
+    /* Settled on the latest event: replay its action, and between set
+       pieces keep possession passing around the event spot. */
+    const setPiece = /corner|penalty|goal|save|blocked|chance|goal kick|throw-in|free kick/i.test(curKind);
+    if (setPiece) return actionBall(curEv, (t % 3000) / 3000);
+    const a = anchorOf(curEv);
+    const pool = (curEv.isHome ? baseHomeDots : baseAwayDots).filter((d) => !d.gk)
+      .sort((d1, d2) => Math.hypot(d1.x - a.x, d1.y - a.y) - Math.hypot(d2.x - a.x, d2.y - a.y)).slice(0, 4);
+    if (pool.length < 2) return a;
+    const segMs = 1200;
     const idx = Math.floor(t / segMs) % pool.length;
     const frac = (t % segMs) / segMs;
-    const a = pool[idx]; const b = pool[(idx + 1) % pool.length];
-    const e = frac * frac * (3 - 2 * frac); // smoothstep pass
-    return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e - Math.sin(frac * Math.PI) * 1.2 };
+    const from = idx === 0 ? a : pool[idx - 1];
+    return lerpPt(from, pool[idx], frac, 1);
   })();
-  const flash = (isGoal || isShot) && props.state === "in" ? 0.35 + 0.3 * Math.sin(t / 160) : 0;
+  /* Players chase the ball: nearest men from each team close it down,
+     the rest shift as a block toward the ball, keepers track its height. */
+  const chase = (dots: typeof baseHomeDots, isHome: boolean) => {
+    if (props.state !== "in") return dots;
+    const ranked = [...dots].map((d, i) => ({ i, dist: Math.hypot(d.x - ball.x, d.y - ball.y) }))
+      .filter((r) => !dots[r.i].gk).sort((a, b) => a.dist - b.dist);
+    const pull = new Map<number, number>();
+    ranked.slice(0, 3).forEach((r, rank) => pull.set(r.i, [0.82, 0.55, 0.35][rank]));
+    return dots.map((d, i) => {
+      if (d.gk) return { ...d, y: clamp(d.y + (ball.y - d.y) * 0.45, 18, 44) };
+      const isEventPlayer = curEv?.player && d.name && curEv.isHome === isHome && d.name === curEv.player;
+      const k = isEventPlayer ? 0.9 : pull.get(i) ?? 0;
+      const blockX = (ball.x - 50) * 0.12;
+      return {
+        ...d,
+        x: clamp(d.x + blockX + (ball.x - d.x) * k + (isEventPlayer ? (isHome ? -2.4 : 2.4) * homeDir : 0), 2.5, 97.5),
+        y: clamp(d.y + (ball.y - d.y) * (k > 0 ? k * 0.85 : 0.08), 3.5, 58.5),
+      };
+    });
+  };
+  const homeDots = chase(baseHomeDots, true);
+  const awayDots = chase(baseAwayDots, false);
+  const showOffsideLine = props.state === "in" && curKind === "Offside";
+  const showPenaltySpot = props.state === "in" && /penalty/i.test(curKind);
+  const showCornerFlag = props.state === "in" && curKind === "Corner";
+  const flash = ((curKind === "Goal" || curKind === "Own goal") || isShot) && props.state === "in" ? 0.35 + 0.3 * Math.sin(t / 160) : 0;
   const arrowY = 31;
   const arrowFrom = 50;
   const arrowTo = clamp(ball.x, 8, 92);
-  const dot = (d: { x: number; y: number; jersey: string; gk: boolean }, color: string, key: string) => (
+  const dot = (d: { x: number; y: number; jersey: string; gk: boolean; name?: string }, color: string, key: string) => (
     <g key={key}>
       <circle cx={d.x} cy={d.y} r={d.gk ? 2.5 : 2.3} fill={`#${color}`} stroke="#fff" strokeWidth={0.55} />
       {d.jersey ? <text x={d.x} y={d.y + 0.85} textAnchor="middle" fontSize={2.1} fontWeight={800} fill={teamTextOn(color)}>{d.jersey}</text> : null}
@@ -2922,7 +3017,10 @@ function Pitch2D(props: {
             <polygon points={attDir > 0 ? `${arrowTo + 2.6},${arrowY} ${arrowTo - 0.6},${arrowY - 2.2} ${arrowTo - 0.6},${arrowY + 2.2}` : `${arrowTo - 2.6},${arrowY} ${arrowTo + 0.6},${arrowY - 2.2} ${arrowTo + 0.6},${arrowY + 2.2}`} fill={`#${props.phaseIsHome ? props.homeColor : props.awayColor}`} stroke="#fff" strokeWidth={0.4} />
           </g>
         ) : null}
-        {flash > 0 ? <circle cx={goalX} cy={31} r={7 + 2 * Math.sin(t / 160)} fill={isGoal ? "#fbbf24" : "#fff"} opacity={flash} /> : null}
+        {flash > 0 ? <circle cx={curGoalX} cy={31} r={7 + 2 * Math.sin(t / 160)} fill={curKind === "Goal" || curKind === "Own goal" ? "#fbbf24" : "#fff"} opacity={flash} /> : null}
+        {showOffsideLine ? <line x1={ball.x} y1={2} x2={ball.x} y2={60} stroke="#facc15" strokeWidth={0.7} strokeDasharray="2.5 1.8" /> : null}
+        {showPenaltySpot ? <circle cx={curDir > 0 ? 89 : 11} cy={31} r={0.9} fill="#fff" /> : null}
+        {showCornerFlag ? <g><line x1={curGoalX} y1={ball.y < 31 ? 4 : 58} x2={curGoalX} y2={ball.y < 31 ? 0.5 : 61.5} stroke="#fff" strokeWidth={0.5} /><polygon points={ball.y < 31 ? `${curGoalX},0.5 ${curGoalX + (curDir > 0 ? -3 : 3)},2 ${curGoalX},3.5` : `${curGoalX},61.5 ${curGoalX + (curDir > 0 ? -3 : 3)},60 ${curGoalX},58.5`} fill="#facc15" /></g> : null}
         {awayDots.map((d, i) => dot(d, props.awayColor, `a${i}`))}
         {homeDots.map((d, i) => dot(d, props.homeColor, `h${i}`))}
         <circle cx={ball.x} cy={ball.y} r={3.4} fill="#fbbf24" opacity={0.45} />
@@ -2939,10 +3037,10 @@ function Pitch2D(props: {
       ) : null}
       {props.eventLabel ? (
         <span className="absolute top-2.5 right-2.5 max-w-[42%] truncate rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-bold text-white">
-          {props.eventIcon} {props.eventLabel}{props.eventMinute ? ` ${props.eventMinute}` : ""}{props.eventPlayer ? ` · ${props.eventPlayer}` : ""}
+          {curEv ? `${curEv.icon} ${curEv.label}${curEv.minute ? ` ${curEv.minute}` : ""}${curEv.player ? ` · ${curEv.player}` : ""}` : `${props.eventIcon ?? ""} ${props.eventLabel}`}
         </span>
       ) : null}
-      {isGoal && props.state === "in" ? (
+      {(curKind === "Goal" || curKind === "Own goal") && props.state === "in" ? (
         <span className="absolute top-11 left-1/2 -translate-x-1/2 rounded-full bg-amber-400 px-3 py-0.5 text-xs font-black tracking-wide text-black shadow">⚽ GOAL!</span>
       ) : null}
       <span className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-extrabold text-white"><TeamLogo team={props.home} size={18} /> {props.home.name}{props.possession ? ` ${props.possession.home}` : ""} {homeDir > 0 ? "→" : "←"}</span>
@@ -3011,6 +3109,9 @@ function commentaryKind(c: CommentaryItem): { label: string; icon: string; major
   if (/own goal/.test(t)) return { label: "Own goal", icon: "🥅", major: true };
   if (/penalty.*(miss|saved|wide|post|bar)|missed penalty/.test(t)) return { label: "Missed penalty", icon: "❌", major: true };
   if (/penalty/.test(t)) return { label: "Penalty", icon: "🎯", major: true };
+  if (/goal kick/.test(t)) return { label: "Goal kick", icon: "🧤", major: false };
+  if (/throw.?in/.test(t)) return { label: "Throw-in", icon: "🙌", major: false };
+  if (/free kick/.test(t)) return { label: "Free kick", icon: "🎯", major: false };
   if (/goal/.test(t)) return { label: "Goal", icon: "⚽", major: true };
   if (/red card|sent off/.test(t)) return { label: "Red card", icon: "🟥", major: true };
   if (/yellow card/.test(t)) return { label: "Yellow card", icon: "🟨", major: true };
@@ -3018,7 +3119,8 @@ function commentaryKind(c: CommentaryItem): { label: string; icon: string; major
   if (/offside/.test(t)) return { label: "Offside", icon: "🚩", major: false };
   if (/corner/.test(t)) return { label: "Corner", icon: "⛳", major: false };
   if (/blocked/.test(t)) return { label: "Shot blocked", icon: "🧱", major: false };
-  if (/shot|attempt|header|saved|chance/.test(t)) return { label: "Chance", icon: "🎯", major: false };
+  if (/saved|save/.test(t)) return { label: "Save", icon: "🧤", major: false };
+  if (/shot|attempt|header|chance/.test(t)) return { label: "Chance", icon: "🎯", major: false };
   if (/foul|free kick/.test(t)) return { label: "Foul", icon: "✋", major: false };
   if (/kickoff|first half begins|second half begins/.test(t)) return { label: "Kickoff", icon: "▶️", major: false };
   if (/half time|halftime/.test(t)) return { label: "Half-time", icon: "⏱️", major: true };
@@ -3230,7 +3332,10 @@ function MatchView({
     return () => clearInterval(t);
   }, []);
 
+  const summaryBusyRef = useRef(false);
   const loadSummary = useCallback(async () => {
+    if (summaryBusyRef.current) return; // 5s live refresh never stacks
+    summaryBusyRef.current = true;
     try {
       const res = await fetch(
         `https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league}/summary?event=${encodeURIComponent(eventId)}`,
@@ -3278,6 +3383,8 @@ function MatchView({
       /* eslint-enable @typescript-eslint/no-explicit-any */
     } catch {
       /* summary is best-effort; preview still works from scoreboard data */
+    } finally {
+      summaryBusyRef.current = false;
     }
   }, [eventId, match]);
 
@@ -3396,12 +3503,14 @@ function MatchView({
   }, [match.id, seasonMatches.length]);
 
   // Lineups usually land about an hour before kickoff: refresh the summary
-  // every 60s, and every 20s inside 75 minutes of kickoff / while live.
+  // every 60s, every 20s inside 75 minutes of kickoff, and every 5s while
+  // live so commentary events reach the 2D pitch almost as they happen.
+  const liveNow = match.state === "in" || liveScore?.state === "in";
   useEffect(() => {
-    const near = Math.abs(kickoffMs - Date.now()) < 75 * 60_000 || match.state === "in";
-    const t = setInterval(() => void loadSummary(), match.state === "in" ? 10_000 : near ? 20_000 : 60_000);
+    const near = Math.abs(kickoffMs - Date.now()) < 75 * 60_000 || liveNow;
+    const t = setInterval(() => void loadSummary(), liveNow ? 5_000 : near ? 20_000 : 60_000);
     return () => clearInterval(t);
-  }, [loadSummary, kickoffMs, match.state]);
+  }, [loadSummary, kickoffMs, liveNow]);
 
   const homeForm = lastFive(seasonMatches, match.home.name, match.date);
   const awayForm = lastFive(seasonMatches, match.away.name, match.date);
@@ -4401,9 +4510,10 @@ function MatchView({
           const recentText = recent.map((c) => `${c.type ?? ""} ${c.text}`).join(" ").toLowerCase();
           const phaseTeamName = latest ? teamOf(latest) || (possession && possession.awayNum > possession.homeNum ? match.away.name : match.home.name) : match.home.name;
           const phaseIsHome = normTeam(phaseTeamName) === normTeam(match.home.name);
-          const feedX = latest?.x !== undefined ? ((period ?? 1) >= 2 ? 100 - latest.x : latest.x) : undefined;
-          const finalThird = feedX !== undefined ? (phaseIsHome ? feedX > 72 : feedX < 28) : false;
-          const attackingThird = feedX !== undefined ? (phaseIsHome ? feedX > 55 : feedX < 45) : false;
+          const feedX = latest?.x !== undefined ? ((latest.period ?? period ?? 1) >= 2 ? 100 - latest.x : latest.x) : undefined;
+          const phaseDir = (phaseIsHome ? 1 : -1) * ((period ?? 1) >= 2 ? -1 : 1);
+          const finalThird = feedX !== undefined ? (phaseDir > 0 ? feedX > 72 : feedX < 28) : false;
+          const attackingThird = feedX !== undefined ? (phaseDir > 0 ? feedX > 55 : feedX < 45) : false;
           const phase = state !== "in" ? null
             : /shot|attempt|header|saved|blocked|corner|penalty|goal|chance/.test(recentText) || finalThird
               ? { label: "Dangerous Attack", icon: "🔥" }
@@ -4421,6 +4531,7 @@ function MatchView({
               phase={phase} phaseIsHome={phaseIsHome} phaseTeamName={phaseTeamName}
               eventLabel={kind?.label} eventIcon={kind?.icon} eventMinute={latest?.minute}
               eventPlayer={latest ? playerOf(latest) : ""} eventIsHome={isHomeEvent}
+              events={commentary.slice(0, 6).reverse().map((c) => { const k = commentaryKind(c); const tm = teamOf(c); return { label: k.label, icon: k.icon, minute: c.minute, player: playerOf(c), isHome: tm ? normTeam(tm) === normTeam(match.home.name) : true, x: c.x, y: c.y, period: c.period, seq: c.seq }; })}
               kickoffLabel={`${fmtTime(match.date)} WAT`}
             />
           </section>
