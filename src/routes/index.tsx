@@ -139,6 +139,7 @@ type Article = {
   headline: string;
   description: string;
   image?: string;
+  imageFallbacks?: string[];
   published: string;
   url: string;
   source?: string;
@@ -203,8 +204,32 @@ function mergeSeedNews(articles: Article[], leagueName?: string): Article[] {
   const seeds = leagueName
     ? SEED_NEWS.filter((a) => a.category === "FOOTGOAL" || a.category === leagueName)
     : SEED_NEWS;
+  /* Seeded FOOTGOAL stories have no photo of their own, and putting them
+     first made the featured slot a huge green placeholder. Real ESPN
+     stories (with real photos) lead now; each seed borrows the photo of
+     the closest-matching ESPN story so its picture shows too. */
+  const usedImages = new Set<string>();
+  const words = (t: string) =>
+    new Set(t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3));
+  const enriched = seeds.map((seed) => {
+    const seedWords = words(`${seed.headline} ${seed.description}`);
+    let best: Article | undefined;
+    let bestScore = -1;
+    for (const a of articles) {
+      if (!a.image || usedImages.has(a.image)) continue;
+      let score = 0;
+      for (const w of words(`${a.headline} ${a.description}`)) if (seedWords.has(w)) score += 1;
+      if (score > bestScore) { bestScore = score; best = a; }
+    }
+    if (best?.image) usedImages.add(best.image);
+    return best?.image
+      ? { ...seed, image: best.image, imageFallbacks: best.imageFallbacks }
+      : seed;
+  });
   const seen = new Set<string>();
-  return [...seeds, ...articles].filter((a) => {
+  const lead = articles.slice(0, 3);
+  const rest = articles.slice(3);
+  return [...lead, ...enriched, ...rest].filter((a) => {
     const key = a.headline.toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
@@ -416,7 +441,7 @@ function espnSized(url: string): string {
   }
   return url;
 }
-function bestNewsImage(a: any): string | undefined {
+function rankedNewsImages(a: any): string[] {
   const pool: any[] = [
     ...(Array.isArray(a?.images) ? a.images : []),
     ...(a?.image ? [a.image] : []),
@@ -443,7 +468,18 @@ function bestNewsImage(a: any): string | undefined {
     })
     .filter((x): x is { url: string; score: number } => Boolean(x))
     .sort((x, y) => y.score - x.score);
-  return candidates[0] ? espnSized(candidates[0].url) : undefined;
+  const out: string[] = [];
+  for (const c of candidates) {
+    const sized = espnSized(c.url);
+    if (!out.includes(sized)) out.push(sized);
+    // Original photo URL as a fallback if the CDN combiner ever fails.
+    if (!out.includes(c.url)) out.push(c.url);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+function bestNewsImage(a: any): string | undefined {
+  return rankedNewsImages(a)[0];
 }
 function parseNews(data: any): Article[] {
   const articles: any[] = data?.articles ?? data?.news ?? [];
@@ -452,22 +488,23 @@ function parseNews(data: any): Article[] {
       id: String(a.id ?? a.links?.web?.href ?? i),
       headline: String(a.headline ?? a.title ?? ""),
       description: String(a.description ?? ""),
-      image: bestNewsImage(a),
+      image: rankedNewsImages(a)[0],
+      imageFallbacks: rankedNewsImages(a).slice(1),
       published: String(a.published ?? a.lastModified ?? ""),
       url: String(a.links?.web?.href ?? a.link ?? ""),
     }))
     .filter((a) => a.headline);
 }
 async function fetchNews(code?: LeagueCode): Promise<Article[]> {
-  const urls = code
-    ? [
-        `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/news`,
-        "https://site.api.espn.com/apis/site/v2/sports/soccer/news",
-      ]
-    : [
-        "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/news",
-        "https://site.api.espn.com/apis/site/v2/sports/soccer/news",
-      ];
+  /* ?limit=50 matters: ESPN's default news response is only ~6 stories,
+     and the general soccer/news endpoint now 404s. League endpoints
+     return 50 stories, essentially all with real header photos. */
+  const codes = code
+    ? [...new Set([code, "eng.1" as LeagueCode])]
+    : (["eng.1", "uefa.champions", "nga.1"] as LeagueCode[]);
+  const urls = codes.map(
+    (c) => `https://site.api.espn.com/apis/site/v2/sports/soccer/${c}/news?limit=50`,
+  );
   const results = await Promise.allSettled(
     urls.map(async (u) => {
       const r = await fetch(u);
@@ -1085,51 +1122,29 @@ function NewsImage({
   className: string;
   variant?: "featured" | "card" | "thumb";
 }) {
-  const [src, setSrc] = useState(article.image);
-  const [failed, setFailed] = useState(false);
+  /* Fallback chain: sized CDN photo -> original photo -> the article's
+     other ESPN photos. Only if every real photo fails do we render
+     nothing (no green placeholder box). */
+  const chain = [article.image, ...(article.imageFallbacks ?? [])].filter(
+    (u): u is string => Boolean(u),
+  );
+  const chainKey = chain.join("|");
+  const [idx, setIdx] = useState(0);
   useEffect(() => {
-    setSrc(article.image);
-    setFailed(false);
-  }, [article.image]);
-  if (src && !failed) {
-    return (
-      <img
-        src={src}
-        alt=""
-        className={`${className} block bg-zinc-100 object-cover object-center`}
-        loading={variant === "featured" ? "eager" : "lazy"}
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onError={() => {
-          // If ESPN's sized combiner URL fails, retry the original photo
-          // once before giving up to the FOOTGOAL placeholder.
-          try {
-            const parsed = new URL(src);
-            const original = parsed.searchParams.get("img");
-            if (parsed.hostname.endsWith("espncdn.com") && original?.startsWith("/")) {
-              setSrc(`https://a.espncdn.com${original}`);
-              return;
-            }
-          } catch {
-            /* fall through to placeholder */
-          }
-          setFailed(true);
-        }}
-      />
-    );
-  }
+    setIdx(0);
+  }, [chainKey]);
+  const src = chain[idx];
+  if (!src) return null;
   return (
-    <span
-      className={`${className} flex items-center justify-center bg-gradient-to-br from-[#0a3d2a] via-emerald-700 to-emerald-500 text-white`}
-      aria-hidden="true"
-    >
-      <span className="text-center">
-        <span className={`block ${variant === "thumb" ? "text-2xl" : "text-4xl"}`}>⚽</span>
-        {variant !== "thumb" ? (
-          <span className="mt-1 block text-xs font-extrabold tracking-widest">FOOTGOAL</span>
-        ) : null}
-      </span>
-    </span>
+    <img
+      src={src}
+      alt=""
+      className={`${className} block bg-zinc-100 object-cover object-center`}
+      loading={variant === "featured" ? "eager" : "lazy"}
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setIdx((i) => i + 1)}
+    />
   );
 }
 function NewsList({
@@ -1148,7 +1163,10 @@ function NewsList({
       </p>
     );
   }
-  const [first, ...rest] = articles;
+  /* Featured slot must be a story with a real picture — never a huge
+     placeholder. Imageless stories still list below as text. */
+  const first = featured || grid ? articles.find((a) => a.image) : undefined;
+  const rest = first ? articles.filter((a) => a !== first) : articles;
   const shown = featured || grid ? rest.slice(0, 11) : articles.slice(0, 12);
   const card = (a: Article) => (
     <a
@@ -1175,7 +1193,7 @@ function NewsList({
   );
   return (
     <div>
-      {featured || grid ? (
+      {(featured || grid) && first ? (
         <a
           href={first.url || undefined}
           target={first.url ? "_blank" : undefined}
