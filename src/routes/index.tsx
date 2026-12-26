@@ -67,7 +67,7 @@ type Row = {
   home: { p: string; w: string; d: string; l: string; gf: string; ga: string } | null;
   away: { p: string; w: string; d: string; l: string; gf: string; ga: string } | null;
 };
-type Scorer = { name: string; team: string; goals: string; headshot?: string };
+type Scorer = { name: string; team: string; goals: string; headshot?: string; ref?: string };
 type Article = {
   id: string;
   headline: string;
@@ -209,24 +209,42 @@ function parseStandings(data: any): Row[] {
   });
 }
 function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
-  const cats: any[] = data?.categories ?? data?.leaders ?? [];
-  const pick = (re: RegExp): Scorer[] => {
-    const cat = cats.find((c) => re.test(String(c?.name ?? c?.displayName ?? "")));
-    const leaders: any[] = cat?.leaders ?? [];
+  const cats: any[] = Array.isArray(data?.categories)
+    ? data.categories
+    : Array.isArray(data?.leaders)
+      ? data.leaders
+      : Array.isArray(data)
+        ? data
+        : [];
+  const pick = (re: RegExp, exclude?: RegExp): Scorer[] => {
+    const cat = cats.find((c) => {
+      const label = String(c?.name ?? c?.displayName ?? c?.abbreviation ?? "");
+      return re.test(label) && !(exclude && exclude.test(label));
+    });
+    const leaders: any[] = cat?.leaders ?? cat?.entries ?? cat?.athletes ?? [];
     return leaders
-      .slice(0, 10)
-      .map((l) => ({
-        name: l.athlete?.displayName ?? l.athlete?.shortName ?? "",
-        team: l.athlete?.team?.displayName ?? l.team?.displayName ?? "",
-        goals: String(l.displayValue ?? l.value ?? ""),
-        headshot: l.athlete?.headshot?.href,
-      }))
-      .filter((x) => x.name);
+      .map((l) => {
+        const athlete = l.athlete ?? l.player ?? {};
+        const value =
+          l.displayValue ?? l.value ?? l.statistics?.[0]?.displayValue ?? l.stats?.[0]?.displayValue ?? "";
+        return {
+          name: String(athlete.displayName ?? athlete.shortName ?? l.displayName ?? l.name ?? ""),
+          team: String(
+            athlete.team?.displayName ?? l.team?.displayName ?? l.team?.name ?? "",
+          ),
+          goals: String(value).replace(/[^0-9.]/g, "") || String(value),
+          headshot: athlete.headshot?.href ?? athlete.headshot,
+          ref: typeof athlete.$ref === "string" ? athlete.$ref : undefined,
+        };
+      })
+      .filter((x) => x.name || x.ref)
+      .sort((a, b) => Number(b.goals || 0) - Number(a.goals || 0))
+      .slice(0, 10);
   };
-  return { goals: pick(/goal/i), assists: pick(/assist/i) };
-}
-function parseScorers(data: any): Scorer[] {
-  return parseLeaders(data).goals.slice(0, 5);
+  return {
+    goals: pick(/goal/i, /against|conceded|difference/i),
+    assists: pick(/assist/i),
+  };
 }
 function parseNews(data: any): Article[] {
   const articles: any[] = data?.articles ?? data?.news ?? [];
@@ -271,6 +289,285 @@ async function fetchNews(code?: LeagueCode): Promise<Article[]> {
     }
   }
   return out.sort((a, b) => b.published.localeCompare(a.published));
+}
+
+/* --- Form (last 5) computed by FOOTGOAL ---
+   ESPN standings carries no usable form field, so we derive W/D/L from
+   completed scoreboard results ourselves. */
+function normTeam(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\b(football club|fc|afc|cf|sc)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+function formFromMatches(matches: Match[]): Record<string, string> {
+  const perTeam = new Map<string, { date: string; result: string }[]>();
+  const push = (name: string, date: string, result: string) => {
+    const key = normTeam(name);
+    if (!key) return;
+    const list = perTeam.get(key) ?? [];
+    list.push({ date, result });
+    perTeam.set(key, list);
+  };
+  for (const m of matches) {
+    if (m.state !== "post") continue;
+    const hs = Number(m.home.score);
+    const as = Number(m.away.score);
+    if (!Number.isFinite(hs) || !Number.isFinite(as)) continue;
+    push(m.home.name, m.date, hs > as ? "W" : hs < as ? "L" : "D");
+    push(m.away.name, m.date, as > hs ? "W" : as < hs ? "L" : "D");
+  }
+  const out: Record<string, string> = {};
+  for (const [key, list] of perTeam) {
+    out[key] = list
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-5)
+      .map((x) => x.result)
+      .join("");
+  }
+  return out;
+}
+async function fetchScoreboardRange(code: LeagueCode, from: Date, to: Date): Promise<Match[]> {
+  const res = await fetch(
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(from)}-${ymd(to)}&limit=1000`,
+  );
+  if (!res.ok) throw new Error(String(res.status));
+  return parseMatches(await res.json(), code);
+}
+async function fetchLeagueForm(code: LeagueCode): Promise<Record<string, string>> {
+  const today = new Date();
+  let matches: Match[] = [];
+  try {
+    // Primary: one ~45-day range request.
+    matches = await fetchScoreboardRange(code, addDays(today, -45), today);
+  } catch {
+    matches = [];
+  }
+  if (!matches.some((m) => m.state === "post")) {
+    // Fallback: weekly ranges over the same window, tolerating failures.
+    const weeks = await Promise.allSettled(
+      Array.from({ length: 7 }, (_, i) =>
+        fetchScoreboardRange(code, addDays(today, -45 + i * 7), addDays(today, Math.min(0, -39 + i * 7))),
+      ),
+    );
+    matches = weeks.flatMap((w) => (w.status === "fulfilled" ? w.value : []));
+  }
+  let form = formFromMatches(matches);
+  // Sparse leagues (e.g. Champions League) may need a longer look-back
+  // before most teams reach 5 results; extend once, defensively.
+  const lengths = Object.values(form).map((f) => f.length);
+  const typical = lengths.length
+    ? lengths.sort((a, b) => a - b)[Math.floor(lengths.length / 2)]
+    : 0;
+  if (typical > 0 && typical < 5) {
+    try {
+      const older = await fetchScoreboardRange(code, addDays(today, -135), addDays(today, -46));
+      if (older.length > 0) form = formFromMatches([...older, ...matches]);
+    } catch {
+      /* keep 45-day form */
+    }
+  }
+  return form;
+}
+const FORM_CACHE = new Map<LeagueCode, Record<string, string>>();
+
+/* Fixtures: 30-day range first, then day-by-day, then recent results so
+   the tab is never blank (off-season leagues show results instead). */
+async function fetchLeagueFixtures(
+  code: LeagueCode,
+): Promise<{ matches: Match[]; mode: "upcoming" | "recent" }> {
+  const today = new Date();
+  const dedupe = (list: Match[]) => [...new Map(list.map((m) => [m.id, m])).values()];
+  let upcoming: Match[] = [];
+  try {
+    const range = await fetchScoreboardRange(code, today, addDays(today, 30));
+    upcoming = dedupe(range.filter((m) => m.state !== "post")).sort((a, b) =>
+      a.date.localeCompare(b.date),
+    );
+  } catch {
+    upcoming = [];
+  }
+  if (upcoming.length === 0) {
+    const days = await Promise.allSettled(
+      Array.from({ length: 14 }, (_, i) => {
+        const d = addDays(today, i);
+        return fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(d)}&limit=1000`,
+        ).then(async (r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          return parseMatches(await r.json(), code);
+        });
+      }),
+    );
+    upcoming = dedupe(
+      days.flatMap((d) => (d.status === "fulfilled" ? d.value : [])).filter((m) => m.state !== "post"),
+    ).sort((a, b) => a.date.localeCompare(b.date));
+  }
+  if (upcoming.length > 0) return { matches: upcoming, mode: "upcoming" };
+  let recent: Match[] = [];
+  try {
+    const range = await fetchScoreboardRange(code, addDays(today, -30), today);
+    recent = dedupe(range.filter((m) => m.state === "post"));
+  } catch {
+    recent = [];
+  }
+  if (recent.length === 0) {
+    const days = await Promise.allSettled(
+      Array.from({ length: 7 }, (_, i) => {
+        const d = addDays(today, -i);
+        return fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(d)}&limit=1000`,
+        ).then(async (r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          return parseMatches(await r.json(), code);
+        });
+      }),
+    );
+    recent = dedupe(
+      days.flatMap((d) => (d.status === "fulfilled" ? d.value : [])).filter((m) => m.state === "post"),
+    );
+  }
+  recent.sort((a, b) => b.date.localeCompare(a.date));
+  return { matches: recent.slice(0, 40), mode: "recent" };
+}
+
+/* Player stats: several ESPN leader endpoints, then FOOTGOAL-computed
+   scorers/assists aggregated from this season's match details, so the
+   Top scorer / Assists / Goals+Assists cards are never blank. */
+type LeagueLeaders = { goals: Scorer[]; assists: Scorer[]; note: string };
+const LEADERS_CACHE = new Map<LeagueCode, LeagueLeaders>();
+
+async function resolveAthleteRefs(rows: Scorer[]): Promise<Scorer[]> {
+  return Promise.all(
+    rows.map(async (r) => {
+      if (r.name || !r.ref) return r;
+      try {
+        const res = await fetch(r.ref.replace(/^http:/, "https:"));
+        if (!res.ok) return r;
+        const a: any = await res.json();
+        return {
+          ...r,
+          name: String(a.displayName ?? a.shortName ?? a.fullName ?? ""),
+          headshot: r.headshot ?? a.headshot?.href,
+        };
+      } catch {
+        return r;
+      }
+    }),
+  ).then((list) => list.filter((r) => r.name));
+}
+
+async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; assists: Scorer[] }> {
+  const today = new Date();
+  const seasonStart = new Date(today.getMonth() >= 6 ? today.getFullYear() : today.getFullYear() - 1, 7, 1);
+  const chunks: { from: Date; to: Date }[] = [];
+  for (let from = seasonStart; from <= today; from = addDays(from, 31)) {
+    chunks.push({ from, to: addDays(from, 30) > today ? today : addDays(from, 30) });
+  }
+  const results = await Promise.allSettled(
+    chunks.map(async ({ from, to }) => {
+      const res = await fetch(
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${ymd(from)}-${ymd(to)}&limit=1000`,
+      );
+      if (!res.ok) throw new Error(String(res.status));
+      const data: any = await res.json();
+      return (data?.events ?? []) as any[];
+    }),
+  );
+  const goalMap = new Map<string, Scorer & { total: number }>();
+  const assistMap = new Map<string, Scorer & { total: number }>();
+  const seenEvents = new Set<string>();
+  const bump = (map: Map<string, Scorer & { total: number }>, name: string, team: string) => {
+    if (!name) return;
+    const key = `${name.toLowerCase()}|${team.toLowerCase()}`;
+    const cur = map.get(key) ?? { name, team, goals: "0", total: 0 };
+    cur.total += 1;
+    cur.goals = String(cur.total);
+    map.set(key, cur);
+  };
+  for (const r of results) {
+    if (r.status !== "fulfilled") continue;
+    for (const e of r.value) {
+      const eventId = String(e.id ?? "");
+      if (eventId && seenEvents.has(eventId)) continue;
+      if (eventId) seenEvents.add(eventId);
+      const comp = e.competitions?.[0] ?? {};
+      const cs: any[] = comp.competitors ?? [];
+      const teamName = (id: any) =>
+        String(cs.find((c) => String(c.team?.id) === String(id))?.team?.displayName ?? "");
+      for (const d of comp.details ?? []) {
+        if (!d.scoringPlay || d.ownGoal) continue;
+        const athletes: any[] = d.athletesInvolved ?? [];
+        const scorer = athletes[0];
+        const team = teamName(d.team?.id);
+        bump(goalMap, String(scorer?.displayName ?? scorer?.shortName ?? ""), team);
+        const assist =
+          d.assist ?? d.assistedBy ?? (athletes.length > 1 ? athletes[1] : undefined);
+        if (assist) {
+          bump(assistMap, String(assist.displayName ?? assist.shortName ?? ""), team);
+        }
+      }
+    }
+  }
+  const top = (map: Map<string, Scorer & { total: number }>): Scorer[] =>
+    [...map.values()]
+      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+      .slice(0, 10)
+      .map((x) => ({ name: x.name, team: x.team, goals: x.goals }));
+  return { goals: top(goalMap), assists: top(assistMap) };
+}
+
+async function fetchLeagueLeaders(code: LeagueCode): Promise<LeagueLeaders> {
+  const cached = LEADERS_CACHE.get(code);
+  if (cached) return cached;
+  const year = new Date().getFullYear();
+  const urls = [
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/leaders`,
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/leaders?season=${year}`,
+    `https://core.api.espn.com/v2/sports/soccer/leagues/${code}/seasons/${year}/types/1/leaders?lang=en&region=us`,
+    `https://core.api.espn.com/v2/sports/soccer/leagues/${code}/seasons/${year - 1}/types/1/leaders?lang=en&region=us`,
+    `https://site.api.espn.com/apis/v2/sports/soccer/${code}/leaders`,
+  ];
+  let goals: Scorer[] = [];
+  let assists: Scorer[] = [];
+  for (const url of urls) {
+    if (goals.length > 0 && assists.length > 0) break;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const parsed = parseLeaders(await res.json());
+      if (goals.length === 0 && parsed.goals.length > 0) goals = await resolveAthleteRefs(parsed.goals);
+      if (assists.length === 0 && parsed.assists.length > 0) assists = await resolveAthleteRefs(parsed.assists);
+    } catch {
+      /* try next endpoint */
+    }
+  }
+  let note = "";
+  if (goals.length === 0 || assists.length === 0) {
+    try {
+      const computed = await computedLeaders(code);
+      if (goals.length === 0 && computed.goals.length > 0) {
+        goals = computed.goals;
+        note = "Top scorers computed by FOOTGOAL from this season's match results.";
+      }
+      if (assists.length === 0 && computed.assists.length > 0) {
+        assists = computed.assists;
+        note = note || "Assists computed by FOOTGOAL from this season's match details.";
+      }
+    } catch {
+      /* keep endpoint data */
+    }
+  }
+  if (assists.length === 0 && goals.length > 0) {
+    note =
+      (note ? `${note} ` : "") +
+      "Assists are not in the data feed, so Goals + Assists counts goals only for now.";
+  }
+  const out: LeagueLeaders = { goals, assists, note };
+  if (goals.length > 0) LEADERS_CACHE.set(code, out);
+  return out;
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
@@ -411,7 +708,7 @@ function MatchRow({
   );
 }
 
-function StandingsTable({ rows, mini = false, full = false }: { rows: Row[]; mini?: boolean; full?: boolean }) {
+function StandingsTable({ rows, mini = false, full = false, formLoading = false }: { rows: Row[]; mini?: boolean; full?: boolean; formLoading?: boolean }) {
   const shown = mini ? rows.slice(0, 10) : rows;
   if (rows.length === 0) {
     return <p className="px-4 py-6 text-center text-sm text-zinc-400">Table loading or not available.</p>;
@@ -427,10 +724,10 @@ function StandingsTable({ rows, mini = false, full = false }: { rows: Row[]; min
             {!mini ? <th className="px-1.5 py-2 text-center font-semibold">W</th> : null}
             {!mini ? <th className="px-1.5 py-2 text-center font-semibold">D</th> : null}
             {!mini ? <th className="px-1.5 py-2 text-center font-semibold">L</th> : null}
-            {full ? <th className="px-1.5 py-2 text-center font-semibold">+/-</th> : null}
+            {full ? <th className="hidden px-1.5 py-2 text-center font-semibold sm:table-cell">+/-</th> : null}
             <th className="px-1.5 py-2 text-center font-semibold">GD</th>
             <th className="px-3 py-2 text-center font-semibold">PTS</th>
-            {full ? <th className="hidden px-2 py-2 font-semibold md:table-cell">Form</th> : null}
+            {full ? <th className="px-2 py-2 font-semibold">Form</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -455,15 +752,15 @@ function StandingsTable({ rows, mini = false, full = false }: { rows: Row[]; min
               {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.d}</td> : null}
               {!mini ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.l}</td> : null}
               {full ? (
-                <td className="whitespace-nowrap px-1.5 py-1.5 text-center tabular-nums">
+                <td className="hidden whitespace-nowrap px-1.5 py-1.5 text-center tabular-nums sm:table-cell">
                   {r.gf}-{r.ga}
                 </td>
               ) : null}
               <td className="px-1.5 py-1.5 text-center tabular-nums">{r.gd}</td>
               <td className="px-3 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</td>
               {full ? (
-                <td className="hidden px-2 py-1.5 md:table-cell">
-                  <FormBadges form={r.form} />
+                <td className="whitespace-nowrap px-2 py-1.5">
+                  <FormBadges form={r.form} loading={formLoading} />
                 </td>
               ) : null}
             </tr>
@@ -474,10 +771,19 @@ function StandingsTable({ rows, mini = false, full = false }: { rows: Row[]; min
   );
 }
 
-function FormBadges({ form }: { form: string }) {
+function FormBadges({ form, loading = false }: { form: string; loading?: boolean }) {
+  if (!form && loading) {
+    return (
+      <span className="inline-flex gap-1" aria-label="Form loading" title="Form loading…">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <span key={i} className="h-5 w-5 animate-pulse rounded bg-zinc-200" />
+        ))}
+      </span>
+    );
+  }
   if (!form) return <span className="text-zinc-300">-</span>;
   return (
-    <span className="inline-flex gap-1">
+    <span className="inline-flex gap-1" title={`Last ${form.length}: ${form.split("").join(" ")} (oldest first)`}>
       {form.split("").map((r, i) => (
         <span
           key={i}
@@ -534,12 +840,14 @@ function NewsList({ articles, featured = false }: { articles: Article[]; feature
   );
 }
 
-function LeaderCard({ title, rows, unit }: { title: string; rows: Scorer[]; unit: string }) {
+function LeaderCard({ title, rows, unit, note, loading = false }: { title: string; rows: Scorer[]; unit: string; note?: string; loading?: boolean }) {
   return (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
       <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{title}</p>
       {rows.length === 0 ? (
-        <p className="px-4 py-6 text-center text-sm text-zinc-400">Not available from the data feed yet.</p>
+        <p className="px-4 py-6 text-center text-sm text-zinc-400">
+          {loading ? "⚽ Loading player stats…" : "No player stats in the feed for this league yet."}
+        </p>
       ) : (
         rows.slice(0, 5).map((s, i) => (
           <div key={`${s.name}-${i}`} className="flex items-center gap-3 border-b border-zinc-50 px-4 py-2 text-sm last:border-b-0">
@@ -557,6 +865,7 @@ function LeaderCard({ title, rows, unit }: { title: string; rows: Scorer[]; unit
           </div>
         ))
       )}
+      {note ? <p className="border-t border-zinc-100 px-4 py-2.5 text-xs text-zinc-400">{note}</p> : null}
     </section>
   );
 }
@@ -622,11 +931,18 @@ function LeagueView({
   const [season, setSeason] = useState(2026);
   const [seasonMsg, setSeasonMsg] = useState("");
   const [fixtures, setFixtures] = useState<Match[]>([]);
-  const [leaders, setLeaders] = useState<{ goals: Scorer[]; assists: Scorer[] }>({ goals: [], assists: [] });
+  const [fixturesMode, setFixturesMode] = useState<"upcoming" | "recent">("upcoming");
+  const [fixturesLoading, setFixturesLoading] = useState(true);
+  const [leaders, setLeaders] = useState<LeagueLeaders>(
+    () => LEADERS_CACHE.get(code) ?? { goals: [], assists: [], note: "" },
+  );
+  const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(code));
   const [news, setNews] = useState<Article[]>([]);
   const [split, setSplit] = useState<"all" | "home" | "away">("all");
   const [following, setFollowing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [formMap, setFormMap] = useState<Record<string, string>>(() => FORM_CACHE.get(code) ?? {});
+  const [formLoading, setFormLoading] = useState(!FORM_CACHE.has(code));
 
   useEffect(() => {
     try {
@@ -654,24 +970,12 @@ function LeagueView({
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    const today = new Date();
-    const range = `${ymd(today)}-${ymd(addDays(today, 14))}`;
     Promise.allSettled([
       fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${code}/standings`).then((r) => r.json()),
-      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${range}`).then((r) => r.json()),
-      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/leaders`).then((r) => r.json()),
       fetchNews(code),
-    ]).then(([st, fx, ld, nw]) => {
+    ]).then(([st, nw]) => {
       if (!alive) return;
       if (st.status === "fulfilled") setRows(parseStandings(st.value));
-      if (fx.status === "fulfilled") {
-        setFixtures(
-          parseMatches(fx.value, code)
-            .filter((m) => m.state !== "post")
-            .sort((a, b) => a.date.localeCompare(b.date)),
-        );
-      }
-      if (ld.status === "fulfilled") setLeaders(parseLeaders(ld.value));
       if (nw.status === "fulfilled") setNews(nw.value);
       setLoading(false);
     });
@@ -679,6 +983,74 @@ function LeagueView({
       alive = false;
     };
   }, [code]);
+
+  useEffect(() => {
+    const cached = FORM_CACHE.get(code);
+    if (cached) {
+      setFormMap(cached);
+      setFormLoading(false);
+      return;
+    }
+    let alive = true;
+    setFormLoading(true);
+    fetchLeagueForm(code)
+      .then((form) => {
+        FORM_CACHE.set(code, form);
+        if (!alive) return;
+        setFormMap(form);
+        setFormLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setFormMap({});
+        setFormLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [code]);
+
+  useEffect(() => {
+    let alive = true;
+    setFixturesLoading(true);
+    fetchLeagueFixtures(code)
+      .then(({ matches, mode }) => {
+        if (!alive) return;
+        setFixtures(matches);
+        setFixturesMode(mode);
+        setFixturesLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setFixtures([]);
+        setFixturesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [code]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!LEADERS_CACHE.has(code)) setLeadersLoading(true);
+    fetchLeagueLeaders(code)
+      .then((data) => {
+        if (!alive) return;
+        setLeaders(data);
+        setLeadersLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setLeadersLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [code]);
+
+  const rowsWithForm: Row[] = rows.map((r) =>
+    r.form ? r : { ...r, form: formMap[normTeam(r.name)] ?? "" },
+  );
 
   const pickSeason = async (year: number) => {
     setSeason(year);
@@ -704,8 +1076,8 @@ function LeagueView({
   const hasSplit = rows.some((r) => r.home && r.away);
   const splitRows: Row[] =
     split === "all"
-      ? rows
-      : rows
+      ? rowsWithForm
+      : rowsWithForm
           .map((r) => {
             const s = split === "home" ? r.home : r.away;
             if (!s) return r;
@@ -796,9 +1168,9 @@ function LeagueView({
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
             <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Table</p>
-              <StandingsTable rows={rows} full />
+              <StandingsTable rows={rowsWithForm} full formLoading={formLoading} />
             </section>
-            <LeaderCard title="👟 Top scorers" rows={leaders.goals} unit="Goals" />
+            <LeaderCard title="👟 Top scorers" rows={leaders.goals} unit="Goals" note={leaders.note || undefined} loading={leadersLoading} />
           </div>
         ) : tab === "table" ? (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -818,15 +1190,34 @@ function LeagueView({
                 ))}
               </div>
             ) : null}
-            <StandingsTable rows={splitRows} full />
+            <StandingsTable rows={splitRows} full formLoading={formLoading} />
           </section>
         ) : tab === "fixtures" ? (
-          fixtures.length === 0 ? (
+          fixturesLoading ? (
             <div className="rounded-2xl bg-white py-16 text-center text-zinc-400 shadow-sm">
-              No upcoming {league.name} fixtures in the next 14 days.
+              ⚽ Loading {league.name} fixtures…
+            </div>
+          ) : fixtures.length === 0 ? (
+            <div className="rounded-2xl bg-white px-4 py-16 text-center text-zinc-400 shadow-sm">
+              <p className="text-3xl">⚽</p>
+              <p className="mt-2 font-bold text-zinc-600">No {league.name} fixtures right now</p>
+              <p className="mt-1 text-sm">
+                No upcoming matches in the next 30 days and no recent results in the feed. Check back soon.
+              </p>
             </div>
           ) : (
             <div className="space-y-4">
+              <p
+                className={`rounded-2xl px-4 py-3 text-sm font-extrabold shadow-sm ${
+                  fixturesMode === "recent"
+                    ? "bg-amber-50 text-amber-800"
+                    : "bg-white text-zinc-800"
+                }`}
+              >
+                {fixturesMode === "recent"
+                  ? `No upcoming ${league.name} fixtures in the next 30 days — showing recent results`
+                  : `Upcoming ${league.name} fixtures · next 30 days`}
+              </p>
               {fixtureDays.map((d) => (
                 <section key={d} className="overflow-hidden rounded-2xl bg-white shadow-sm">
                   <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-2.5 text-sm font-extrabold text-zinc-700">{d}</p>
@@ -841,9 +1232,25 @@ function LeagueView({
           )
         ) : tab === "players" ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <LeaderCard title="Top scorer" rows={leaders.goals} unit="Goals" />
-            <LeaderCard title="Assists" rows={leaders.assists} unit="Assists" />
-            <LeaderCard title="Goals + Assists" rows={goalsPlusAssists} unit="Goal involvements" />
+            <LeaderCard title="Top scorer" rows={leaders.goals} unit="Goals" loading={leadersLoading} />
+            <LeaderCard
+              title="Assists"
+              rows={leaders.assists.length > 0 ? leaders.assists : leaders.goals}
+              unit={leaders.assists.length > 0 ? "Assists" : "Goals"}
+              note={
+                leaders.assists.length > 0
+                  ? undefined
+                  : "Assists not in the feed yet — showing top scorers meanwhile."
+              }
+              loading={leadersLoading}
+            />
+            <LeaderCard
+              title="Goals + Assists"
+              rows={goalsPlusAssists}
+              unit="Goal involvements"
+              note={leaders.note || undefined}
+              loading={leadersLoading}
+            />
           </div>
         ) : tab === "teams" ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -885,7 +1292,7 @@ function LeagueView({
               </select>
             </div>
             {seasonMsg ? <p className="px-4 py-6 text-center text-sm text-zinc-400">{seasonMsg}</p> : null}
-            <StandingsTable rows={seasonRows ?? rows} full />
+            <StandingsTable rows={seasonRows ?? rowsWithForm} full formLoading={!seasonRows && formLoading} />
           </section>
         ) : (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -1778,9 +2185,8 @@ function FootGoal() {
 
   useEffect(() => {
     void loadStandings("eng.1");
-    fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/leaders")
-      .then((r) => r.json())
-      .then((d) => setScorers(parseScorers(d)))
+    fetchLeagueLeaders("eng.1")
+      .then((d) => setScorers(d.goals.slice(0, 5)))
       .catch(() => setScorers([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
