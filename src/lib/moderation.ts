@@ -56,8 +56,34 @@ export function blockedNotice(kind: ModerationKind, category: string): string {
     : `Your message was not sent because ${reason}. Please rewrite it to keep Kindred friendly.`;
 }
 
+export type ModerationUnavailableReason =
+  | "missing_key"
+  | "invalid_key"
+  | "rate_limited"
+  | "timeout"
+  | "upstream_error"
+  | "invalid_response";
+
 export const PHOTO_CHECK_UNAVAILABLE =
   "We could not check your photo just now, so it was not added. Please try again in a moment.";
+
+const UNAVAILABLE_PHOTO_NOTICES: Record<ModerationUnavailableReason, string> = {
+  missing_key:
+    "Photo safety checking is not configured yet (missing GEMINI_API_KEY in Settings > Secrets), so this photo was not added.",
+  invalid_key:
+    "Photo safety checking could not authenticate (check GEMINI_API_KEY in Settings > Secrets), so this photo was not added.",
+  rate_limited:
+    "Photo safety checking reached its rate limit or quota, so this photo was not added. Please try again shortly.",
+  timeout:
+    "Photo safety checking timed out, so this photo was not added. Please try again with a smaller photo or in a moment.",
+  upstream_error: PHOTO_CHECK_UNAVAILABLE,
+  invalid_response:
+    "Photo safety checking returned an unexpected response, so this photo was not added. Please try again.",
+};
+
+export function photoCheckUnavailableNotice(reason?: ModerationUnavailableReason): string {
+  return reason ? UNAVAILABLE_PHOTO_NOTICES[reason] : PHOTO_CHECK_UNAVAILABLE;
+}
 
 export const SUSPENDED_NOTICE =
   "Your profile is suspended, so you cannot do this.";

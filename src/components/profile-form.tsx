@@ -51,19 +51,72 @@ const EMPTY: FormValues = {
   paused: false,
 };
 
-/** Shrinks a photo in the browser so uploads stay small and quick. */
+const MAX_BASE64_LENGTH = 2_600_000;
+
+async function decodeImage(
+  file: File,
+): Promise<{ width: number; height: number; source: CanvasImageSource; cleanup: () => void }> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    return {
+      width: bitmap.width,
+      height: bitmap.height,
+      source: bitmap,
+      cleanup: () => bitmap.close(),
+    };
+  } catch {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Your browser could not read that photo."));
+        el.src = objectUrl;
+      });
+      return {
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        source: img,
+        cleanup: () => URL.revokeObjectURL(objectUrl),
+      };
+    } catch (error) {
+      URL.revokeObjectURL(objectUrl);
+      throw error;
+    }
+  }
+}
+
+/** Shrinks a photo in the browser so uploads stay small, clean, and quick. */
 async function photoToBase64(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Your browser could not read that photo.");
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-  return dataUrl.slice(dataUrl.indexOf(",") + 1);
+  const decoded = await decodeImage(file);
+  try {
+    if (!decoded.width || !decoded.height) {
+      throw new Error("Your browser could not read that photo.");
+    }
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Your browser could not read that photo.");
+
+    const attempts = [
+      { maxDim: 1200, quality: 0.84 },
+      { maxDim: 960, quality: 0.72 },
+      { maxDim: 720, quality: 0.58 },
+    ];
+    for (const { maxDim, quality } of attempts) {
+      const scale = Math.min(1, maxDim / Math.max(decoded.width, decoded.height));
+      canvas.width = Math.max(1, Math.round(decoded.width * scale));
+      canvas.height = Math.max(1, Math.round(decoded.height * scale));
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+      if (base64.length <= MAX_BASE64_LENGTH) return base64;
+    }
+    throw new Error("That photo is too large. Please try a smaller image.");
+  } finally {
+    decoded.cleanup();
+  }
 }
 
 function eighteenYearsAgo(): string {

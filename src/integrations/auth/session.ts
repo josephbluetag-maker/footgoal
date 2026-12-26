@@ -6,8 +6,10 @@ import { createServerFn } from "@tanstack/react-start";
 // the page, and getSession holds the session token.
 const getClientSessionFn = createServerFn({ method: "GET" }).handler(async () => {
   const { getRequest, setResponseHeader } = await import("@tanstack/react-start/server");
-  const { lovable } = await import("@/integrations/lovable.server");
+  const { isAuthConfigured } = await import("@/integrations/auth/auth.server");
   setResponseHeader("Cache-Control", "private, no-store");
+  if (!isAuthConfigured()) return null;
+  const { lovable } = await import("@/integrations/lovable.server");
   const request = getRequest();
   return request ? lovable.auth.getClientSession({ request }) : null;
 });

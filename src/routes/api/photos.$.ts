@@ -11,7 +11,8 @@ export const Route = createFileRoute("/api/photos/$")({
         if (!PHOTO_PATH.test(path)) return new Response("Not found", { status: 404 });
 
         try {
-          if (!process.env["LOVABLE_AUTH_TENANT_ID"] || !process.env["LOVABLE_AUTH_CLIENT_ID"]) {
+          const { isAuthConfigured } = await import("@/integrations/auth/auth.server");
+          if (!isAuthConfigured()) {
             return new Response("Sign in to view photos", { status: 401 });
           }
 

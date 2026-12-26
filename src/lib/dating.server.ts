@@ -11,7 +11,7 @@ import {
   type ProfileInput,
   type PublicProfile,
 } from "./dating";
-import { blockedNotice, PHOTO_CHECK_UNAVAILABLE, SUSPENDED_NOTICE } from "./moderation";
+import { blockedNotice, photoCheckUnavailableNotice, SUSPENDED_NOTICE } from "./moderation";
 import { checkMessage, checkPhoto } from "./moderation.server";
 
 const BUCKET = "profile-photos";
@@ -129,7 +129,17 @@ export async function cleanPhotos(userId: string, keepPath: string | null): Prom
   if (stale.length > 0) await supabaseAdmin.storage.from(BUCKET).remove(stale);
 }
 
-export async function uploadPhoto(userId: string, base64: string): Promise<UploadPhotoResult> {
+export function stripBase64DataUrl(input: string): string {
+  const trimmed = input.trim();
+  const match = trimmed.match(/^data:[^;,]+;base64,(.*)$/is);
+  return (match?.[1] ?? trimmed).replace(/\s+/g, "");
+}
+
+export async function uploadPhoto(userId: string, rawBase64: string): Promise<UploadPhotoResult> {
+  const base64 = stripBase64DataUrl(rawBase64);
+  if (!base64 || base64.length < 100) {
+    throw new UserError("That file does not look like a photo. Try another one.");
+  }
   const bytes = Uint8Array.from(Buffer.from(base64, "base64"));
   const isJpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   if (!isJpeg) throw new UserError("That file does not look like a photo. Try another one.");
@@ -141,7 +151,18 @@ export async function uploadPhoto(userId: string, base64: string): Promise<Uploa
     await logModeration(userId, "photo", "blocked", check.category, "");
     return { ok: false, message: blockedNotice("photo", check.category) };
   }
-  if (check.status === "unavailable") return { ok: false, message: PHOTO_CHECK_UNAVAILABLE };
+  if (check.status === "unavailable") {
+    return { ok: false, message: photoCheckUnavailableNotice(check.reason) };
+  }
+
+  if (!process.env["SUPABASE_URL"] || !process.env["SUPABASE_SERVICE_ROLE_KEY"]) {
+    console.error("[dating] uploadPhoto unavailable: missing Supabase storage credentials");
+    return {
+      ok: false,
+      message:
+        "Photo storage is not configured in this environment, so your photo was not saved.",
+    };
+  }
 
   const path = `${userId}/${crypto.randomUUID()}.jpg`;
   const { error } = await supabaseAdmin.storage

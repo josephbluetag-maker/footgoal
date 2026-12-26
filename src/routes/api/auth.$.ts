@@ -6,7 +6,8 @@ async function handle(request: Request) {
     request.method === "GET" &&
     (pathname.endsWith("/session") || pathname.endsWith("/get-session"));
 
-  if (!process.env["LOVABLE_AUTH_TENANT_ID"] || !process.env["LOVABLE_AUTH_CLIENT_ID"]) {
+  const { isAuthConfigured } = await import("@/integrations/auth/auth.server");
+  if (!isAuthConfigured()) {
     if (isSessionCheck) {
       return Response.json(null, {
         status: 200,
