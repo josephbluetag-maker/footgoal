@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 const DESCRIPTION =
-  "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every minute.";
+  "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every few seconds.";
 
 /* Supabase: FOOTGOAL's own project (Google sign-in + tables live there).
    The repo .env VITE_SUPABASE_URL points at Lovable Cloud's project, so only
@@ -5082,6 +5082,19 @@ async function sbRefreshSession(session: AuthSession): Promise<AuthSession | nul
     return null;
   }
 }
+/* Return the saved session with a live access token, refreshing (and
+   re-saving) it first if it has expired. Admin stats and profile
+   recording use this so a page left open past the token's hour does
+   not silently fail with 401 and show an empty user list. */
+async function sbEnsureFreshSession(): Promise<AuthSession | null> {
+  const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+  if (!saved?.accessToken || !saved.user) return null;
+  if (saved.expiresAt > Math.floor(Date.now() / 1000) + 60) return saved;
+  const refreshed = await sbRefreshSession(saved);
+  if (!refreshed) return null;
+  try { window.localStorage.setItem(KEY_AUTH_SESSION, JSON.stringify(refreshed)); } catch { /* ignore */ }
+  return refreshed;
+}
 /* ---- Users & traffic (profiles / site_visits) ----
    Tables use the same shape as the other Supabase tables
    (id uuid, data jsonb, updated_at). A profile row's id is the
@@ -5115,14 +5128,22 @@ function sbAuthHeaders(accessToken?: string): Record<string, string> {
     "Content-Type": "application/json",
   };
 }
-async function sbRecordProfile(user: AuthUser, accessToken: string) {
-  if (!SUPABASE_ON || !user.id || !user.email || !accessToken) return;
+let profileRecordInFlight: Promise<boolean> | null = null;
+function sbRecordProfile(user: AuthUser, accessToken: string): Promise<boolean> {
+  // Dedupe concurrent calls (sign-in effect + admin stats backfill race).
+  if (profileRecordInFlight) return profileRecordInFlight;
+  profileRecordInFlight = sbRecordProfileOnce(user, accessToken).finally(() => {
+    profileRecordInFlight = null;
+  });
+  return profileRecordInFlight;
+}
+async function sbRecordProfileOnce(user: AuthUser, accessToken: string): Promise<boolean> {
+  if (!SUPABASE_ON || !user.id || !user.email || !accessToken) return false;
   const guard = `footgoal_profile_seen_${user.id}`;
   try {
-    if (window.sessionStorage.getItem(guard) === "1") return;
-    window.sessionStorage.setItem(guard, "1");
+    if (window.sessionStorage.getItem(guard) === "1") return true;
   } catch {
-    /* still try once */
+    /* still try */
   }
   const now = new Date().toISOString();
   let existing: Partial<UserProfile> = {};
@@ -5148,13 +5169,16 @@ async function sbRecordProfile(user: AuthUser, accessToken: string) {
     favouriteTeams: Array.isArray(existing.favouriteTeams) ? existing.favouriteTeams.slice(0, 2) : loadFavTeams(),
   };
   try {
-    await fetch(`${SUPABASE_URL}/rest/v1/profiles?on_conflict=id`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?on_conflict=id`, {
       method: "POST",
       headers: { ...sbAuthHeaders(accessToken), Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({ id: user.id, data: profile, updated_at: now }),
     });
+    if (!res.ok) return false; // guard stays unset, so a later visit retries
+    try { window.sessionStorage.setItem(guard, "1"); } catch { /* ignore */ }
+    return true;
   } catch {
-    /* tables not created yet — admin tab explains the one-time setup */
+    return false; /* tables not created yet — admin tab explains the setup */
   }
 }
 async function sbSyncFavouriteTeams(user: AuthUser, accessToken: string, favs: FavTeam[]) {
@@ -5200,12 +5224,11 @@ async function sbRecordVisit() {
   if (!SUPABASE_ON) return;
   try {
     if (window.sessionStorage.getItem("footgoal_visit_seen") === "1") return;
-    window.sessionStorage.setItem("footgoal_visit_seen", "1");
   } catch {
-    /* still try once */
+    /* still try */
   }
   try {
-    await fetch(`${SUPABASE_URL}/rest/v1/site_visits`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/site_visits`, {
       method: "POST",
       headers: { ...sbAuthHeaders(), Prefer: "return=minimal" },
       body: JSON.stringify({
@@ -5217,6 +5240,9 @@ async function sbRecordVisit() {
         },
       }),
     });
+    if (res.ok) {
+      try { window.sessionStorage.setItem("footgoal_visit_seen", "1"); } catch { /* ignore */ }
+    }
   } catch {
     /* tables not created yet */
   }
@@ -5245,7 +5271,7 @@ async function sbCount(table: string, accessToken: string, filter = ""): Promise
 async function sbLoadAdminStats(): Promise<AdminStats> {
   const empty: AdminStats = { profiles: [], visitsToday: 0, visitsTotal: 0, setupNeeded: true, message: "" };
   if (!SUPABASE_ON) return { ...empty, message: "Supabase is not connected on this deployment yet." };
-  const session = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
+  const session = await sbEnsureFreshSession();
   const token = session?.accessToken ?? "";
   if (!token || !isAdminEmail(session?.user?.email)) {
     return {
@@ -5255,6 +5281,10 @@ async function sbLoadAdminStats(): Promise<AdminStats> {
     };
   }
   try {
+    // Backfill: make sure the signed-in admin's own account row exists
+    // before reading the list (fresh sign-in opened the dashboard
+    // before the profile write landed, so the list looked empty).
+    if (session?.user) await sbRecordProfile(session.user, token);
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/profiles?select=id,data,updated_at&order=updated_at.desc&limit=1000`,
       { headers: sbAuthHeaders(token) },
@@ -5265,7 +5295,9 @@ async function sbLoadAdminStats(): Promise<AdminStats> {
         message:
           res.status === 404
             ? "One-time setup needed: the profiles / site_visits tables are not created in Supabase yet. Run the SQL in the box below, then press Refresh."
-            : `Could not load users (Supabase answered ${res.status}). If the tables were just created, press Refresh; otherwise run the SQL in the box below.`,
+            : res.status === 401 || res.status === 403
+              ? "Supabase refused the user list (sign-in expired or table permissions missing). Sign out, sign in again with the admin Gmail, then press Refresh. If it still fails, run the SQL in the box below once."
+              : `Could not load users (Supabase answered ${res.status}). If the tables were just created, press Refresh; otherwise run the SQL in the box below.`,
       };
     }
     const rows = (await res.json()) as { data?: Partial<UserProfile> }[];
@@ -5305,17 +5337,20 @@ create table if not exists public.site_visits (
 );
 alter table public.profiles enable row level security;
 alter table public.site_visits enable row level security;
+grant select, insert, update on public.profiles to authenticated;
+grant insert on public.site_visits to anon, authenticated;
+grant select on public.site_visits to authenticated;
 -- A signed-in user can create/update/read only their own profile;
 -- only the admin Gmail can read everybody.
 drop policy if exists "profiles own insert" on public.profiles;
 create policy "profiles own insert" on public.profiles
   for insert to authenticated
-  with check (lower(data->>'email') = lower(auth.jwt()->>'email'));
+  with check (id = auth.uid() and lower(data->>'email') = lower(auth.jwt()->>'email'));
 drop policy if exists "profiles own update" on public.profiles;
 create policy "profiles own update" on public.profiles
   for update to authenticated
-  using (lower(data->>'email') = lower(auth.jwt()->>'email'))
-  with check (lower(data->>'email') = lower(auth.jwt()->>'email'));
+  using (id = auth.uid())
+  with check (id = auth.uid() and lower(data->>'email') = lower(auth.jwt()->>'email'));
 drop policy if exists "profiles own or admin read" on public.profiles;
 create policy "profiles own or admin read" on public.profiles
   for select to authenticated
@@ -5423,7 +5458,10 @@ function AdminView({
       .finally(() => setStatsLoading(false));
   }, []);
   useEffect(() => {
-    if (authed || gmailAdmin) refreshStats();
+    if (!authed && !gmailAdmin) return;
+    refreshStats();
+    const t = window.setInterval(refreshStats, 30_000);
+    return () => window.clearInterval(t);
   }, [authed, gmailAdmin, refreshStats]);
 
   const storedHash = () => {
@@ -6688,10 +6726,11 @@ export function FootGoal() {
   // Accounts: record/update the signed-in user's profile once per session.
   useEffect(() => {
     if (!authUser?.id || !authUser.email) return;
-    const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
-    if (!saved?.accessToken || saved.user?.id !== authUser.id) return;
-    if (saved.expiresAt <= Math.floor(Date.now() / 1000)) return; // refresh flow re-runs this
-    void sbRecordProfile(authUser, saved.accessToken);
+    void (async () => {
+      const saved = await sbEnsureFreshSession();
+      if (!saved?.accessToken || saved.user?.id !== authUser.id) return;
+      await sbRecordProfile(authUser, saved.accessToken);
+    })();
   }, [authUser]);
 
   const signInWithGmail = useCallback(() => {
