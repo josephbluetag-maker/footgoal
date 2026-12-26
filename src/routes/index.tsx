@@ -2274,17 +2274,14 @@ function FootGoal() {
     } catch {
       /* ignore */
     }
+    // Admin is intentionally not linked anywhere on the homepage;
+    // it opens only via the direct /#admin URL.
     const checkHash = () => setShowAdmin(window.location.hash === "#admin");
     checkHash();
     window.addEventListener("hashchange", checkHash);
     return () => window.removeEventListener("hashchange", checkHash);
   }, []);
 
-  const openAdmin = useCallback(() => {
-    window.location.hash = "admin";
-    setShowAdmin(true);
-    window.scrollTo({ top: 0 });
-  }, []);
   const closeAdmin = useCallback(() => {
     setShowAdmin(false);
     try {
@@ -2651,9 +2648,6 @@ function FootGoal() {
             </button>
             <button type="button" onClick={() => { setLeaguePage(null); window.setTimeout(() => scrollTo("about"), 60); }} className="rounded-full px-3 py-1.5 hover:bg-white/10">
               About
-            </button>
-            <button type="button" onClick={openAdmin} className="rounded-full px-3 py-1.5 hover:bg-white/10">
-              Admin
             </button>
           </nav>
           <div className="ml-auto flex items-center gap-3">
@@ -3039,7 +3033,6 @@ function FootGoal() {
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
             <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("newsletter")}>Newsletter</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={openAdmin}>Admin</button>
           </nav>
         </div>
       </footer>
