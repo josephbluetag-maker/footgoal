@@ -1856,6 +1856,25 @@ function InfoPage({
                 josephbluetag@gmail.com
               </a>
             </p>
+            <h2 className={h}>Phone &amp; WhatsApp</h2>
+            <p className={para}>
+              <a
+                href="tel:+2348105787940"
+                className="font-extrabold text-emerald-700 hover:underline"
+              >
+                📞 +234 810 578 7940
+              </a>
+            </p>
+            <p className={para}>
+              <a
+                href="https://wa.me/2348105787940"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-full bg-[#25D366] px-5 py-2.5 font-extrabold text-white shadow-sm hover:brightness-95"
+              >
+                💬 Chat on WhatsApp
+              </a>
+            </p>
             <h2 className={h}>Corrections</h2>
             <p className={para}>
               Spotted a wrong score, scorer or transfer story? Email us with the match or story
@@ -4221,6 +4240,25 @@ export function FootGoal() {
             </p>
             <p className="mt-3">
               Live scores refresh every {settings.refreshSeconds} seconds — goal alerts enter sharp sharp ⚽
+            </p>
+            <p className="mt-3 font-semibold text-zinc-600">
+              Contact:{" "}
+              <a href="tel:+2348105787940" className="font-extrabold text-emerald-700 hover:underline">
+                📞 +234 810 578 7940
+              </a>{" "}
+              ·{" "}
+              <a
+                href="https://wa.me/2348105787940"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-extrabold text-emerald-700 hover:underline"
+              >
+                💬 WhatsApp
+              </a>{" "}
+              ·{" "}
+              <a href="mailto:josephbluetag@gmail.com" className="font-extrabold text-emerald-700 hover:underline">
+                josephbluetag@gmail.com
+              </a>
             </p>
           </div>
           <nav className="grid content-start gap-2 font-semibold text-zinc-700">
