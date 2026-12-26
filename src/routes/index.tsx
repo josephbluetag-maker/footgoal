@@ -4,6 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 const DESCRIPTION =
   "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every minute.";
 
+/* Supabase (optional): set VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY in
+   Cloudflare Pages env vars. Without them FOOTGOAL runs localStorage-only. */
+const SB_ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+const SUPABASE_URL = (SB_ENV.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
+const SUPABASE_ANON_KEY = SB_ENV.VITE_SUPABASE_ANON_KEY ?? "";
+const SUPABASE_ON = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
@@ -1174,6 +1181,13 @@ function LeagueView({
 
   useEffect(() => {
     setTransfers(loadTransfers());
+    let live = true;
+    void sbLoadTransfers().then((merged) => {
+      if (live) setTransfers(merged);
+    });
+    return () => {
+      live = false;
+    };
   }, [code]);
 
   useEffect(() => {
@@ -1529,12 +1543,12 @@ function LeagueView({
   );
 }
 
-/* ---------------- FOOTGOAL Admin (local, same-device) ----------------
-   Honest limits: FOOTGOAL has no server backend yet. Admin data below is
-   stored in this browser's localStorage only, on this device. It does not
-   sync to other devices or visitors until a real backend (e.g. Supabase)
-   is connected. The password gate is a simple on-device lock, not server
-   security. */
+/* ---------------- FOOTGOAL Admin ----------------
+   Admin data is stored in localStorage and, when VITE_SUPABASE_URL /
+   VITE_SUPABASE_ANON_KEY are set, synced to Supabase (custom_news,
+   transfers, site_settings) so visitors see it too. Without those env
+   vars, or if a Supabase write is rejected, localStorage is the fallback.
+   The password gate is a simple on-device lock, not server security. */
 const ADMIN_DEFAULT_HASH = "4a7e7c76"; // hash of default password "footgoal-admin"
 const KEY_CUSTOM_NEWS = "footgoal_custom_news";
 const KEY_ANNOUNCEMENT = "footgoal_announcement";
@@ -1590,6 +1604,82 @@ function loadSubscribers(): string[] {
     /* ignore */
   }
   return Array.isArray(list) ? list : [];
+}
+/* ---- Supabase REST sync (fetch only, no deps, graceful fallback) ----
+   Tables custom_news / transfers / site_settings / newsletter_subscribers
+   each: id uuid, data jsonb, updated_at. Collections + settings are kept
+   as one row { data: { items } } / { data: { announcement, settings } },
+   PATCHed when a row exists, POSTed when not. Every call is best-effort:
+   any failure (no env, RLS, offline) silently keeps localStorage data. */
+type SbRow = { id?: string; data?: unknown; updated_at?: string };
+async function sbRows(table: string): Promise<SbRow[]> {
+  if (!SUPABASE_ON) return [];
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/${table}?select=id,data,updated_at&order=updated_at.desc&limit=100`,
+      { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` } },
+    );
+    if (!res.ok) return [];
+    const rows = (await res.json()) as SbRow[];
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+async function sbWrite(table: string, method: "POST" | "PATCH", body: unknown, rowId?: string) {
+  if (!SUPABASE_ON) return;
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/${table}${rowId ? `?id=eq.${encodeURIComponent(rowId)}` : ""}`, {
+      method,
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    /* localStorage remains the fallback */
+  }
+}
+function sbCollection<T extends { id: string }>(rows: SbRow[]): T[] {
+  for (const row of rows) {
+    const items = (row.data as { items?: unknown } | null)?.items;
+    if (Array.isArray(items)) return items as T[]; // newest collection row wins
+  }
+  return rows
+    .map((r) => r.data as T)
+    .filter((d) => d && typeof d === "object" && typeof d.id === "string");
+}
+function mergeById<T extends { id: string }>(local: T[], remote: T[]): T[] {
+  const seen = new Set(local.map((x) => x.id));
+  return [...local, ...remote.filter((x) => x && x.id && !seen.has(x.id))];
+}
+async function sbSyncCollection<T extends { id: string }>(table: string, items: T[]) {
+  if (!SUPABASE_ON) return;
+  const rows = await sbRows(table);
+  const existing = rows.find((r) => Array.isArray((r.data as { items?: unknown } | null)?.items));
+  const body = { data: { items }, updated_at: new Date().toISOString() };
+  if (existing?.id) await sbWrite(table, "PATCH", body, existing.id);
+  else await sbWrite(table, "POST", body);
+}
+async function sbSyncSiteSettings(announcement: Announcement, settings: SiteSettings) {
+  if (!SUPABASE_ON) return;
+  const rows = await sbRows("site_settings");
+  const body = { data: { announcement, settings }, updated_at: new Date().toISOString() };
+  if (rows[0]?.id) await sbWrite("site_settings", "PATCH", body, rows[0].id);
+  else await sbWrite("site_settings", "POST", body);
+}
+function sbInsertNewsletter(email: string) {
+  void sbWrite("newsletter_subscribers", "POST", {
+    data: { email, createdAt: new Date().toISOString() },
+  });
+}
+async function sbLoadTransfers(): Promise<Transfer[]> {
+  const merged = mergeById(loadTransfers(), sbCollection<Transfer>(await sbRows("transfers")));
+  lsSet(KEY_TRANSFERS, merged);
+  return merged;
 }
 function downloadFile(name: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -1659,6 +1749,7 @@ function AdminView({
     }
     setSubscribers(loadSubscribers());
     setTransfers(loadTransfers());
+    void sbLoadTransfers().then(setTransfers);
   }, []);
 
   const storedHash = () => {
@@ -1699,13 +1790,13 @@ function AdminView({
     }
     if (editingId) {
       onCustomNews(customNews.map((n) => (n.id === editingId ? { ...n, ...form, title: form.title.trim() } : n)));
-      setNotice("News updated. It shows first in the homepage News column on this device.");
+      setNotice("News updated. It shows first in the homepage News column.");
     } else {
       onCustomNews([
         { id: `fg-${Date.now()}`, ...form, title: form.title.trim(), createdAt: new Date().toISOString() },
         ...customNews,
       ]);
-      setNotice("News published. It shows first in the homepage News column on this device.");
+      setNotice("News published. It shows first in the homepage News column.");
     }
     setForm({ title: "", image: "", excerpt: "", url: "", category: "FOOTGOAL" });
     setEditingId(null);
@@ -1714,6 +1805,7 @@ function AdminView({
   const saveTransfers = (list: Transfer[]) => {
     setTransfers(list);
     lsSet(KEY_TRANSFERS, list);
+    void sbSyncCollection("transfers", list);
   };
   const saveTransfer = () => {
     if (!tForm.player.trim() || (!tForm.from.trim() && !tForm.to.trim())) {
@@ -1729,10 +1821,10 @@ function AdminView({
     };
     if (editingTransferId) {
       saveTransfers(transfers.map((t) => (t.id === editingTransferId ? { ...t, ...clean } : t)));
-      setNotice("Transfer updated. It shows in the league Transfers tab on this device.");
+      setNotice("Transfer updated. It shows in the league Transfers tab.");
     } else {
       saveTransfers([{ id: `tr-${Date.now()}`, ...clean }, ...transfers]);
-      setNotice("Confirmed transfer added. It shows in the league Transfers tab on this device.");
+      setNotice("Confirmed transfer added. It shows in the league Transfers tab.");
     }
     setTForm({ player: "", from: "", to: "", fee: "", type: "Permanent", date: new Date().toISOString().slice(0, 10), league: tForm.league });
     setEditingTransferId(null);
@@ -2042,7 +2134,7 @@ function AdminView({
         ) : tab === "banner" ? (
           <div className={cardCls}>
             <p className="font-extrabold text-zinc-800">Announcement banner</p>
-            <p className="mt-1 text-xs text-zinc-400">Shows under the header on the homepage when switched on (this device).</p>
+            <p className="mt-1 text-xs text-zinc-400">Shows under the header on the homepage when switched on.</p>
             <textarea
               value={announcement.text}
               onChange={(e) => onAnnouncement({ ...announcement, text: e.target.value })}
@@ -2267,12 +2359,57 @@ export function FootGoal() {
   const soundRef = useRef(true);
   soundRef.current = soundOn;
 
+  const announcementRef = useRef<Announcement>(DEFAULT_ANNOUNCEMENT);
+  const settingsRef = useRef<SiteSettings>(DEFAULT_SETTINGS);
+  const settingsSyncTimer = useRef<number | undefined>(undefined);
+  const queueSettingsSync = useCallback(() => {
+    if (!SUPABASE_ON) return;
+    window.clearTimeout(settingsSyncTimer.current);
+    settingsSyncTimer.current = window.setTimeout(() => {
+      void sbSyncSiteSettings(announcementRef.current, settingsRef.current);
+    }, 800);
+  }, []);
+
   useEffect(() => {
     const cn = lsGet<CustomNews[]>(KEY_CUSTOM_NEWS, []);
-    if (Array.isArray(cn)) setCustomNews(cn);
-    setAnnouncement({ ...DEFAULT_ANNOUNCEMENT, ...lsGet(KEY_ANNOUNCEMENT, DEFAULT_ANNOUNCEMENT) });
+    const localNews = Array.isArray(cn) ? cn : [];
+    setCustomNews(localNews);
+    const localAnnouncement = {
+      ...DEFAULT_ANNOUNCEMENT,
+      ...lsGet(KEY_ANNOUNCEMENT, DEFAULT_ANNOUNCEMENT),
+    };
+    announcementRef.current = localAnnouncement;
+    setAnnouncement(localAnnouncement);
     const st = { ...DEFAULT_SETTINGS, ...lsGet(KEY_SETTINGS, DEFAULT_SETTINGS) };
+    settingsRef.current = st;
     setSettings(st);
+    if (SUPABASE_ON) {
+      void (async () => {
+        const mergedNews = mergeById(
+          localNews,
+          sbCollection<CustomNews>(await sbRows("custom_news")),
+        );
+        setCustomNews(mergedNews);
+        lsSet(KEY_CUSTOM_NEWS, mergedNews);
+        void sbLoadTransfers();
+        const rows = await sbRows("site_settings");
+        const remote = rows[0]?.data as
+          | { announcement?: Announcement; settings?: SiteSettings }
+          | undefined;
+        if (remote?.announcement) {
+          const a = { ...DEFAULT_ANNOUNCEMENT, ...remote.announcement };
+          announcementRef.current = a;
+          setAnnouncement(a);
+          lsSet(KEY_ANNOUNCEMENT, a);
+        }
+        if (remote?.settings) {
+          const s2 = { ...DEFAULT_SETTINGS, ...remote.settings };
+          settingsRef.current = s2;
+          setSettings(s2);
+          lsSet(KEY_SETTINGS, s2);
+        }
+      })();
+    }
     try {
       const snd = window.localStorage.getItem("footgoal-sound");
       if (snd === "off" || (snd === null && !st.soundDefault)) setSoundOn(false);
@@ -2309,21 +2446,29 @@ export function FootGoal() {
   const updateCustomNews = useCallback((n: CustomNews[]) => {
     setCustomNews(n);
     lsSet(KEY_CUSTOM_NEWS, n);
+    void sbSyncCollection("custom_news", n);
   }, []);
-  const updateAnnouncement = useCallback((a: Announcement) => {
-    setAnnouncement(a);
-    lsSet(KEY_ANNOUNCEMENT, a);
-  }, []);
+  const updateAnnouncement = useCallback(
+    (a: Announcement) => {
+      announcementRef.current = a;
+      setAnnouncement(a);
+      lsSet(KEY_ANNOUNCEMENT, a);
+      queueSettingsSync();
+    },
+    [queueSettingsSync],
+  );
   const updateSettings = useCallback((st: SiteSettings) => {
+    settingsRef.current = st;
     setSettings(st);
     lsSet(KEY_SETTINGS, st);
+    queueSettingsSync();
     setSoundOn(st.soundDefault);
     try {
       window.localStorage.setItem("footgoal-sound", st.soundDefault ? "on" : "off");
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [queueSettingsSync]);
 
   useEffect(() => {
     try {
@@ -3090,6 +3235,7 @@ export function FootGoal() {
                     const email = newsletterEmail.trim().toLowerCase();
                     const list = loadSubscribers();
                     if (email && !list.includes(email)) lsSet(KEY_SUBSCRIBERS, [email, ...list]);
+                    if (email) sbInsertNewsletter(email);
                     window.localStorage.setItem("footgoal-newsletter", email);
                   } catch {
                     /* ignore */
