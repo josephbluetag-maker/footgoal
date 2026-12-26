@@ -100,8 +100,8 @@ type Filter = "all" | "live" | "finished" | "upcoming" | "favorites" | "followin
 
 type Team = { id?: string; name: string; logo?: string; score?: string; winner?: boolean };
 type Goal = { minute: string; player: string; team: string };
-type Alert = { id: number; kind: "goal" | "red" | "yellow" | "ft" | "whistle" | "kickoff"; title: string; body: string };
-type NotifEvent = "goal" | "missedPenalty" | "halfTime" | "fullTime" | "yellowCard" | "redCard";
+type Alert = { id: number; kind: "goal" | "red" | "yellow" | "ft" | "whistle" | "kickoff" | "sub"; title: string; body: string };
+type NotifEvent = "goal" | "missedPenalty" | "halfTime" | "fullTime" | "yellowCard" | "redCard" | "substitution" | "kickoff";
 type Match = {
   id: string;
   eventId?: string;
@@ -2002,7 +2002,12 @@ const NOTIF_EVENTS: { key: NotifEvent; label: string; icon: string; def: number 
   { key: "fullTime", label: "Full-time whistle", icon: "🏁", def: 7 },
   { key: "yellowCard", label: "Yellow card", icon: "🟨", def: 2 },
   { key: "redCard", label: "Red card", icon: "🟥", def: 2 },
+  { key: "substitution", label: "Substitution", icon: "🔄", def: 7 },
+  { key: "kickoff", label: "Kickoff / 15 min", icon: "🎺", def: 7 },
 ];
+const DEFAULT_NOTIF_ENABLED: Record<NotifEvent, boolean> = Object.fromEntries(
+  NOTIF_EVENTS.map((e) => [e.key, true]),
+) as Record<NotifEvent, boolean>;
 const DEFAULT_NOTIF_SOUNDS: Record<NotifEvent, number> = Object.fromEntries(
   NOTIF_EVENTS.map((e) => [e.key, e.def]),
 ) as Record<NotifEvent, number>;
@@ -5778,6 +5783,7 @@ export function FootGoal() {
   const [soundOn, setSoundOn] = useState(true);
   const [visitorGoalSound, setVisitorGoalSound] = useState<number | null>(null);
   const [notifSounds, setNotifSounds] = useState<Record<NotifEvent, number>>(DEFAULT_NOTIF_SOUNDS);
+  const [notifEnabled, setNotifEnabled] = useState<Record<NotifEvent, boolean>>(DEFAULT_NOTIF_ENABLED);
   const [notifOpen, setNotifOpen] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [customNews, setCustomNews] = useState<CustomNews[]>([]);
@@ -6001,6 +6007,9 @@ export function FootGoal() {
   goalSoundRef.current = effectiveGoalSound;
   const notifSoundsRef = useRef<Record<NotifEvent, number>>(DEFAULT_NOTIF_SOUNDS);
   notifSoundsRef.current = notifSounds;
+  const notifEnabledRef = useRef<Record<NotifEvent, boolean>>(DEFAULT_NOTIF_ENABLED);
+  notifEnabledRef.current = notifEnabled;
+  const notifFiredRef = useRef<Set<string> | null>(null);
   const favoritesRef = useRef<string[]>([]);
   favoritesRef.current = favorites;
   const matchPageRef = useRef<Match | null>(null);
@@ -6099,6 +6108,12 @@ export function FootGoal() {
         if (!savedNotif.goal && GOAL_SOUNDS.some((x) => x.id === gs)) next.goal = gs;
         return next;
       });
+      const savedEnabled = JSON.parse(window.localStorage.getItem("footgoal-notification-enabled") ?? "{}") as Partial<Record<NotifEvent, boolean>>;
+      setNotifEnabled(() => {
+        const next = { ...DEFAULT_NOTIF_ENABLED };
+        for (const e of NOTIF_EVENTS) if (typeof savedEnabled[e.key] === "boolean") next[e.key] = savedEnabled[e.key] as boolean;
+        return next;
+      });
       const snd = window.localStorage.getItem("footgoal-sound");
       if (snd === "off" || (snd === null && !st.soundDefault)) setSoundOn(false);
     } catch {
@@ -6195,7 +6210,22 @@ export function FootGoal() {
   }, []);
 
   const pushAlert = useCallback(
-    (kind: Alert["kind"], title: string, body: string, matchId: string, whistleBlows = 0, event?: NotifEvent) => {
+    (kind: Alert["kind"], title: string, body: string, matchId: string, whistleBlows = 0, event?: NotifEvent, dedupeKey?: string) => {
+      // Per-event toggle: off means no banner, no phone notification, no sound.
+      if (event && notifEnabledRef.current[event] === false) return;
+      // Dedupe across refreshes/reloads: each real event fires once.
+      if (dedupeKey) {
+        if (!notifFiredRef.current) {
+          try {
+            notifFiredRef.current = new Set(JSON.parse(window.localStorage.getItem("footgoal-notif-fired") ?? "[]") as string[]);
+          } catch { notifFiredRef.current = new Set(); }
+        }
+        if (notifFiredRef.current.has(dedupeKey)) return;
+        notifFiredRef.current.add(dedupeKey);
+        try {
+          window.localStorage.setItem("footgoal-notif-fired", JSON.stringify([...notifFiredRef.current].slice(-300)));
+        } catch { /* ignore */ }
+      }
       const id = Date.now() + Math.random();
       setAlerts((prev) => [{ id, kind, title, body }, ...prev].slice(0, 4));
       window.setTimeout(() => setAlerts((prev) => prev.filter((a) => a.id !== id)), 12_000);
@@ -6205,9 +6235,31 @@ export function FootGoal() {
         12_000,
       );
       beep(whistleBlows, event);
+      // Phone drop-down notification via the service worker (required on
+      // Android Chrome / installed PWA; plain `new Notification` is blocked
+      // there). Falls back to the Notification constructor on desktop.
       try {
         if ("Notification" in window && Notification.permission === "granted") {
-          new Notification(`FOOTGOAL ${title}`, { body });
+          const opts: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+            body,
+            icon: "/favicon.svg",
+            badge: "/favicon.svg",
+            tag: dedupeKey ?? `footgoal-${matchId}-${kind}`,
+            renotify: true,
+            vibrate: [120, 60, 120],
+            data: { url: "/" },
+          };
+          const show = async () => {
+            if ("serviceWorker" in navigator) {
+              const reg = await navigator.serviceWorker.ready;
+              await reg.showNotification(`FOOTGOAL ${title}`, opts);
+            } else {
+              new Notification(`FOOTGOAL ${title}`, opts);
+            }
+          };
+          void show().catch(() => {
+            try { new Notification(`FOOTGOAL ${title}`, { body }); } catch { /* ignore */ }
+          });
         }
       } catch {
         /* ignore */
@@ -6231,7 +6283,9 @@ export function FootGoal() {
   const enableNotifications = async () => {
     interactedRef.current = true;
     try {
+      if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
       if ("Notification" in window) setNotifPerm(await Notification.requestPermission());
+      else setNotifPerm("unsupported");
     } catch {
       /* ignore */
     }
@@ -6359,18 +6413,27 @@ export function FootGoal() {
           const favHome = isFavTeamName(favTeamsRef.current, m.home.name);
           const favAway = isFavTeamName(favTeamsRef.current, m.away.name);
           const favMatch = favHome || favAway;
-          if (home + away > prev.home + prev.away) {
+          const followedTeams = followedList("footgoal-followed-teams");
+          const followedLeagues = followedList("footgoal-followed-leagues");
+          const watched =
+            favMatch ||
+            favoritesRef.current.includes(favKey(m)) ||
+            matchPageRef.current?.id === m.id ||
+            followedLeagues.includes(m.league) ||
+            followedTeams.includes(normTeam(m.home.name)) ||
+            followedTeams.includes(normTeam(m.away.name));
+          if (watched && home + away > prev.home + prev.away) {
             const last = m.goals[m.goals.length - 1];
             const scorerFav = last ? isFavTeamName(favTeamsRef.current, last.team) : false;
             if (favMatch && scorerFav) {
-              pushAlert("goal", "⭐⚽ GOOAL! YOUR TEAM SCORES!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal");
+              pushAlert("goal", "⭐⚽ GOOAL! YOUR TEAM SCORES!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
             } else if (favMatch) {
-              pushAlert("red", "⚽ Goal against your team", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal");
+              pushAlert("red", "⚽ Goal against your team", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
             } else {
-              pushAlert("goal", "⚽ GOAL!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal");
+              pushAlert("goal", "⚽ GOAL!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
             }
           }
-          if (m.yellowCards.length > prev.yellows) {
+          if (watched && m.yellowCards.length > prev.yellows) {
             const card = m.yellowCards[m.yellowCards.length - 1];
             const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
             pushAlert(
@@ -6380,9 +6443,10 @@ export function FootGoal() {
               m.id,
               0,
               "yellowCard",
+              `${m.id}|yellow|${m.yellowCards.length}`,
             );
           }
-          if (m.redCards.length > prev.reds) {
+          if (watched && m.redCards.length > prev.reds) {
             const card = m.redCards[m.redCards.length - 1];
             const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
             pushAlert(
@@ -6392,19 +6456,18 @@ export function FootGoal() {
               m.id,
               0,
               "redCard",
+              `${m.id}|red|${m.redCards.length}`,
             );
           }
-          const watched =
-            favoritesRef.current.includes(favKey(m)) || matchPageRef.current?.id === m.id || favMatch;
           if (watched && prev.state === "pre" && m.state === "in") {
-            pushAlert("whistle", favMatch ? "⭐🎺 KICKOFF! YOUR TEAM IS PLAYING" : "🎺 KICKOFF!", `${m.home.name} vs ${m.away.name} has started`, m.id, 1);
+            pushAlert("whistle", favMatch ? "⭐🎺 KICKOFF! YOUR TEAM IS PLAYING" : "🎺 KICKOFF!", `${m.home.name} vs ${m.away.name} has started`, m.id, 1, "kickoff", `${m.id}|kickoff`);
           }
           const isHT = (d: string, n: string) => /half ?time|^HT$/i.test(d) || /HALFTIME/i.test(n);
           if (watched && m.state === "in" && isHT(m.detail, m.statusName ?? "") && !isHT(prev.detail, prev.statusName)) {
-            pushAlert("whistle", "🎺 HALF-TIME", score, m.id, 0, "halfTime");
+            pushAlert("whistle", "🎺 HALF-TIME", score, m.id, 0, "halfTime", `${m.id}|ht`);
           }
-          if (prev.state === "in" && m.state === "post") {
-            pushAlert("ft", favMatch ? "⭐🏁 FULL TIME — YOUR TEAM" : "🏁 FULL TIME", score, m.id, 0, "fullTime");
+          if (watched && prev.state === "in" && m.state === "post") {
+            pushAlert("ft", favMatch ? "⭐🏁 FULL TIME — YOUR TEAM" : "🏁 FULL TIME", score, m.id, 0, "fullTime", `${m.id}|ft|${home}-${away}`);
           }
         }
       }
@@ -6507,7 +6570,7 @@ export function FootGoal() {
       } catch { /* ignore */ }
       const pool = [
         ...new Map(
-          [...followedMatches, ...allMatches.filter((m) => favorites.includes(favKey(m)) || isFavTeamName(favTeams, m.home.name) || isFavTeamName(favTeams, m.away.name))]
+          [...followedMatches, ...allMatches.filter((m) => favorites.includes(favKey(m)) || isFavTeamName(favTeams, m.home.name) || isFavTeamName(favTeams, m.away.name) || followedList("footgoal-followed-teams").includes(normTeam(m.home.name)) || followedList("footgoal-followed-teams").includes(normTeam(m.away.name)) || followedList("footgoal-followed-leagues").includes(m.league))]
             .map((m) => [`${favKey(m)}|${m.date}`, m]),
         ).values(),
       ];
@@ -6518,12 +6581,12 @@ export function FootGoal() {
         const warnKey = `${m.id}|${m.date}|15`;
         if (ko - nowMs > 0 && ko - nowMs <= 15 * 60_000 && !fired.includes(warnKey)) {
           fired.push(warnKey); changed = true;
-          pushAlert("kickoff", "⏰ KICKOFF IN 15 MINUTES", `${label} · ${fmtTime(m.date)} WAT`, m.id, 1);
+          pushAlert("kickoff", "⏰ KICKOFF IN 15 MINUTES", `${label} · ${fmtTime(m.date)} WAT`, m.id, 1, "kickoff", `${m.id}|15min`);
         }
         const koKey = `${m.id}|${m.date}|ko`;
         if (nowMs >= ko && nowMs < ko + 2 * 60_000 && m.state !== "post" && !fired.includes(koKey)) {
           fired.push(koKey); changed = true;
-          pushAlert("whistle", "🎺 KICKOFF!", `${label} has started`, m.id, 1);
+          pushAlert("whistle", "🎺 KICKOFF!", `${label} has started`, m.id, 1, "kickoff", `${m.id}|kickoff`);
         }
       }
       if (changed) {
@@ -6537,52 +6600,83 @@ export function FootGoal() {
     return () => clearInterval(t);
   }, [followedMatches, allMatches, favorites, favTeams, pushAlert]);
 
-  // Missed-penalty alerts for favourite teams: poll live favourite match
-  // summaries (key events + commentary) while the site is open. Existing
-  // events on first sight of a match are seeded silently so opening the
-  // site mid-match does not replay an old miss.
-  const penaltySeenRef = useRef<Set<string>>(new Set());
+  // Substitution + missed-penalty alerts for favourite / followed /
+  // starred matches: poll live watched match summaries (key events) while
+  // the site/app is open or in a background tab. Events already present on
+  // first sight of a match are seeded silently, and every event id is
+  // deduped in localStorage, so opening mid-match never replays old subs.
+  const summarySeenRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (favTeams.length === 0) return;
     let alive = true;
     const check = async () => {
-      const live = allMatches.filter((m) => m.state === "in" && (isFavTeamName(favTeams, m.home.name) || isFavTeamName(favTeams, m.away.name)));
+      const followedTeams = followedList("footgoal-followed-teams");
+      const followedLeagues = followedList("footgoal-followed-leagues");
+      const live = allMatches.filter((m) => m.state === "in" && (
+        isFavTeamName(favTeams, m.home.name) || isFavTeamName(favTeams, m.away.name) ||
+        favorites.includes(favKey(m)) || matchPageRef.current?.id === m.id ||
+        followedLeagues.includes(m.league) ||
+        followedTeams.includes(normTeam(m.home.name)) || followedTeams.includes(normTeam(m.away.name))
+      )).slice(0, 6);
       for (const m of live) {
         try {
           const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${encodeURIComponent(m.eventId ?? m.id)}`);
           if (!res.ok || !alive) continue;
           const data = await res.json();
           /* eslint-disable @typescript-eslint/no-explicit-any */
-          const texts: { minute: string; text: string; teamId: string }[] = [
-            ...((data?.keyEvents ?? []) as any[]).map((e: any) => ({ minute: String(e?.clock?.displayValue ?? ""), text: String(e?.text ?? e?.type?.text ?? ""), teamId: String(e?.team?.id ?? "") })),
-            ...((data?.commentary ?? []) as any[]).map((c: any) => ({ minute: String(c?.time?.displayValue ?? ""), text: String(c?.text ?? ""), teamId: "" })),
-            ...(((data?.header?.competitions?.[0]?.details ?? []) as any[]).map((d: any) => ({ minute: String(d?.clock?.displayValue ?? ""), text: String(d?.type?.text ?? ""), teamId: String(d?.team?.id ?? "") }))),
+          const events: any[] = [
+            ...((data?.keyEvents ?? []) as any[]),
+            ...(((data?.commentary ?? []) as any[]).map((c: any) => c?.play).filter(Boolean)),
           ];
           /* eslint-enable @typescript-eslint/no-explicit-any */
-          const favSide = isFavTeamName(favTeams, m.home.name) ? m.home : m.away;
-          const missed = texts.filter((t) => /penalty/i.test(t.text) && /(miss|saved|save|post|bar|off target|wide|over)/i.test(t.text)
-            && (t.teamId ? t.teamId === String(favSide.id ?? "") : isFavTeamName(favTeams, t.text) || t.text.toLowerCase().includes(favSide.name.toLowerCase().split(" ")[0])));
-          const firstSight = !penaltySeenRef.current.has(m.id);
-          penaltySeenRef.current.add(m.id);
-          let fired: string[] = [];
-          try { fired = JSON.parse(window.localStorage.getItem("footgoal-penalty-fired") ?? "[]") as string[]; } catch { /* ignore */ }
-          let changed = false;
-          for (const t of missed) {
-            const key = `${m.id}|${t.minute}|${t.text.slice(0, 80)}`;
-            if (fired.includes(key)) continue;
-            fired.push(key); changed = true;
-            if (!firstSight && alive) {
-              pushAlert("red", "⭐❌ PENALTY MISSED — YOUR TEAM!", `${m.home.name} ${m.home.score ?? 0} - ${m.away.score ?? 0} ${m.away.name}${t.minute ? ` · ${t.minute}` : ""} · ${t.text.slice(0, 110)}`, m.id, 0, "missedPenalty");
+          const firstSight = !summarySeenRef.current.has(m.id);
+          summarySeenRef.current.add(m.id);
+          const score = `${m.home.name} ${m.home.score ?? 0} - ${m.away.score ?? 0} ${m.away.name}`;
+          const seenIds = new Set<string>();
+          for (const e of events) {
+            const playId = String(e?.id ?? "");
+            if (!playId || seenIds.has(playId)) continue;
+            seenIds.add(playId);
+            const typeText = String(e?.type?.text ?? "");
+            const text = String(e?.text ?? "");
+            const minute = String(e?.clock?.displayValue ?? "");
+            const teamName = String(e?.team?.displayName ?? "");
+            const favTeam = teamName ? isFavTeamName(favTeams, teamName) : false;
+            if (/^substitution$/i.test(typeText)) {
+              if (!firstSight && alive) {
+                pushAlert("sub", favTeam ? "⭐🔄 SUBSTITUTION — YOUR TEAM" : "🔄 SUBSTITUTION", `${score}${minute ? ` · ${minute}` : ""} · ${text}`, m.id, 0, "substitution", `${m.id}|sub|${playId}`);
+              } else {
+                // Seed silently: mark fired without showing anything.
+                try {
+                  const fired = JSON.parse(window.localStorage.getItem("footgoal-notif-fired") ?? "[]") as string[];
+                  if (!fired.includes(`${m.id}|sub|${playId}`)) {
+                    fired.push(`${m.id}|sub|${playId}`);
+                    window.localStorage.setItem("footgoal-notif-fired", JSON.stringify(fired.slice(-300)));
+                    notifFiredRef.current?.add(`${m.id}|sub|${playId}`);
+                  }
+                } catch { /* ignore */ }
+              }
+            } else if (/penalty/i.test(`${typeText} ${text}`) && /(miss|saved|save|post|bar|off target|wide|over)/i.test(text) && !/scored|goal!/i.test(text)) {
+              if (!firstSight && alive) {
+                pushAlert("red", favTeam ? "⭐❌ PENALTY MISSED — YOUR TEAM!" : "❌ PENALTY MISSED!", `${score}${minute ? ` · ${minute}` : ""} · ${text.slice(0, 110)}`, m.id, 0, "missedPenalty", `${m.id}|penmiss|${playId}`);
+              } else {
+                try {
+                  const fired = JSON.parse(window.localStorage.getItem("footgoal-notif-fired") ?? "[]") as string[];
+                  if (!fired.includes(`${m.id}|penmiss|${playId}`)) {
+                    fired.push(`${m.id}|penmiss|${playId}`);
+                    window.localStorage.setItem("footgoal-notif-fired", JSON.stringify(fired.slice(-300)));
+                    notifFiredRef.current?.add(`${m.id}|penmiss|${playId}`);
+                  }
+                } catch { /* ignore */ }
+              }
             }
           }
-          if (changed) { try { window.localStorage.setItem("footgoal-penalty-fired", JSON.stringify(fired.slice(-100))); } catch { /* ignore */ } }
         } catch { /* feed hiccup — next poll retries */ }
       }
     };
     void check();
-    const t = setInterval(() => void check(), 30_000);
+    const t = setInterval(() => void check(), 20_000);
     return () => { alive = false; clearInterval(t); };
-  }, [allMatches, favTeams, pushAlert]);
+  }, [allMatches, favTeams, favorites, pushAlert]);
 
   const liveCount = allMatches.filter((m) => m.state === "in").length;
   const isFollowingMatch = (m: Match) => {
@@ -6798,7 +6892,22 @@ export function FootGoal() {
                       </button>
                       {NOTIF_EVENTS.map((ev) => (
                         <label key={ev.key} className="flex items-center gap-2 text-xs font-bold text-zinc-800">
-                          <span className="w-32 shrink-0">{ev.icon} {ev.label}</span>
+                          <input
+                            type="checkbox"
+                            checked={notifEnabled[ev.key]}
+                            aria-label={`${ev.label} notifications on or off`}
+                            onChange={(e) => {
+                              const on = e.target.checked;
+                              setNotifEnabled((prev) => {
+                                const next = { ...prev, [ev.key]: on };
+                                try { window.localStorage.setItem("footgoal-notification-enabled", JSON.stringify(next)); } catch { /* ignore */ }
+                                return next;
+                              });
+                              if (on) void enableNotifications();
+                            }}
+                            className="h-4 w-4 shrink-0 accent-emerald-600"
+                          />
+                          <span className="w-28 shrink-0">{ev.icon} {ev.label}</span>
                           <select
                             value={notifSounds[ev.key]}
                             aria-label={`${ev.label} notification sound`}
@@ -6825,7 +6934,14 @@ export function FootGoal() {
                           </select>
                         </label>
                       ))}
-                      <p className="text-[11px] font-semibold text-zinc-500">Pick a sound for each event. Alerts play while FOOTGOAL is open.</p>
+                      <p className="text-[11px] font-semibold text-zinc-500">
+                        {notifPerm === "granted"
+                          ? "✅ Phone notifications on — they drop on your phone for favourite, followed and starred matches."
+                          : notifPerm === "denied"
+                            ? "⚠️ Notifications are blocked in your browser settings — allow FOOTGOAL notifications there to get phone alerts."
+                            : "Tap Notifications above and allow, so alerts drop on your phone."}{" "}
+                        Tick each event on/off and pick its sound. Alerts work while FOOTGOAL is open or in a background tab / installed app; if you fully close it, alerts pause until you open it again.
+                      </p>
                     </div>
                   ) : null}
                 </div>
@@ -6932,6 +7048,8 @@ export function FootGoal() {
                     ? "bg-red-600"
                     : a.kind === "yellow"
                       ? "bg-amber-500 text-zinc-900"
+                    : a.kind === "sub"
+                      ? "bg-sky-700"
                     : a.kind === "kickoff"
                       ? "bg-amber-500"
                       : a.kind === "whistle"

@@ -1,7 +1,7 @@
 /* FOOTGOAL service worker — simple app-shell cache.
    Live scores always come from the network; only same-origin static
    assets and the app shell are cached so the installed app opens fast. */
-const CACHE = "footgoal-v1";
+const CACHE = "footgoal-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -57,6 +57,23 @@ self.addEventListener("fetch", (event) => {
         })
         .catch(() => cached);
       return cached || network;
+    }),
+  );
+});
+
+/* Phone notifications (goal, cards, subs, whistles...) are shown by the
+   page via registration.showNotification while FOOTGOAL is open or in a
+   background tab. Tapping one focuses/opens the app. True server push
+   (alerts while fully closed) needs a backend push service later. */
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ("focus" in client) return client.focus();
+      }
+      return self.clients.openWindow(url);
     }),
   );
 });
