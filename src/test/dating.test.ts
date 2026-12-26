@@ -133,13 +133,20 @@ describe("content rule: photos and messages that break the guidelines are stoppe
 
   it("fails closed with missing_key when GEMINI_API_KEY is unset", async () => {
     const previous = process.env["GEMINI_API_KEY"];
+    const previousGoogle = process.env["GOOGLE_API_KEY"];
+    const previousGenerative = process.env["GOOGLE_GENERATIVE_AI_API_KEY"];
     delete process.env["GEMINI_API_KEY"];
+    delete process.env["GOOGLE_API_KEY"];
+    delete process.env["GOOGLE_GENERATIVE_AI_API_KEY"];
     try {
       const { checkPhoto } = await import("@/lib/moderation.server");
       const result = await checkPhoto("AAAA");
       expect(result).toEqual({ status: "unavailable", reason: "missing_key" });
     } finally {
       if (previous !== undefined) process.env["GEMINI_API_KEY"] = previous;
+      if (previousGoogle !== undefined) process.env["GOOGLE_API_KEY"] = previousGoogle;
+      if (previousGenerative !== undefined)
+        process.env["GOOGLE_GENERATIVE_AI_API_KEY"] = previousGenerative;
     }
   });
 });

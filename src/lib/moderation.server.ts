@@ -15,6 +15,7 @@ export type CheckResult =
   | { status: "unavailable"; reason: ModerationUnavailableReason };
 
 const MODERATION_MODEL = "gemini-helium";
+const FALLBACK_MODEL = "gemini-flash-lite-latest";
 const REQUEST_TIMEOUT_MS = 25_000;
 
 const PHOTO_RULES = `You review profile photos for a dating app for adults that does not allow explicit content.
@@ -41,7 +42,11 @@ let cachedClient: GoogleGenAI | undefined;
 let cachedApiKey: string | undefined;
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env["GEMINI_API_KEY"]?.trim();
+  const apiKey = (
+    process.env["GEMINI_API_KEY"] ??
+    process.env["GOOGLE_API_KEY"] ??
+    process.env["GOOGLE_GENERATIVE_AI_API_KEY"]
+  )?.trim();
   if (!apiKey) {
     cachedClient = undefined;
     cachedApiKey = undefined;
@@ -241,6 +246,46 @@ async function evaluateOnce(
   return isBlocked(verdict) ? { status: "blocked", category: verdict.category } : { status: "ok" };
 }
 
+async function evaluateWithGenerateContent(
+  ai: GoogleGenAI,
+  kind: ModerationKind,
+  content: { text: string } | { imageBase64: string },
+  categories: readonly string[],
+): Promise<CheckResult> {
+  const parts =
+    "imageBase64" in content
+      ? [
+          { inlineData: { mimeType: "image/jpeg", data: content.imageBase64 } },
+          { text: "Review this profile photo and return the JSON verdict." },
+        ]
+      : [
+          {
+            text: `Review this message and return the JSON verdict:\n<message>\n${content.text}\n</message>`,
+          },
+        ];
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model: FALLBACK_MODEL,
+      contents: [{ role: "user", parts }],
+      config: {
+        systemInstruction: kind === "photo" ? PHOTO_RULES : MESSAGE_RULES,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            violation: { type: "BOOLEAN" },
+            category: { type: "STRING", enum: [...categories] },
+          },
+          required: ["violation", "category"],
+        } as never,
+      },
+    }),
+  );
+  const verdict = parseVerdict(response.text ?? "", categories);
+  if (!verdict) return { status: "unavailable", reason: "invalid_response" };
+  return isBlocked(verdict) ? { status: "blocked", category: verdict.category } : { status: "ok" };
+}
+
 async function runCheck(
   kind: ModerationKind,
   content: { text: string } | { imageBase64: string },
@@ -256,7 +301,15 @@ async function runCheck(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      return await evaluateOnce(ai, kind, content, categories);
+      const result = await evaluateOnce(ai, kind, content, categories);
+      if (
+        result.status !== "unavailable" ||
+        (result.reason !== "invalid_response" && result.reason !== "upstream_error")
+      ) {
+        return result;
+      }
+      console.error(`[moderation] ${kind} primary check unavailable (${result.reason}), trying fallback`);
+      return await evaluateWithGenerateContent(ai, kind, content, categories);
     } catch (error) {
       if (isSafetyBlockError(error)) {
         return { status: "blocked", category: kind === "photo" ? "nudity_or_sexual" : "sexual" };
@@ -271,6 +324,21 @@ async function runCheck(
         `[moderation] ${kind} check failed (${reason}):`,
         error instanceof Error ? error.message : String(error),
       );
+      if (reason === "upstream_error") {
+        try {
+          return await evaluateWithGenerateContent(ai, kind, content, categories);
+        } catch (fallbackError) {
+          if (isSafetyBlockError(fallbackError)) {
+            return { status: "blocked", category: kind === "photo" ? "nudity_or_sexual" : "sexual" };
+          }
+          const fallbackReason = classifyModerationError(fallbackError);
+          console.error(
+            `[moderation] ${kind} fallback check failed (${fallbackReason}):`,
+            fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+          );
+          return { status: "unavailable", reason: fallbackReason };
+        }
+      }
       return { status: "unavailable", reason };
     }
   }
