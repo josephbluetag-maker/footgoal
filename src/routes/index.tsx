@@ -5623,7 +5623,8 @@ function AdminView({
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-extrabold text-zinc-900 sm:text-3xl">⚙️ FOOTGOAL Admin Dashboard</h1>
-          <p className="text-sm text-zinc-500">Powered by JOETECH SOLUTIONS</p>
+          <p className="mt-1 inline-flex rounded-full bg-[#0a3d2a] px-3 py-1 text-xs font-extrabold tracking-wide text-white">ADMIN • {ADMIN_EMAIL}</p>
+          <p className="mt-1 text-sm text-zinc-500">Powered by JOETECH SOLUTIONS</p>
         </div>
         <button type="button" onClick={onClose} className="rounded-full bg-white px-4 py-2 text-sm font-bold text-emerald-800 shadow-sm hover:bg-emerald-50">
           View site
@@ -5740,7 +5741,10 @@ function AdminView({
                       </span>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-extrabold text-zinc-900">{u.name || "FOOTGOAL fan"}</p>
+                      <p className="flex items-center gap-2 truncate text-sm font-extrabold text-zinc-900">
+                        <span className="truncate">{u.name || "FOOTGOAL fan"}</span>
+                        {isAdminEmail(u.email) ? <span className="shrink-0 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-emerald-950">ADMIN</span> : null}
+                      </p>
                       <p className="truncate text-xs text-zinc-500">{u.email}</p>
                       <p className="text-xs text-zinc-400">
                         Joined {u.firstSeen ? new Date(u.firstSeen).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos" }) : "—"}
