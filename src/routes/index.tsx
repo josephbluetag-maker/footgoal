@@ -2571,7 +2571,6 @@ function FavouritePicker({ favs, onToggle }: { favs: FavTeam[]; onToggle: (t: Fa
         })}
         {list.length === 0 ? <span className="text-xs text-zinc-400">Searching teams…</span> : null}
       </div>
-      <p className="mt-1.5 text-[11px] font-semibold text-zinc-400">{favs.length}/2 chosen · alerts work while FOOTGOAL is open, sound respects your 🔊/🔇 setting.</p>
     </div>
   );
 }
