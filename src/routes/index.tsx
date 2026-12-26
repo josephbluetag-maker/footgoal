@@ -7,13 +7,17 @@ const DESCRIPTION =
 /* Supabase: FOOTGOAL's own project (Google sign-in + tables live there).
    The repo .env VITE_SUPABASE_URL points at Lovable Cloud's project, so only
    trust the env URL when it is this project; otherwise use the fallback.
-   The publishable anon key comes from VITE_SUPABASE_ANON_KEY (set in
-   Cloudflare Pages; Lovable needs the same env var for sign-in there). */
+   Lovable rejects VITE_-prefixed secrets ("define in .env instead"), so the
+   publishable anon key lives in .env as VITE_SUPABASE_ANON_KEY and, as a
+   safety net if Lovable rewrites .env, as the fallback below. This is the
+   public browser (publishable) key, safe to ship: row-level security and
+   table grants decide what it can do. Never put the secret/service key here. */
 const SB_ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 const SUPABASE_FALLBACK_URL = "https://jjwzefxkdggatxugxlkn.supabase.co";
+const SUPABASE_FALLBACK_ANON_KEY = "sb_publishable_wwDjvrweswZbD4AE2pk9GQ_B-dtmOmh";
 const SB_ENV_URL = (SB_ENV.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
 const SUPABASE_URL = SB_ENV_URL.includes("jjwzefxkdggatxugxlkn") ? SB_ENV_URL : SUPABASE_FALLBACK_URL;
-const SUPABASE_ANON_KEY = SB_ENV.VITE_SUPABASE_ANON_KEY ?? "";
+const SUPABASE_ANON_KEY = SB_ENV.VITE_SUPABASE_ANON_KEY || SUPABASE_FALLBACK_ANON_KEY;
 const SUPABASE_ON = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
 export const Route = createFileRoute("/")({
