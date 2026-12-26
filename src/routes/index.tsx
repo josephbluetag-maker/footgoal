@@ -1921,7 +1921,7 @@ type Announcement = { text: string; on: boolean; color: string };
 type SiteSettings = {
   refreshSeconds: number;
   soundDefault: boolean;
-  goalSound: number; // admin default: 1 Crowd Cheer, 2 Whistle+Horn, 3 Stadium Roar
+  goalSound: number; // admin default goal sound id, see GOAL_SOUNDS
   disabledLeagues: string[];
   adminPasswordHash?: string; // synced via Supabase site_settings
   // Monetization (synced via Supabase site_settings, set in Admin > Settings)
@@ -1946,6 +1946,11 @@ const GOAL_SOUNDS = [
   { id: 1, name: "Crowd Cheer", icon: "🎉" },
   { id: 2, name: "Whistle+Horn", icon: "📯" },
   { id: 3, name: "Stadium Roar", icon: "🏟️" },
+  { id: 4, name: "Crowd Shouting GOOAL", icon: "📢" },
+  { id: 5, name: "Drums + Chant", icon: "🥁" },
+  { id: 6, name: "Trumpet Fanfare", icon: "🎺" },
+  { id: 7, name: "Referee Whistle", icon: "🏁" },
+  { id: 8, name: "Vuvuzela", icon: "📣" },
 ];
 
 /* ---------------- Monetization: ad slots + info pages ----------------
@@ -3320,9 +3325,14 @@ function MatchView({
 
 
 /* Proper GOAL celebration sounds, all synthesized with WebAudio (no files):
-   1 Crowd Cheer  - filtered crowd-noise swell + claps
-   2 Whistle+Horn - referee whistle blasts, then a rising stadium horn
-   3 Stadium Roar - deep roaring crowd + horn chord */
+   1 Crowd Cheer        - filtered crowd-noise swell + claps
+   2 Whistle+Horn       - referee whistle blasts, then a rising stadium horn
+   3 Stadium Roar       - deep roaring crowd + horn chord
+   4 Crowd Shouting     - many detuned "GOOOAL" voices over a crowd swell
+   5 Drums + Chant      - stadium drums with rhythmic chant voices
+   6 Trumpet Fanfare    - bright trumpet notes over cheering
+   7 Referee Whistle    - three whistle blows + crowd
+   8 Vuvuzela           - long buzzing vuvuzela chorus + crowd */
 function playGoalSound(ctx: AudioContext, variant: number) {
   const t = ctx.currentTime;
   const master = ctx.createGain();
@@ -3380,7 +3390,110 @@ function playGoalSound(ctx: AudioContext, variant: number) {
     osc.start(t + start); lfo.start(t + start);
     osc.stop(t + start + seconds + 0.05); lfo.stop(t + start + seconds + 0.05);
   };
-  if (variant === 2) {
+  // A shouting voice: sawtooth pitch glide through two vowel formants.
+  const shout = (start: number, seconds: number, base: number, peak: number) => {
+    const osc = ctx.createOscillator(); osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(base * 0.85, t + start);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.45, t + start + seconds * 0.35);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.95, t + start + seconds);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t + start);
+    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.12);
+    g.gain.setValueAtTime(peak, t + start + seconds * 0.65);
+    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
+    for (const [freq, q, level] of [[720, 2.2, 1], [1180, 3, 0.55], [2600, 4, 0.22]] as const) {
+      const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = freq; bp.Q.value = q;
+      const fg = ctx.createGain(); fg.gain.value = level;
+      osc.connect(bp).connect(fg).connect(g);
+    }
+    g.connect(master);
+    osc.start(t + start); osc.stop(t + start + seconds + 0.05);
+  };
+  const drum = (start: number, peak: number, deep = 150) => {
+    const osc = ctx.createOscillator(); osc.type = "sine";
+    osc.frequency.setValueAtTime(deep, t + start);
+    osc.frequency.exponentialRampToValueAtTime(48, t + start + 0.22);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(peak, t + start);
+    g.gain.exponentialRampToValueAtTime(0.001, t + start + 0.3);
+    osc.connect(g).connect(master);
+    osc.start(t + start); osc.stop(t + start + 0.35);
+    const src = ctx.createBufferSource(); src.buffer = noiseBuffer(0.05);
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 2500;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(peak * 0.35, t + start);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + start + 0.05);
+    src.connect(hp).connect(ng).connect(master);
+    src.start(t + start); src.stop(t + start + 0.07);
+  };
+  const trumpet = (start: number, freq: number, seconds: number, peak: number) => {
+    const osc = ctx.createOscillator(); osc.type = "sawtooth"; osc.frequency.value = freq;
+    const vib = ctx.createOscillator(); vib.frequency.value = 5.5;
+    const vibGain = ctx.createGain(); vibGain.gain.value = freq * 0.008;
+    vib.connect(vibGain).connect(osc.frequency);
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass";
+    lp.frequency.setValueAtTime(1200, t + start);
+    lp.frequency.exponentialRampToValueAtTime(3200, t + start + 0.09);
+    lp.frequency.exponentialRampToValueAtTime(1800, t + start + seconds);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t + start);
+    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.05);
+    g.gain.setValueAtTime(peak, t + start + Math.max(0.06, seconds - 0.08));
+    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
+    osc.connect(lp).connect(g).connect(master);
+    osc.start(t + start); vib.start(t + start);
+    osc.stop(t + start + seconds + 0.05); vib.stop(t + start + seconds + 0.05);
+  };
+  const vuvuzela = (start: number, seconds: number, base: number, peak: number) => {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t + start);
+    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.15);
+    g.gain.setValueAtTime(peak, t + start + seconds * 0.8);
+    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2600;
+    lp.connect(g).connect(master);
+    for (const mult of [1, 2, 3, 4]) {
+      const osc = ctx.createOscillator(); osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(base * mult * 0.98, t + start);
+      osc.frequency.exponentialRampToValueAtTime(base * mult, t + start + 0.2);
+      const hg = ctx.createGain(); hg.gain.value = 1 / mult;
+      osc.connect(hg).connect(lp);
+      osc.start(t + start); osc.stop(t + start + seconds + 0.05);
+    }
+  };
+  if (variant === 4) {
+    crowd(3.4, 900, "bandpass", 0.6);
+    crowd(3.4, 1600, "bandpass", 0.35, 1.1);
+    // A whole stand shouting GOOOAL together, slightly out of sync.
+    for (let i = 0; i < 14; i++) {
+      shout(Math.random() * 0.25, 1.7 + Math.random() * 0.9, 150 + Math.random() * 190, 0.16);
+    }
+    shout(1.9, 1.1, 210, 0.2); shout(1.95, 1.1, 300, 0.16); shout(1.9, 1.1, 165, 0.18);
+  } else if (variant === 5) {
+    crowd(3.6, 800, "bandpass", 0.4);
+    const beat = 0.42;
+    for (let i = 0; i < 8; i++) {
+      drum(i * beat, i % 2 === 0 ? 0.75 : 0.5, i % 4 === 3 ? 190 : 150);
+      if (i % 2 === 0) { shout(i * beat, 0.34, 220, 0.17); shout(i * beat + 0.02, 0.34, 330, 0.13); }
+    }
+    drum(8 * beat, 0.85, 170);
+  } else if (variant === 6) {
+    crowd(3.2, 1000, "bandpass", 0.42);
+    trumpet(0, 523.25, 0.32, 0.2);
+    trumpet(0.34, 659.25, 0.32, 0.2);
+    trumpet(0.68, 783.99, 0.42, 0.22);
+    trumpet(1.12, 1046.5, 1.3, 0.24);
+    trumpet(1.12, 783.99, 1.3, 0.12);
+    trumpet(1.12, 659.25, 1.3, 0.1);
+  } else if (variant === 7) {
+    crowd(2.6, 950, "bandpass", 0.45);
+    whistle(0, 0.3); whistle(0.45, 0.3); whistle(0.9, 1.0);
+  } else if (variant === 8) {
+    crowd(3.6, 850, "bandpass", 0.4);
+    vuvuzela(0, 3.2, 233, 0.2);
+    vuvuzela(0.12, 3.0, 247, 0.13);
+    vuvuzela(0.25, 2.8, 220, 0.11);
+  } else if (variant === 2) {
     whistle(0, 0.32); whistle(0.42, 0.42);
     crowd(2.2, 1000, "bandpass", 0.32);
     horn(0.85, 370, 740, 1.25, 0.2);
@@ -5113,7 +5226,7 @@ export function FootGoal() {
     }
     try {
       const gs = Number(window.localStorage.getItem("footgoal-goal-sound"));
-      if (gs >= 1 && gs <= 3) setVisitorGoalSound(gs);
+      if (GOAL_SOUNDS.some((s) => s.id === gs)) setVisitorGoalSound(gs);
       const snd = window.localStorage.getItem("footgoal-sound");
       if (snd === "off" || (snd === null && !st.soundDefault)) setSoundOn(false);
     } catch {
@@ -5704,6 +5817,15 @@ export function FootGoal() {
                       <option key={gs.id} value={gs.id}>{gs.icon} {gs.name}</option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    aria-label="Test goal sound"
+                    title="Test goal sound"
+                    onClick={() => { setSoundOn(true); interactedRef.current = true; testGoalSound(effectiveGoalSound); }}
+                    className="shrink-0 rounded-full bg-emerald-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500"
+                  >
+                    ▶ Test
+                  </button>
                 </div>
                 {installPrompt && !appInstalled ? (
                   <button type="button" onClick={() => void installApp()} className="mt-1 flex w-full items-center gap-3 rounded-xl bg-amber-400 px-3 py-2.5 text-left text-sm font-extrabold text-emerald-950 hover:bg-amber-300">
