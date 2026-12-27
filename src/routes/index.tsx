@@ -3063,7 +3063,7 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
    Lineup built from each team's last match XI (squad fallback), then
    auto-refresh switches it to the confirmed/live lineup on its own. */
 type MatchTab = "facts" | "commentary" | "lineup" | "ratings" | "table" | "stats" | "h2h";
-type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string; age?: number; goals?: number; assists?: number; captain?: boolean; subbedIn?: boolean; subbedOut?: boolean };
+type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string; age?: number; country?: string; goals?: number; assists?: number; captain?: boolean; subbedIn?: boolean; subbedOut?: boolean };
 type TeamLineup = { team: string; id?: string; logo?: string; color?: string; altColor?: string; formation: string; coach: string; players: LineupPlayer[]; predicted?: boolean; source?: string };
 type H2HGame = { date: string; home: string; away: string; homeScore: string; awayScore: string; league: string; state: string };
 type Injury = { team: string; player: string; status: string; detail: string; id?: string; headshot?: string; age?: number };
@@ -3136,6 +3136,7 @@ function parseLineups(data: any): TeamLineup[] {
             starter: p?.starter === true,
             headshot: headshotFor(id, p?.athlete?.headshot?.href as string | undefined),
             age: Number(p?.athlete?.age) || undefined,
+            country: String(p?.athlete?.citizenship ?? p?.athlete?.flag?.alt ?? p?.athlete?.birthPlace?.country ?? p?.athlete?.nationality ?? "") || undefined,
             goals: stat("totalGoals"),
             assists: stat("goalAssists"),
             captain: p?.captain === true || p?.athlete?.captain === true,
@@ -3544,6 +3545,7 @@ function MatchView({
   const [predicted, setPredicted] = useState<TeamLineup[]>([]);
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
   const [lineupInfo, setLineupInfo] = useState<"names" | "distance" | "speed" | "stats" | "value" | "age">("names");
+  const [ratingsInfo, setRatingsInfo] = useState<"ratings" | "stats" | "age" | "country">("ratings");
   const [injuries, setInjuries] = useState<Injury[]>([]);
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
@@ -3755,7 +3757,7 @@ function MatchView({
         const rest = squad.filter((a: any) => !pick.includes(a)).slice(0, 9);
         const toPlayer = (a: any, starter: boolean): LineupPlayer => {
           const id = a?.id ? String(a.id) : undefined;
-          return { id, name: String(a?.displayName ?? ""), jersey: String(a?.jersey ?? ""), pos: String(a?.position?.abbreviation ?? ""), starter, headshot: headshotFor(id, a?.headshot?.href), age: Number(a?.age) || undefined };
+          return { id, name: String(a?.displayName ?? ""), jersey: String(a?.jersey ?? ""), pos: String(a?.position?.abbreviation ?? ""), starter, headshot: headshotFor(id, a?.headshot?.href), age: Number(a?.age) || undefined, country: String(a?.citizenship ?? a?.flag?.alt ?? a?.birthPlace?.country ?? a?.nationality ?? "") || undefined };
         };
         return { lu: { team: team.name, id: team.id, logo: team.logo, formation: "4-3-3", coach: "", predicted: true, source: `Predicted from the ${team.name} squad in the feed`, players: [...pick.map((a: any) => toPlayer(a, true)), ...rest.map((a: any) => toPlayer(a, false))] }, absences };
       }
@@ -4210,10 +4212,12 @@ function MatchView({
     if (!st) return "";
     return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? "🅰️" : "", st.yellow ? (st.yellow > 1 ? "🟨🟥" : "🟨") : "", st.red ? "🟥" : "", st.ownGoals ? "🔴⚽" : "", p.subbedIn || st.subbedIn ? "🔼" : "", p.subbedOut || st.subbedOut ? "🔽" : ""].filter(Boolean).join("");
   };
+  const isPotm = (st?: PlayerStat) => Boolean(st && playerOfMatch && ((st.id && playerOfMatch.id && st.id === playerOfMatch.id) || (normTeam(st.name) === normTeam(playerOfMatch.name) && normTeam(st.team) === normTeam(playerOfMatch.team))));
   const ratingBadge = (p: LineupPlayer) => {
     const st = statOf(p);
     if (!st || st.rating === null) return null;
-    return <span className={`absolute -top-1.5 -right-2 rounded-full px-1.5 py-px text-[10px] font-black text-white shadow ${st.rating >= 7 ? "bg-emerald-500" : st.rating >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{st.rating.toFixed(1)}</span>;
+    const potm = isPotm(st);
+    return <span className={`absolute -top-1.5 -right-2 rounded-full px-1.5 py-px text-[10px] font-black whitespace-nowrap text-white shadow ${potm ? "bg-sky-500" : st.rating >= 7 ? "bg-emerald-500" : st.rating >= 6 ? "bg-orange-500" : "bg-red-500"}`}>{st.rating.toFixed(1)}{potm ? " ★" : ""}</span>;
   };
   const pitchChip = (lu: TeamLineup, p: LineupPlayer) => (
     <button
@@ -4283,6 +4287,129 @@ function MatchView({
       </div>
     );
   };
+
+
+  /* Ratings pitch (reference-style): starters on a green pitch with
+     FOOTGOAL rating badges; horizontal on md+, vertical on phone so
+     names/badges stay legible at 360px. */
+  const subOffClock = (p: LineupPlayer) => {
+    const ev = keyEvents.find((e) => /substitution/i.test(e.type) && e.assist && normTeam(e.assist) === normTeam(p.name));
+    return ev?.clock || (ev ? `${ev.minute}'` : "");
+  };
+  const pitchIcons = (p: LineupPlayer) => {
+    const st = statOf(p);
+    if (!st) return "";
+    return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? `🅰️${st.assists > 1 ? st.assists : ""}` : "", st.yellow ? (st.yellow > 1 ? "🟨🟥" : "🟨") : "", st.red && st.yellow <= 1 ? "🟥" : "", st.ownGoals ? "🔴⚽" : ""].filter(Boolean).join(" ");
+  };
+  const ratingsSubLine = (p: LineupPlayer) => {
+    if (ratingsInfo === "stats") return seasonStatOf(p);
+    if (ratingsInfo === "age") return p.age ? `${p.age} yrs` : p.pos;
+    if (ratingsInfo === "country") return p.country || p.pos;
+    return "";
+  };
+  const ratingsChip = (lu: TeamLineup, p: LineupPlayer, wide: boolean) => {
+    const off = (p.subbedOut || statOf(p)?.subbedOut) ? subOffClock(p) : "";
+    const icons = pitchIcons(p);
+    const sub = ratingsSubLine(p);
+    return (
+      <button
+        type="button"
+        key={`rp-${lu.team}-${p.jersey}-${p.name}`}
+        onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })}
+        className={`flex shrink-0 flex-col items-center text-center ${wide ? "w-[84px]" : "w-[64px]"}`}
+      >
+        <span className="relative">
+          {playerFace(lu, p, wide ? 48 : 40)}
+          {ratingBadge(p)}
+          {off ? <span className="absolute -top-1.5 -left-3 rounded-full bg-white px-1 py-px text-[10px] font-black whitespace-nowrap text-red-600 shadow">{off} 🔽</span> : null}
+        </span>
+        <span className={`mt-1 w-full leading-tight font-bold break-words text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${wide ? "text-xs" : "text-[11px]"}`}>
+          {p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").length === 2 && p.name.length <= 12 ? p.name : p.name.split(" ").slice(-1)[0]}
+        </span>
+        {icons ? <span className="text-[11px] leading-tight">{icons}</span> : null}
+        {sub ? <span className="w-full truncate text-[10px] font-semibold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{sub}</span> : null}
+      </button>
+    );
+  };
+  const ratingsPitch = displayLineups.length === 2 ? (() => {
+    const [homeLu, awayLu] = displayLineups;
+    const homeAvg = teamAvgRating(homeLu);
+    const awayAvg = teamAvgRating(awayLu);
+    const avgBadge = (avg: number | null) => avg !== null ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-black text-white tabular-nums ${ratingColor(avg)}`}>{avg.toFixed(1)}</span> : null;
+    const vHalf = (lu: TeamLineup, flip: boolean) => {
+      const lines = formationLines(lu);
+      const shown = flip ? [...lines].reverse() : lines;
+      return (
+        <div className="space-y-2.5 px-1 py-3">
+          {shown.map((line, i) => (
+            <div key={i} className="flex items-start justify-center gap-0.5">
+              {line.map((pl) => ratingsChip(lu, pl, false))}
+            </div>
+          ))}
+        </div>
+      );
+    };
+    const hHalf = (lu: TeamLineup, flip: boolean) => {
+      const lines = formationLines(lu);
+      const shown = flip ? [...lines].reverse() : lines;
+      return (
+        <div className="flex min-h-[540px] flex-1 items-stretch justify-between px-1 py-3">
+          {shown.map((line, i) => (
+            <div key={i} className="flex flex-col items-center justify-around gap-1">
+              {line.map((pl) => ratingsChip(lu, pl, true))}
+            </div>
+          ))}
+        </div>
+      );
+    };
+    return (
+      <section className="overflow-hidden rounded-2xl bg-emerald-700 shadow-sm">
+        <div className="flex items-center gap-2 bg-[#0a3d2a] px-3 py-2.5 text-white">
+          {avgBadge(homeAvg)}
+          {homeLu.logo ? <img src={homeLu.logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}
+          <p className="min-w-0 flex-1 leading-tight"><span className="block truncate font-extrabold">{homeLu.team}</span>{homeLu.formation ? <span className="block text-xs font-semibold text-emerald-200">{homeLu.formation}</span> : null}</p>
+          <p className="min-w-0 flex-1 text-right leading-tight"><span className="block truncate font-extrabold">{awayLu.team}</span>{awayLu.formation ? <span className="block text-xs font-semibold text-emerald-200">{awayLu.formation}</span> : null}</p>
+          {awayLu.logo ? <img src={awayLu.logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}
+          {avgBadge(awayAvg)}
+        </div>
+        <div className="flex gap-2 overflow-x-auto px-3 pt-3 pb-1">
+          {([["ratings", "Ratings"], ["stats", "Season stats"], ["age", "Age"], ["country", "Country"]] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setRatingsInfo(key)}
+              className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-extrabold whitespace-nowrap ${ratingsInfo === key ? "bg-white text-emerald-900" : "bg-emerald-800/80 text-emerald-50 hover:bg-emerald-800"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {/* Phone: vertical pitch, home top, away bottom */}
+        <div className="relative md:hidden">
+          <div className="pointer-events-none absolute inset-x-8 top-0 h-12 rounded-b-lg border-2 border-t-0 border-white/20" />
+          <div className="pointer-events-none absolute inset-x-8 bottom-0 h-12 rounded-t-lg border-2 border-b-0 border-white/20" />
+          <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/20" />
+          <div className="relative">
+            {vHalf(homeLu, false)}
+            <div className="mx-3 border-t-2 border-white/25" />
+            {vHalf(awayLu, true)}
+          </div>
+        </div>
+        {/* Tablet/desktop: horizontal pitch like the reference */}
+        <div className="relative hidden md:block">
+          <div className="pointer-events-none absolute top-1/2 left-0 h-56 w-16 -translate-y-1/2 rounded-r-lg border-2 border-l-0 border-white/20" />
+          <div className="pointer-events-none absolute top-1/2 right-0 h-56 w-16 -translate-y-1/2 rounded-l-lg border-2 border-r-0 border-white/20" />
+          <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 border-l-2 border-white/25" />
+          <div className="pointer-events-none absolute top-1/2 left-1/2 h-36 w-36 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/20" />
+          <div className="relative flex">
+            {hHalf(homeLu, false)}
+            {hHalf(awayLu, true)}
+          </div>
+        </div>
+        <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">FOOTGOAL rating from match stats{matchState === "in" ? " · updates live" : matchState === "post" ? " · full time" : ""} · ★ player of the match</p>
+      </section>
+    );
+  })() : null;
 
   return (
     <main className="min-w-0 scroll-mt-24">
@@ -4962,6 +5089,7 @@ function MatchView({
         {tab === "ratings" ? (
           playerStats.some((x) => x.rating !== null) ? (
             <>
+              {ratingsPitch}
               {playerOfMatch ? (
                 <section className="overflow-hidden rounded-2xl bg-[#0a3d2a] px-4 py-4 text-white shadow-sm">
                   <p className="text-xs font-black tracking-wide text-amber-300 uppercase">{matchState === "post" ? "⭐ Player of the match" : "⭐ Top rated so far"}</p>
