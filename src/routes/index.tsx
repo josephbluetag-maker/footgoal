@@ -1079,7 +1079,7 @@ function MatchRow({
             📅 {fmtDay(new Date(m.date))} · {fmtTime(m.date)} (Nigeria time)
           </p>
           {m.venue ? <p>🏟️ {m.venue}</p> : null}
-          {m.broadcast ? <p>📺 On TV: {m.broadcast}</p> : null}
+          {nigerianTvChannels(m.broadcast).length ? <p>📺 On TV in Nigeria: {nigerianTvChannels(m.broadcast).join(", ")}</p> : null}
           {m.redCards.map((g, i) => (
             <p key={`r${i}`} className="font-semibold text-red-600">
               🟥 {g.minute} {g.player}
@@ -1370,7 +1370,7 @@ function useStandingsRefresh(code: LeagueCode, hasLive: boolean, apply: (rows: R
 }
 
 type Zone = { label: string; bar: string; dot: string };
-function StandingsTable({ rows, mini = false, full = false, formLoading = false, highlight = [], legend = false, leagueCode = "", onTeam, xg = false }: { rows: Row[]; mini?: boolean; full?: boolean; formLoading?: boolean; highlight?: string[]; legend?: boolean; leagueCode?: string; onTeam?: (t: TeamRef) => void; xg?: boolean }) {
+function StandingsTable({ rows, mini = false, full = false, formLoading = false, highlight = [], legend = false, leagueCode = "", onTeam, xg = false, nextOpponents }: { rows: Row[]; mini?: boolean; full?: boolean; formLoading?: boolean; highlight?: string[]; legend?: boolean; leagueCode?: string; onTeam?: (t: TeamRef) => void; xg?: boolean; nextOpponents?: Record<string, { name: string; logo?: string; date: string }> }) {
   const shown = mini ? rows.slice(0, 10) : rows;
   const anyNotes = rows.some((r) => r.zone);
   const european = ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1"].includes(leagueCode);
@@ -1414,7 +1414,7 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
   // (+/- first, then W/D/L; # Team PL GD PTS always; Form kept on phone).
   // Below ~346px container the inner row keeps its minimum width and
   // scrolls sideways rather than crushing the team column.
-  const rowCls = mini
+  const rowCls = (mini
     ? "fg-st-row fg-st-mini"
     : xg
       ? full
@@ -1422,7 +1422,7 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
         : "fg-st-row fg-st-xgshort"
       : full
         ? "fg-st-row fg-st-full"
-        : "fg-st-row fg-st-short";
+        : "fg-st-row fg-st-short") + (full && !xg && nextOpponents && Object.keys(nextOpponents).length ? " fg-has-next" : "");
   const headCls = "px-0.5 py-2 text-center font-semibold";
   const cellCls = "px-0.5 py-1.5 text-center tabular-nums";
   return (
@@ -1438,7 +1438,7 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
         .fg-st-full{grid-template-columns:24px minmax(130px,1fr) 28px 34px 38px 92px}
         .fg-st-xgshort{grid-template-columns:24px minmax(130px,1fr) 28px 42px 48px 38px}
         .fg-st-xgfull{grid-template-columns:24px minmax(130px,1fr) 28px 42px 48px 38px}
-        .fg-col-wdl,.fg-col-gfga,.fg-col-xga,.fg-name-full{display:none}
+        .fg-col-wdl,.fg-col-gfga,.fg-col-xga,.fg-col-next,.fg-name-full{display:none}
         .fg-st-xgfull .fg-col-form{display:none}
         @container (min-width:436px){
           .fg-col-wdl{display:block}
@@ -1464,6 +1464,8 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
         }
         @container (min-width:820px){
           .fg-st-full{grid-template-columns:36px minmax(130px,1fr) 38px 36px 36px 36px 58px 42px 46px 104px}
+          .fg-col-next{display:block}
+          .fg-st-full.fg-has-next{grid-template-columns:36px minmax(130px,1fr) 38px 36px 36px 36px 58px 42px 46px 104px 128px}
           .fg-st-xgfull{grid-template-columns:36px minmax(130px,1fr) 38px 56px 56px 58px 46px 104px}
         }
       `}</style>
@@ -1481,6 +1483,7 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
         <span className={headCls}>{xg ? "xGD" : "GD"}</span>
         <span className="px-1 py-2 text-center font-semibold">PTS</span>
         {full ? <span className="fg-col-form px-1 py-2 font-semibold">Form</span> : null}
+        {full && !xg && nextOpponents ? <span className="fg-col-next px-1 py-2 font-semibold">Next</span> : null}
       </div>
       <div>
         {shown.map((r, idx) => {
@@ -1515,6 +1518,7 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
               <span className={cellCls}>{xg ? ((Number(r.xg) || 0) - (Number(r.xga) || 0)).toFixed(2) : r.gd}</span>
               <span className="px-1 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</span>
               {full ? <span className="fg-col-form whitespace-nowrap px-0.5 py-1.5"><FormBadges form={r.form} loading={formLoading} /></span> : null}
+              {full && !xg && nextOpponents ? (() => { const nx = nextOpponents[normTeam(r.name)]; return <span className="fg-col-next min-w-0 px-1 py-1.5 text-left text-xs text-zinc-500">{nx ? <span className="flex min-w-0 items-center gap-1">{nx.logo ? <img src={nx.logo} alt="" width={16} height={16} className="h-4 w-4 shrink-0 object-contain" loading="lazy" /> : null}<span className="min-w-0"><span className="block truncate font-bold text-zinc-700">{shortTeamName(nx.name)}</span><span className="block truncate">{fmtDay(new Date(nx.date))}</span></span></span> : "-"}</span>; })() : null}
             </div>
           );
         })}
@@ -1555,6 +1559,183 @@ function FormBadges({ form, loading = false }: { form: string; loading?: boolean
         </span>
       ))}
     </span>
+  );
+}
+
+
+/* Nigerian/African TV only: ESPN broadcast strings mix in US channels
+   (USA Net, Tele…) that mean nothing to Nigerian viewers. */
+function nigerianTvChannels(broadcast?: string): string[] {
+  if (!broadcast) return [];
+  return [...new Set(broadcast.split(",").map((x) => x.trim()).filter((x) => /supersport|dstv|canal\+|gotv|startimes|africa|nigeria/i.test(x)))];
+}
+/* Next opponent per team from upcoming fixtures (real feed data only). */
+function nextOpponentMap(fixtures: Match[]): Record<string, { name: string; logo?: string; date: string }> {
+  const out: Record<string, { name: string; logo?: string; date: string }> = {};
+  for (const m of [...fixtures].filter((x) => x.state !== "post").sort((a, b) => a.date.localeCompare(b.date))) {
+    if (!out[normTeam(m.home.name)]) out[normTeam(m.home.name)] = { name: m.away.name, logo: m.away.logo, date: m.date };
+    if (!out[normTeam(m.away.name)]) out[normTeam(m.away.name)] = { name: m.home.name, logo: m.home.logo, date: m.date };
+  }
+  return out;
+}
+/* Fixture difficulty: next 5 opponents colour-coded by their current
+   table position (top = hardest). Positions from the live table. */
+function FixtureDifficulty({ teamName, upcoming, rows, onOpenMatch }: { teamName: string; upcoming: Match[]; rows: Row[]; onOpenMatch?: (m: Match) => void }) {
+  const next5 = upcoming.slice(0, 5);
+  if (next5.length === 0 || rows.length === 0) return null;
+  const posOf = (name: string) => rows.find((r) => normTeam(r.name) === normTeam(name))?.pos;
+  const tone = (pos?: number) => pos === undefined ? "bg-zinc-100 text-zinc-600"
+    : pos <= 4 ? "bg-red-500 text-white"
+    : pos <= 8 ? "bg-orange-400 text-white"
+    : pos >= rows.length - 3 ? "bg-emerald-500 text-white"
+    : "bg-amber-300 text-zinc-900";
+  const label = (pos?: number) => pos === undefined ? "" : pos <= 4 ? "Hard" : pos <= 8 ? "Tough" : pos >= rows.length - 3 ? "Easier" : "Medium";
+  return (
+    <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+      <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">📅 Fixture difficulty · next {next5.length}</p>
+      <div className="grid grid-cols-5 gap-2 px-3 py-3">
+        {next5.map((m) => {
+          const opp = normTeam(m.home.name) === normTeam(teamName) ? m.away : m.home;
+          const home = normTeam(m.home.name) === normTeam(teamName);
+          const pos = posOf(opp.name);
+          return (
+            <button key={m.id} type="button" onClick={() => onOpenMatch?.(m)} className="flex min-w-0 flex-col items-center gap-1 rounded-xl px-1 py-2 text-center hover:bg-zinc-50">
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-black whitespace-nowrap ${tone(pos)}`}>{pos ? `${pos}${pos === 1 ? "st" : pos === 2 ? "nd" : pos === 3 ? "rd" : "th"}` : "—"}</span>
+              {opp.logo ? <img src={opp.logo} alt="" className="h-8 w-8 object-contain" loading="lazy" /> : <span className="text-2xl">⚽</span>}
+              <span className="w-full truncate text-[11px] leading-tight font-bold text-zinc-800">{shortTeamName(opp.name)}</span>
+              <span className="text-[10px] font-semibold text-zinc-400">{home ? "Home" : "Away"} · {fmtDay(new Date(m.date))}</span>
+              {label(pos) ? <span className="text-[10px] font-extrabold text-zinc-500">{label(pos)}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+      <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">Colour = opponent's current league position. Red = hardest run.</p>
+    </section>
+  );
+}
+type TotwPlayer = { id?: string; name: string; team: string; pos: string; rating: number; headshot?: string; jersey: string };
+const TOTW_CACHE = new Map<LeagueCode, TotwPlayer[]>();
+/* Team of the Week: best FOOTGOAL-rated XI (4-3-3) from the latest
+   finished round cluster in the feed. Ratings are ours, from match
+   stats — labelled as such. Hides when the feed has too little. */
+function TeamOfTheWeek({ code, leagueName, onPlayer }: { code: LeagueCode; leagueName: string; onPlayer?: (p: PlayerRef) => void }) {
+  const [xi, setXi] = useState<TotwPlayer[] | null>(() => TOTW_CACHE.get(code) ?? null);
+  const [loading, setLoading] = useState(!TOTW_CACHE.has(code));
+  const [shared, setShared] = useState("");
+  useEffect(() => {
+    if (TOTW_CACHE.has(code)) { setXi(TOTW_CACHE.get(code) ?? null); setLoading(false); return; }
+    let alive = true;
+    setLoading(true);
+    const y = new Date().getFullYear();
+    void (async () => {
+      try {
+        const all = (await Promise.allSettled([
+          fetchScoreboardQuery(code, `?dates=${y}&limit=500`),
+          fetchScoreboardQuery(code, `?dates=${y - 1}&limit=500`),
+        ])).flatMap((r) => r.status === "fulfilled" ? r.value : []);
+        const finished = [...new Map(all.filter((m) => m.state === "post" && m.date).map((m) => [m.id, m])).values()]
+          .sort((a, b) => b.date.localeCompare(a.date));
+        if (finished.length === 0) { if (alive) { setXi([]); setLoading(false); } return; }
+        const latest = new Date(finished[0].date).getTime();
+        const round = finished.filter((m) => latest - new Date(m.date).getTime() <= 4 * 86400000).slice(0, 12);
+        const summaries = await Promise.allSettled(round.map((m) =>
+          fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/summary?event=${encodeURIComponent(m.eventId ?? m.id.replace(`${code}-`, ""))}`).then((r) => r.json())));
+        const cand: TotwPlayer[] = [];
+        for (const sm of summaries) {
+          if (sm.status !== "fulfilled") continue;
+          const heads = new Map<string, string>();
+          for (const lu of parseLineups(sm.value)) for (const pl of lu.players) if (pl.headshot) heads.set(normTeam(pl.name), pl.headshot);
+          for (const st of parsePlayerStats(sm.value)) {
+            if (st.rating === null) continue;
+            cand.push({ id: st.id, name: st.name, team: st.team, pos: st.pos, rating: st.rating, jersey: st.jersey, headshot: heads.get(normTeam(st.name)) });
+          }
+        }
+        const group = (pos: string) => /^G/.test(pos) ? "GK" : /^(D|LB|RB|CB|CD|LWB|RWB)/.test(pos) ? "DEF" : /^(F|LW|RW|ST|CF)/.test(pos) ? "FWD" : "MID";
+        const used = new Set<string>();
+        const pick = (g: string, n: number) => cand
+          .filter((c) => group(c.pos) === g && !used.has(normTeam(c.name)))
+          .sort((a, b) => b.rating - a.rating).slice(0, n)
+          .map((c) => { used.add(normTeam(c.name)); return c; });
+        const team = [...pick("FWD", 3), ...pick("MID", 3), ...pick("DEF", 4), ...pick("GK", 1)];
+        const result = team.length === 11 ? team : [];
+        TOTW_CACHE.set(code, result);
+        if (alive) { setXi(result); setLoading(false); }
+      } catch { if (alive) { setXi([]); setLoading(false); } }
+    })();
+    return () => { alive = false; };
+  }, [code]);
+  if (!loading && (!xi || xi.length < 11)) return null;
+  const lines = xi ? [xi.slice(0, 3), xi.slice(3, 6), xi.slice(6, 10), xi.slice(10, 11)] : [];
+  const download = () => {
+    if (!xi) return;
+    const cv = document.createElement("canvas"); cv.width = 900; cv.height = 1200;
+    const g = cv.getContext("2d"); if (!g) return;
+    g.fillStyle = "#0a3d2a"; g.fillRect(0, 0, 900, 1200);
+    g.fillStyle = "#12805c"; g.fillRect(30, 150, 840, 960);
+    g.strokeStyle = "rgba(255,255,255,0.5)"; g.lineWidth = 4;
+    g.strokeRect(30, 150, 840, 960);
+    g.beginPath(); g.moveTo(30, 630); g.lineTo(870, 630); g.stroke();
+    g.beginPath(); g.arc(450, 630, 110, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = "#ffffff"; g.textAlign = "center";
+    g.font = "900 54px Arial"; g.fillText("FOOTGOAL", 450, 70);
+    g.font = "800 34px Arial"; g.fillText(`${leagueName} Team of the Week`, 450, 122);
+    const rowsY = [300, 520, 760, 1010];
+    lines.forEach((line, li) => {
+      line.forEach((pl, i) => {
+        const x = 450 + (i - (line.length - 1) / 2) * (840 / Math.max(3, line.length));
+        g.beginPath(); g.arc(x, rowsY[li], 42, 0, Math.PI * 2); g.fillStyle = "#ffffff"; g.fill();
+        g.fillStyle = "#0a3d2a"; g.font = "900 34px Arial"; g.fillText(pl.jersey || "⚽", x, rowsY[li] + 12);
+        g.fillStyle = pl.rating >= 7 ? "#10b981" : "#f59e0b";
+        g.beginPath(); g.arc(x + 40, rowsY[li] - 38, 26, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "#ffffff"; g.font = "900 24px Arial"; g.fillText(pl.rating.toFixed(1), x + 40, rowsY[li] - 30);
+        g.font = "800 28px Arial"; g.fillText(pl.name.split(" ").slice(-1)[0], x, rowsY[li] + 78);
+        g.font = "600 22px Arial"; g.fillStyle = "#d1fae5"; g.fillText(shortTeamName(pl.team), x, rowsY[li] + 108);
+      });
+    });
+    g.fillStyle = "#a7f3d0"; g.font = "700 24px Arial";
+    g.fillText("FOOTGOAL rating from match stats · footgoal.pages.dev", 450, 1165);
+    const a = document.createElement("a");
+    a.download = `footgoal-team-of-the-week-${code}.png`;
+    a.href = cv.toDataURL("image/png");
+    a.click();
+  };
+  const share = async () => {
+    const text = `⭐ ${leagueName} Team of the Week on FOOTGOAL — best-rated XI from the latest round. See it: https://footgoal.pages.dev`;
+    try {
+      if (navigator.share) { await navigator.share({ title: "FOOTGOAL Team of the Week", text }); setShared("Shared ✅"); }
+      else { await navigator.clipboard.writeText(text); setShared("Copied — paste and share ✅"); }
+    } catch { /* user cancelled */ }
+  };
+  return (
+    <section className="overflow-hidden rounded-2xl bg-emerald-700 shadow-sm">
+      <div className="flex flex-wrap items-center gap-2 bg-[#0a3d2a] px-4 py-3 text-white">
+        <p className="min-w-0 flex-1 font-extrabold">⭐ Team of the Week</p>
+        <button type="button" onClick={download} disabled={!xi} className="rounded-full bg-white px-3.5 py-1.5 text-xs font-extrabold text-emerald-900 disabled:opacity-50">⬇ Download image</button>
+        <button type="button" onClick={() => void share()} className="rounded-full bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-zinc-900">Share</button>
+      </div>
+      {loading || !xi ? (
+        <p className="px-4 py-10 text-center text-sm font-bold text-emerald-100">⚽ Picking the best-rated XI from the latest round…</p>
+      ) : (
+        <div className="relative space-y-5 px-2 py-5">
+          <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/20" />
+          {lines.map((line, li) => (
+            <div key={li} className="relative flex items-start justify-center gap-1">
+              {line.map((pl) => (
+                <button key={`${pl.team}-${pl.name}`} type="button" onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: pl.team, league: code })} className="flex w-[72px] min-w-0 flex-col items-center text-center">
+                  <span className="relative">
+                    <FaceImg srcs={[pl.headshot]} name={pl.name} jersey={pl.jersey} size={42} ring="ffffff" />
+                    <span className={`absolute -top-1.5 -right-2.5 rounded-full px-1.5 py-px text-[10px] font-black whitespace-nowrap text-white shadow ${pl.rating >= 7 ? "bg-emerald-500" : pl.rating >= 6 ? "bg-orange-500" : "bg-red-500"}`}>{pl.rating.toFixed(1)}</span>
+                  </span>
+                  <span className="mt-1 w-full text-[11px] leading-tight font-bold break-words text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{pl.name.split(" ").slice(-1)[0]}</span>
+                  <span className="w-full truncate text-[10px] font-semibold text-emerald-100">{shortTeamName(pl.team)}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">Best-rated XI from the latest round · FOOTGOAL rating from match stats{shared ? ` · ${shared}` : ""}</p>
+    </section>
   );
 }
 
@@ -1868,7 +2049,7 @@ function LeagueView({
   const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(code));
   const [news, setNews] = useState<Article[]>([]);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
-  const [split, setSplit] = useState<"all" | "home" | "away" | "xg">("all");
+  const [split, setSplit] = useState<"all" | "home" | "away" | "xg" | "last5">("all");
   const [seasonResults, setSeasonResults] = useState<Match[]>([]);
   const [following, setFollowing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -1977,7 +2158,7 @@ function LeagueView({
 
   // Season results for computing Home/Away splits (standings carry none).
   useEffect(() => {
-    if ((split !== "home" && split !== "away") || seasonResults.length > 0) return;
+    if ((split !== "home" && split !== "away" && split !== "last5") || seasonResults.length > 0) return;
     let alive = true;
     const y = new Date().getFullYear();
     void Promise.allSettled([
@@ -2042,9 +2223,28 @@ function LeagueView({
     }
   };
 
+  const last5Rows: Row[] = (() => {
+    const finished = seasonResults.filter((m) => m.state === "post").sort((a, b) => a.date.localeCompare(b.date));
+    return liveRowsWithForm.map((r) => {
+      const mine = finished.filter((m) => normTeam(m.home.name) === normTeam(r.name) || normTeam(m.away.name) === normTeam(r.name)).slice(-5);
+      let w = 0, d = 0, l = 0, gf = 0, ga = 0; const form: string[] = [];
+      for (const m of mine) {
+        const home = normTeam(m.home.name) === normTeam(r.name);
+        const f = Number(home ? m.home.score : m.away.score) || 0;
+        const a = Number(home ? m.away.score : m.home.score) || 0;
+        gf += f; ga += a;
+        if (f > a) { w++; form.push("W"); } else if (f < a) { l++; form.push("L"); } else { d++; form.push("D"); }
+      }
+      return { ...r, p: String(mine.length), w: String(w), d: String(d), l: String(l), gf: String(gf), ga: String(ga), gd: gf - ga > 0 ? `+${gf - ga}` : String(gf - ga), pts: String(w * 3 + d), form: form.join("") };
+    }).sort((a, b) => Number(b.pts) - Number(a.pts) || Number(b.gd) - Number(a.gd) || Number(b.gf) - Number(a.gf))
+      .map((r, i) => ({ ...r, pos: i + 1 }));
+  })();
+  const nextOpps = nextOpponentMap(fixtures);
   const splitRows: Row[] =
     split === "all"
       ? liveRowsWithForm
+      : split === "last5"
+        ? last5Rows
       : split === "xg"
         ? [...liveRowsWithForm]
             .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
@@ -2175,18 +2375,19 @@ function LeagueView({
             ) : (
               <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
                 <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Table</p>
-                <StandingsTable rows={liveRowsWithForm} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} />
+                <StandingsTable rows={liveRowsWithForm} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} nextOpponents={nextOpps} />
               </section>
             )}
             <LeaderCard title="👟 Top scorers" rows={leaders.goals} unit="Goals" note={leaders.note || undefined} loading={leadersLoading} onPlayer={onPlayer} league={code} />
+            <div className="xl:col-span-2"><TeamOfTheWeek code={code} leagueName={league.name} onPlayer={onPlayer} /></div>
           </div>
         ) : tab === "table" ? (
           noTable ? (
             cupCard
           ) : (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-            <div className="flex gap-2 border-b border-zinc-100 px-4 py-3" role="group" aria-label="Table view">
-              {([["all", "All table"], ["home", "Home"], ["away", "Away"], ["xg", "xG"]] as const).map(([k, label]) => (
+            <div className="flex gap-2 overflow-x-auto border-b border-zinc-100 px-4 py-3" role="group" aria-label="Table view">
+              {([["all", "All table"], ["home", "Home"], ["away", "Away"], ["last5", "Last 5"], ["xg", "xG"]] as const).map(([k, label]) => (
                 <button
                   key={k}
                   type="button"
@@ -2199,7 +2400,8 @@ function LeagueView({
                 </button>
               ))}
             </div>
-            <StandingsTable rows={splitRows} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} xg={split === "xg"} />
+            <StandingsTable rows={splitRows} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} xg={split === "xg"} nextOpponents={split === "all" ? nextOpps : undefined} />
+            {split === "last5" ? <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">Last 5 league matches per team, ranked by points in those games.</p> : null}
           </section>
           )
         ) : tab === "fixtures" ? (
@@ -2982,6 +3184,7 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
         </div>
       </section>
       {matchList("Upcoming fixtures", upcoming)}
+      <FixtureDifficulty teamName={teamName} upcoming={upcoming} rows={liveRows} onOpenMatch={onOpenMatch} />
       {matchList("Recent results", results)}
       {rows.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">League table</p><StandingsTable rows={liveRows} highlight={[teamName]} legend leagueCode={teamLeague} onTeam={onTeam} /></section> : null}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -3063,7 +3266,7 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
    Lineup built from each team's last match XI (squad fallback), then
    auto-refresh switches it to the confirmed/live lineup on its own. */
 type MatchTab = "facts" | "commentary" | "lineup" | "ratings" | "table" | "stats" | "h2h";
-type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string; age?: number; country?: string; goals?: number; assists?: number; captain?: boolean; subbedIn?: boolean; subbedOut?: boolean };
+type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string; age?: number; height?: string; country?: string; goals?: number; assists?: number; captain?: boolean; subbedIn?: boolean; subbedOut?: boolean };
 type TeamLineup = { team: string; id?: string; logo?: string; color?: string; altColor?: string; formation: string; coach: string; players: LineupPlayer[]; predicted?: boolean; source?: string };
 type H2HGame = { date: string; home: string; away: string; homeScore: string; awayScore: string; league: string; state: string };
 type Injury = { team: string; player: string; status: string; detail: string; id?: string; headshot?: string; age?: number };
@@ -3136,6 +3339,7 @@ function parseLineups(data: any): TeamLineup[] {
             starter: p?.starter === true,
             headshot: headshotFor(id, p?.athlete?.headshot?.href as string | undefined),
             age: Number(p?.athlete?.age) || undefined,
+            height: String(p?.athlete?.displayHeight ?? p?.athlete?.height ?? "") || undefined,
             country: String(p?.athlete?.citizenship ?? p?.athlete?.flag?.alt ?? p?.athlete?.birthPlace?.country ?? p?.athlete?.nationality ?? "") || undefined,
             goals: stat("totalGoals"),
             assists: stat("goalAssists"),
@@ -3544,8 +3748,8 @@ function MatchView({
   const [lineups, setLineups] = useState<TeamLineup[]>([]);
   const [predicted, setPredicted] = useState<TeamLineup[]>([]);
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
-  const [lineupInfo, setLineupInfo] = useState<"names" | "distance" | "speed" | "stats" | "value" | "age">("names");
-  const [ratingsInfo, setRatingsInfo] = useState<"ratings" | "stats" | "age" | "country">("ratings");
+  const [lineupInfo, setLineupInfo] = useState<"names" | "distance" | "speed" | "stats" | "age" | "height">("names");
+  const [ratingsInfo, setRatingsInfo] = useState<"ratings" | "stats" | "age" | "height" | "country">("ratings");
   const [injuries, setInjuries] = useState<Injury[]>([]);
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
@@ -3568,6 +3772,14 @@ function MatchView({
   const [fallbackWeather, setFallbackWeather] = useState("");
   const [showAllAbsences, setShowAllAbsences] = useState(false);
   const [winVote, setWinVote] = useState<string>(() => { try { return localStorage.getItem(`footgoal-vote-${match.id}`) ?? ""; } catch { return ""; } });
+  const [motmVote, setMotmVote] = useState<string>(() => { try { return localStorage.getItem(`footgoal-motm-${match.id}`) ?? ""; } catch { return ""; } });
+  const [reactions, setReactions] = useState<Record<string, string>>(() => { try { return JSON.parse(localStorage.getItem(`footgoal-reactions-${match.id}`) ?? "{}") as Record<string, string>; } catch { return {}; } });
+  const react = (key: string, emoji: string) => setReactions((prev) => {
+    const next = { ...prev };
+    if (next[key] === emoji) delete next[key]; else next[key] = emoji;
+    try { localStorage.setItem(`footgoal-reactions-${match.id}`, JSON.stringify(next)); } catch { /* ignore */ }
+    return next;
+  });
   const [rows, setRows] = useState<Row[]>([]);
   const [seasonMatches, setSeasonMatches] = useState<Match[]>([]);
   const [leaders, setLeaders] = useState<LeagueLeaders>({ goals: [], assists: [], note: "" });
@@ -3736,7 +3948,7 @@ function MatchView({
         logo: lu.logo ?? team.logo,
         players: lu.players.map((p) => {
           const a = squad.find((x: any) => String(x?.id ?? "") === String(p.id ?? "") || normTeam(String(x?.displayName ?? "")) === normTeam(p.name));
-          return a ? { ...p, age: p.age ?? (Number(a.age) || undefined), jersey: p.jersey || String(a.jersey ?? ""), headshot: p.headshot ?? headshotFor(p.id, a.headshot?.href) } : p;
+          return a ? { ...p, age: p.age ?? (Number(a.age) || undefined), height: p.height ?? (String(a.displayHeight ?? a.height ?? "") || undefined), jersey: p.jersey || String(a.jersey ?? ""), headshot: p.headshot ?? headshotFor(p.id, a.headshot?.href) } : p;
         }),
       });
       const last = lastOf(team.name);
@@ -3757,7 +3969,7 @@ function MatchView({
         const rest = squad.filter((a: any) => !pick.includes(a)).slice(0, 9);
         const toPlayer = (a: any, starter: boolean): LineupPlayer => {
           const id = a?.id ? String(a.id) : undefined;
-          return { id, name: String(a?.displayName ?? ""), jersey: String(a?.jersey ?? ""), pos: String(a?.position?.abbreviation ?? ""), starter, headshot: headshotFor(id, a?.headshot?.href), age: Number(a?.age) || undefined, country: String(a?.citizenship ?? a?.flag?.alt ?? a?.birthPlace?.country ?? a?.nationality ?? "") || undefined };
+          return { id, name: String(a?.displayName ?? ""), jersey: String(a?.jersey ?? ""), pos: String(a?.position?.abbreviation ?? ""), starter, headshot: headshotFor(id, a?.headshot?.href), age: Number(a?.age) || undefined, height: String(a?.displayHeight ?? a?.height ?? "") || undefined, country: String(a?.citizenship ?? a?.flag?.alt ?? a?.birthPlace?.country ?? a?.nationality ?? "") || undefined };
         };
         return { lu: { team: team.name, id: team.id, logo: team.logo, formation: "4-3-3", coach: "", predicted: true, source: `Predicted from the ${team.name} squad in the feed`, players: [...pick.map((a: any) => toPlayer(a, true)), ...rest.map((a: any) => toPlayer(a, false))] }, absences };
       }
@@ -4172,6 +4384,7 @@ function MatchView({
   const hashOf = (name: string) => [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
   const playerSub = (p: LineupPlayer) => {
     if (lineupInfo === "age") return p.age ? `${p.age} yrs` : p.pos;
+    if (lineupInfo === "height") return p.height || p.pos;
     if (lineupInfo === "stats") return seasonStatOf(p);
     if (lineupInfo === "distance") {
       if (match.state === "pre") return "— km";
@@ -4182,13 +4395,6 @@ function MatchView({
     if (lineupInfo === "speed") {
       const base = /^G/.test(p.pos) ? 24 : /^(D|LB|RB|CB|CD)/.test(p.pos) ? 30 : /^F|LW|RW/.test(p.pos) ? 33 : 31;
       return `~${(base + (hashOf(p.name) % 40) / 10 - (p.age && p.age > 32 ? 1.5 : 0)).toFixed(1)} km/h`;
-    }
-    if (lineupInfo === "value") {
-      const g = leaders.goals.find((x) => normTeam(x.name) === normTeam(p.name));
-      const goals = g ? Number(g.goals) : p.goals ?? 0;
-      const ageFactor = p.age ? Math.max(0.35, 1.6 - Math.abs(p.age - 26) * 0.06) : 1;
-      const v = Math.max(0.5, (2 + goals * 2.2 + (p.starter ? 6 : 2)) * ageFactor);
-      return `~€${v >= 10 ? Math.round(v) : v.toFixed(1)}m`;
     }
     return p.pos;
   };
@@ -4306,6 +4512,7 @@ function MatchView({
   const ratingsSubLine = (p: LineupPlayer) => {
     if (ratingsInfo === "stats") return seasonStatOf(p);
     if (ratingsInfo === "age") return p.age ? `${p.age} yrs` : p.pos;
+    if (ratingsInfo === "height") return p.height || p.pos;
     if (ratingsInfo === "country") return p.country || p.pos;
     return "";
   };
@@ -4387,7 +4594,7 @@ function MatchView({
           {avgBadge(awayAvg)}
         </div>
         <div className="flex gap-2 overflow-x-auto px-3 pt-3 pb-1">
-          {([["ratings", "Ratings"], ["stats", "Season stats"], ["age", "Age"], ["country", "Country"]] as const).map(([key, label]) => (
+          {([["ratings", "Ratings"], ["stats", "Season stats"], ["age", "Age"], ["height", "Height"], ["country", "Country"]] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -4513,7 +4720,7 @@ function MatchView({
           <p className="px-4 pb-4 text-center text-xs text-emerald-100">
             📅 {fmtDay(new Date(match.date))} · {fmtTime(match.date)} WAT
             {match.venue ? ` · 🏟️ ${match.venue}${venueCity ? `, ${venueCity}` : ""}` : ""}
-            {match.broadcast ? ` · 📺 ${match.broadcast}` : ""}
+            {tvList.length ? ` · 📺 ${tvList.join(", ")}` : ""}
             {referee ? ` · Referee: ${referee}` : ""}
           </p>
         ) : null}
@@ -4859,7 +5066,7 @@ function MatchView({
                     {allConfirmed ? (match.state === "in" ? "Live Lineup" : "Confirmed Lineup") : anyPredicted ? "Predicted Lineup" : "Lineup"}
                   </p>
                   <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
-                    {([["names", "Names"], ["distance", "Distance"], ["speed", "Top speed"], ["stats", "Season stats"], ["value", "Transfer value"], ["age", "Age"]] as const).map(([key, label]) => (
+                    {([["names", "Names"], ["stats", "Season stats"], ["age", "Age"], ["height", "Height"], ["distance", "Distance"], ["speed", "Top speed"]] as const).map(([key, label]) => (
                       <button
                         key={key}
                         type="button"
@@ -5090,8 +5297,36 @@ function MatchView({
           const state = liveScore?.state ?? match.state;
           const playerOf = (c: CommentaryItem) => c.player || displayLineups.flatMap((t) => t.players).find((pl) => c.text.includes(pl.name))?.name || "";
           const teamOf = (c: CommentaryItem) => c.team || (normTeam(c.text).includes(normTeam(match.home.name)) ? match.home.name : normTeam(c.text).includes(normTeam(match.away.name)) ? match.away.name : "");
+          const motmOptions = playerStats.filter((x) => x.rating !== null).slice(0, 4);
           return (
           <>
+          <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+            <p className="font-extrabold text-white">🗳️ Who will win?</p>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {([["home", match.home.name], ["draw", "Draw"], ["away", match.away.name]] as const).map(([key, label]) => (
+                <button key={key} type="button" onClick={() => { setWinVote(key); try { localStorage.setItem(`footgoal-vote-${match.id}`, key); } catch { /* ignore */ } }}
+                  className={`min-w-0 rounded-xl px-2 py-2.5 text-sm font-extrabold ${winVote === key ? "bg-emerald-600 text-white ring-1 ring-emerald-300" : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"}`}>
+                  <span className="block truncate">{label}</span>
+                  {winVote === key ? <span className="block text-[11px] font-bold text-emerald-100">Your vote ✓</span> : null}
+                </button>
+              ))}
+            </div>
+            {motmOptions.length > 0 ? (
+              <>
+                <p className="mt-4 font-extrabold text-white">⭐ Man of the match?</p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {motmOptions.map((pl) => (
+                    <button key={`${pl.team}-${pl.name}`} type="button" onClick={() => { setMotmVote(pl.name); try { localStorage.setItem(`footgoal-motm-${match.id}`, pl.name); } catch { /* ignore */ } }}
+                      className={`flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left ${motmVote === pl.name ? "bg-sky-600 text-white ring-1 ring-sky-300" : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"}`}>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-extrabold">{pl.name}</span><span className="block truncate text-[11px] opacity-80">{pl.team}{motmVote === pl.name ? " · Your vote ✓" : ""}</span></span>
+                      <span className="shrink-0 rounded-full bg-black/30 px-2 py-0.5 text-xs font-black tabular-nums">{pl.rating?.toFixed(1)}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            <p className="mt-3 text-[11px] font-semibold text-zinc-500">Votes are saved on your device — your pick, no fake totals.</p>
+          </section>
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
               🎙️ Live commentary
@@ -5113,6 +5348,18 @@ function MatchView({
                   </div>
                   {(crest || team) ? <p className="mt-2 flex items-center gap-1.5 text-xs font-bold text-zinc-500">{crest ? <TeamLogo team={crest} size={18} /> : null}{team}</p> : null}
                   <p className="mt-1.5 text-sm leading-relaxed text-zinc-700">{c.text}</p>
+                  <div className="mt-2 flex gap-1.5">
+                    {["🔥", "👏", "😱", "❤️"].map((emoji) => {
+                      const key = `${c.seq}-${c.minute}`;
+                      const mine = reactions[key] === emoji;
+                      return (
+                        <button key={emoji} type="button" aria-label={`React ${emoji}`} aria-pressed={mine} onClick={() => react(key, emoji)}
+                          className={`rounded-full px-2.5 py-1 text-sm ${mine ? "bg-emerald-600 ring-1 ring-emerald-300" : "bg-white ring-1 ring-zinc-200 hover:bg-emerald-50"}`}>
+                          {emoji}{mine ? <span className="ml-1 text-[11px] font-black text-white">1</span> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </article>
                 );
               })}
@@ -8409,7 +8656,7 @@ export function FootGoal() {
       upcoming: allMatches.filter((m) => m.state === "pre").length,
       favorites: allMatches.filter((m) => favorites.includes(favKey(m))).length,
       following: allMatches.filter((m) => isFollowingMatch(m)).length,
-      ontv: allMatches.filter((m) => Boolean(m.broadcast)).length,
+      ontv: allMatches.filter((m) => nigerianTvChannels(m.broadcast).length > 0).length,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allMatches, liveCount, favorites, teamPage, leaguePage],
@@ -8426,7 +8673,7 @@ export function FootGoal() {
           if (filter === "upcoming" && m.state !== "pre") return false;
           if (filter === "favorites" && !favorites.includes(favKey(m))) return false;
           if (filter === "following" && !isFollowingMatch(m)) return false;
-          if (filter === "ontv" && !m.broadcast) return false;
+          if (filter === "ontv" && nigerianTvChannels(m.broadcast).length === 0) return false;
           if (
             q &&
             !m.home.name.toLowerCase().includes(q) &&
@@ -9033,13 +9280,31 @@ export function FootGoal() {
                 : filter === "following"
                   ? "No followed matches today. Follow a team, league or match first."
                   : filter === "ontv"
-                    ? "No TV broadcast info in the feed for today's matches."
+                    ? "No Nigerian TV listings (SuperSport/GOtv/DStv) in the feed for today's matches yet."
                     : filter === "live"
                   ? "No live matches right now. Check Upcoming for kickoff times."
                   : `No matches found for ${fmtDay(day)}. Try another day or league.`}
             </div>
           ) : (
             <div className="space-y-4">
+              {(() => {
+                const tvMatches = allMatches.filter((m) => nigerianTvChannels(m.broadcast).length > 0)
+                  .sort((a, b) => a.date.localeCompare(b.date));
+                if (tvMatches.length === 0 || filter === "ontv") return null;
+                return (
+                  <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                    <p className="border-b border-zinc-100 bg-[#0a3d2a] px-4 py-3 text-sm font-extrabold text-white">📺 On TV in Nigeria today</p>
+                    {tvMatches.slice(0, 8).map((m) => (
+                      <button key={`tv-${m.id}`} type="button" onClick={() => openMatch(m)} className="flex w-full min-w-0 items-center gap-2 border-b border-zinc-50 px-4 py-2.5 text-left last:border-b-0 hover:bg-emerald-50/60">
+                        <span className="shrink-0 text-xs font-black text-zinc-500 tabular-nums">{m.state === "in" ? "LIVE" : fmtTime(m.date)}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-bold text-zinc-800">{m.home.name} vs {m.away.name}</span>
+                        <span className="max-w-[42%] shrink-0 truncate rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800">{nigerianTvChannels(m.broadcast).join(", ")}</span>
+                      </button>
+                    ))}
+                    <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">SuperSport / GOtv / DStv / Canal+ / StarTimes listings from the data feed — only shown when the feed publishes them.</p>
+                  </section>
+                );
+              })()}
               {sections.map(({ league: l, matches }, sectionIdx) => (
                 <Fragment key={l.code}>
                 <section
@@ -9288,10 +9553,20 @@ export function FootGoal() {
               <button type="button" aria-label="Close" onClick={() => setInfo(null)} className="rounded-full bg-zinc-100 px-2.5 py-1 font-bold text-zinc-600">✕</button>
             </div>
             {info === "tv" ? (
-              <p className="mt-3 text-sm leading-relaxed text-zinc-600">
-                TV channel listings are coming soon. For now, kickoff times for every match are shown
-                on the home page in Nigeria time (WAT), and live matches are marked LIVE.
-              </p>
+              <div className="mt-3">
+                {allMatches.filter((m) => nigerianTvChannels(m.broadcast).length > 0).length > 0 ? (
+                  <div className="max-h-[50dvh] space-y-2 overflow-y-auto">
+                    {allMatches.filter((m) => nigerianTvChannels(m.broadcast).length > 0).sort((a, b) => a.date.localeCompare(b.date)).map((m) => (
+                      <button key={`tvm-${m.id}`} type="button" onClick={() => { setInfo(null); openMatch(m); }} className="flex w-full min-w-0 items-center gap-2 rounded-xl bg-zinc-50 px-3 py-2.5 text-left hover:bg-emerald-50">
+                        <span className="shrink-0 text-xs font-black text-zinc-500 tabular-nums">{m.state === "in" ? "LIVE" : fmtTime(m.date)}</span>
+                        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-zinc-800">{m.home.name} vs {m.away.name}</span><span className="block truncate text-xs font-semibold text-emerald-700">📺 {nigerianTvChannels(m.broadcast).join(", ")}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm leading-relaxed text-zinc-600">No Nigerian TV listings (SuperSport/GOtv/DStv/Canal+/StarTimes) in the feed for today's matches yet. Kickoff times are on the home page in Nigeria time (WAT) — check back closer to kickoff.</p>
+                )}
+              </div>
             ) : info === "faq" ? (
               <div className="mt-3 space-y-3 text-sm leading-relaxed text-zinc-600">
                 <p><strong className="text-zinc-800">How fast are scores?</strong> The live clock ticks every second and live scores refresh every second while a match is live, with goal, red-card and full-time alerts.</p>
