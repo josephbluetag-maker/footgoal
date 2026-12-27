@@ -1622,6 +1622,38 @@ function TeamOfTheWeek({ code, leagueName, onPlayer }: { code: LeagueCode; leagu
   const [xi, setXi] = useState<TotwPlayer[] | null>(() => TOTW_CACHE.get(code) ?? null);
   const [loading, setLoading] = useState(!TOTW_CACHE.has(code));
   const [shared, setShared] = useState("");
+  const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
+  /* ESPN publishes headshots for only ~1-2 players per squad, so fill
+     TOTW faces from Wikipedia thumbnails (same fallback as MatchView). */
+  useEffect(() => {
+    const names = (xi ?? []).filter((pl) => !pl.headshot).map((pl) => pl.name);
+    if (names.length === 0) return;
+    let alive = true;
+    const variants = names.flatMap((n) => [n, `${n} (footballer)`]);
+    void fetch(`https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&format=json&pithumbsize=200&redirects=1&origin=*&titles=${encodeURIComponent(variants.join("|"))}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!alive) return;
+        const found: Record<string, string> = {};
+        /* eslint-disable @typescript-eslint/no-explicit-any */
+        const q: any = d?.query ?? {};
+        const alias = new Map<string, string>();
+        for (const n of q.normalized ?? []) alias.set(normTeam(String(n.to)), String(n.from));
+        for (const r of q.redirects ?? []) alias.set(normTeam(String(r.to)), alias.get(normTeam(String(r.from))) ?? String(r.from));
+        for (const page of Object.values(q.pages ?? {}) as any[]) {
+          const thumb = page?.thumbnail?.source;
+          if (!thumb || !page?.title) continue;
+          const bare = String(page.title).replace(/ \(footballer\)$/i, "");
+          if (!found[normTeam(bare)]) found[normTeam(bare)] = String(thumb);
+          const orig = alias.get(normTeam(String(page.title)));
+          if (orig) found[normTeam(orig)] = String(thumb);
+        }
+        /* eslint-enable @typescript-eslint/no-explicit-any */
+        if (Object.keys(found).length) setWikiPics((prev) => ({ ...prev, ...found }));
+      })
+      .catch(() => { /* jersey circles remain */ });
+    return () => { alive = false; };
+  }, [xi]);
   useEffect(() => {
     if (TOTW_CACHE.has(code)) { setXi(TOTW_CACHE.get(code) ?? null); setLoading(false); return; }
     let alive = true;
@@ -1644,10 +1676,10 @@ function TeamOfTheWeek({ code, leagueName, onPlayer }: { code: LeagueCode; leagu
         for (const sm of summaries) {
           if (sm.status !== "fulfilled") continue;
           const heads = new Map<string, string>();
-          for (const lu of parseLineups(sm.value)) for (const pl of lu.players) if (pl.headshot) heads.set(normTeam(pl.name), pl.headshot);
+          for (const lu of parseLineups(sm.value)) for (const pl of lu.players) if (pl.headshot) { heads.set(normTeam(pl.name), pl.headshot); if (pl.id) heads.set(`id:${pl.id}`, pl.headshot); }
           for (const st of parsePlayerStats(sm.value)) {
             if (st.rating === null) continue;
-            cand.push({ id: st.id, name: st.name, team: st.team, pos: st.pos, rating: st.rating, jersey: st.jersey, headshot: heads.get(normTeam(st.name)) });
+            cand.push({ id: st.id, name: st.name, team: st.team, pos: st.pos, rating: st.rating, jersey: st.jersey, headshot: (st.id ? heads.get(`id:${st.id}`) : undefined) ?? heads.get(normTeam(st.name)) });
           }
         }
         const group = (pos: string) => /^G/.test(pos) ? "GK" : /^(D|LB|RB|CB|CD|LWB|RWB)/.test(pos) ? "DEF" : /^(F|LW|RW|ST|CF)/.test(pos) ? "FWD" : "MID";
@@ -1723,7 +1755,7 @@ function TeamOfTheWeek({ code, leagueName, onPlayer }: { code: LeagueCode; leagu
               {line.map((pl) => (
                 <button key={`${pl.team}-${pl.name}`} type="button" onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: pl.team, league: code })} className="flex w-[72px] min-w-0 flex-col items-center text-center">
                   <span className="relative">
-                    <FaceImg srcs={[pl.headshot]} name={pl.name} jersey={pl.jersey} size={42} ring="ffffff" />
+                    <FaceImg key={`${pl.name}-${wikiPics[normTeam(pl.name)] ?? ""}`} srcs={[pl.headshot, wikiPics[normTeam(pl.name)]]} name={pl.name} jersey={pl.jersey} size={42} ring="ffffff" />
                     <span className={`absolute -top-1.5 -right-2.5 rounded-full px-1.5 py-px text-[10px] font-black whitespace-nowrap text-white shadow ${pl.rating >= 7 ? "bg-emerald-500" : pl.rating >= 6 ? "bg-orange-500" : "bg-red-500"}`}>{pl.rating.toFixed(1)}</span>
                   </span>
                   <span className="mt-1 w-full text-[11px] leading-tight font-bold break-words text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{pl.name.split(" ").slice(-1)[0]}</span>
@@ -3311,6 +3343,25 @@ function FaceImg({ srcs, name, jersey, size, ring }: { srcs: (string | undefined
     />
   );
 }
+/* ESPN height shapes vary by endpoint: summary roster athlete may omit
+   it entirely, squad roster carries displayHeight ("6' 1\""), other
+   payloads carry numeric height in inches (73) or cm (185). Normalize
+   only real published values; never invent one. */
+function normalizeHeight(raw: unknown): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const text = String(raw).trim();
+  if (!text || text === "0") return undefined;
+  if (/['"′″]|\b(cm|m)\b/i.test(text)) return text.replace(/\s+/g, " ");
+  const n = Number(text);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  if (n >= 120 && n <= 230) return `${Math.round(n)}cm`;
+  if (n >= 48 && n <= 96) return `${Math.floor(n / 12)}'${Math.round(n % 12)}"`;
+  if (n > 1.2 && n < 2.3) return `${Math.round(n * 100)}cm`;
+  return undefined;
+}
+function athleteHeight(a: any): string | undefined {
+  return normalizeHeight(a?.displayHeight ?? a?.heightDisplay ?? a?.height);
+}
 function parseLineups(data: any): TeamLineup[] {
   const rosters: any[] = data?.rosters ?? data?.boxscore?.rosters ?? [];
   return rosters
@@ -3339,7 +3390,7 @@ function parseLineups(data: any): TeamLineup[] {
             starter: p?.starter === true,
             headshot: headshotFor(id, p?.athlete?.headshot?.href as string | undefined),
             age: Number(p?.athlete?.age) || undefined,
-            height: String(p?.athlete?.displayHeight ?? p?.athlete?.height ?? "") || undefined,
+            height: athleteHeight(p?.athlete),
             country: String(p?.athlete?.citizenship ?? p?.athlete?.flag?.alt ?? p?.athlete?.birthPlace?.country ?? p?.athlete?.nationality ?? "") || undefined,
             goals: stat("totalGoals"),
             assists: stat("goalAssists"),
@@ -3752,6 +3803,10 @@ function MatchView({
   const [ratingsInfo, setRatingsInfo] = useState<"ratings" | "stats" | "age" | "height" | "country">("ratings");
   const [injuries, setInjuries] = useState<Injury[]>([]);
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
+  /* Squad-roster bio (age/height/country/headshot) keyed by athlete id
+     and normalized name. Confirmed summary lineups often omit height,
+     so enrich from the same team roster endpoint predicted lineups use. */
+  const [squadBio, setSquadBio] = useState<Record<string, { age?: number; height?: string; country?: string; headshot?: string }>>({});
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
@@ -3948,7 +4003,7 @@ function MatchView({
         logo: lu.logo ?? team.logo,
         players: lu.players.map((p) => {
           const a = squad.find((x: any) => String(x?.id ?? "") === String(p.id ?? "") || normTeam(String(x?.displayName ?? "")) === normTeam(p.name));
-          return a ? { ...p, age: p.age ?? (Number(a.age) || undefined), height: p.height ?? (String(a.displayHeight ?? a.height ?? "") || undefined), jersey: p.jersey || String(a.jersey ?? ""), headshot: p.headshot ?? headshotFor(p.id, a.headshot?.href) } : p;
+          return a ? { ...p, age: p.age ?? (Number(a.age) || undefined), height: p.height ?? athleteHeight(a), jersey: p.jersey || String(a.jersey ?? ""), headshot: p.headshot ?? headshotFor(p.id, a.headshot?.href) } : p;
         }),
       });
       const last = lastOf(team.name);
@@ -3969,7 +4024,7 @@ function MatchView({
         const rest = squad.filter((a: any) => !pick.includes(a)).slice(0, 9);
         const toPlayer = (a: any, starter: boolean): LineupPlayer => {
           const id = a?.id ? String(a.id) : undefined;
-          return { id, name: String(a?.displayName ?? ""), jersey: String(a?.jersey ?? ""), pos: String(a?.position?.abbreviation ?? ""), starter, headshot: headshotFor(id, a?.headshot?.href), age: Number(a?.age) || undefined, height: String(a?.displayHeight ?? a?.height ?? "") || undefined, country: String(a?.citizenship ?? a?.flag?.alt ?? a?.birthPlace?.country ?? a?.nationality ?? "") || undefined };
+          return { id, name: String(a?.displayName ?? ""), jersey: String(a?.jersey ?? ""), pos: String(a?.position?.abbreviation ?? ""), starter, headshot: headshotFor(id, a?.headshot?.href), age: Number(a?.age) || undefined, height: athleteHeight(a), country: String(a?.citizenship ?? a?.flag?.alt ?? a?.birthPlace?.country ?? a?.nationality ?? "") || undefined };
         };
         return { lu: { team: team.name, id: team.id, logo: team.logo, formation: "4-3-3", coach: "", predicted: true, source: `Predicted from the ${team.name} squad in the feed`, players: [...pick.map((a: any) => toPlayer(a, true)), ...rest.map((a: any) => toPlayer(a, false))] }, absences };
       }
@@ -3984,6 +4039,40 @@ function MatchView({
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [match.id, seasonMatches.length]);
+
+  useEffect(() => {
+    let alive = true;
+    const teams = [match.home, match.away].filter((t) => t.id);
+    if (teams.length === 0) return;
+    void Promise.allSettled(teams.map((t) =>
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league}/teams/${t.id}/roster`).then((r) => r.json()),
+    )).then((results) => {
+      if (!alive) return;
+      const out: Record<string, { age?: number; height?: string; country?: string; headshot?: string }> = {};
+      for (const res of results) {
+        if (res.status !== "fulfilled") continue;
+        /* eslint-disable @typescript-eslint/no-explicit-any */
+        const d: any = res.value;
+        const athletes: any[] = Array.isArray(d?.athletes) ? d.athletes : Array.isArray(d?.athletes?.items) ? d.athletes.items : [];
+        for (const a of athletes) {
+          if (!a) continue;
+          const bio = {
+            age: Number(a.age) || undefined,
+            height: athleteHeight(a),
+            country: String(a.citizenship ?? a.flag?.alt ?? a.birthPlace?.country ?? a.nationality ?? "") || undefined,
+            headshot: headshotFor(a.id ? String(a.id) : undefined, typeof a.headshot === "string" ? a.headshot : a.headshot?.href),
+          };
+          if (a.id) out[`id:${String(a.id)}`] = bio;
+          const nm = String(a.displayName ?? a.fullName ?? a.shortName ?? "");
+          if (nm) out[`name:${normTeam(nm)}`] = bio;
+        }
+        /* eslint-enable @typescript-eslint/no-explicit-any */
+      }
+      if (Object.keys(out).length) setSquadBio(out);
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [match.id, match.home.id, match.away.id, match.league]);
 
   // Lineups usually land about an hour before kickoff: refresh the summary
   // every 60s, every 20s inside 75 minutes of kickoff, and every 1s while
@@ -4382,9 +4471,11 @@ function MatchView({
     return `${goals ?? 0}G · ${assists ?? 0}A`;
   };
   const hashOf = (name: string) => [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
+  const bioOf = (p: LineupPlayer) => (p.id ? squadBio[`id:${p.id}`] : undefined) ?? squadBio[`name:${normTeam(p.name)}`];
   const playerSub = (p: LineupPlayer) => {
-    if (lineupInfo === "age") return p.age ? `${p.age} yrs` : p.pos;
-    if (lineupInfo === "height") return p.height || p.pos;
+    const bio = bioOf(p);
+    if (lineupInfo === "age") return (p.age ?? bio?.age) ? `${p.age ?? bio?.age} yrs` : "—";
+    if (lineupInfo === "height") return p.height ?? bio?.height ?? "—";
     if (lineupInfo === "stats") return seasonStatOf(p);
     if (lineupInfo === "distance") {
       if (match.state === "pre") return "— km";
@@ -4403,6 +4494,7 @@ function MatchView({
       key={`${p.name}-${p.headshot ?? ""}-${wikiPics[normTeam(p.name)] ?? ""}`}
       srcs={[
         p.headshot,
+        bioOf(p)?.headshot,
         p.headshot && p.headshot.startsWith("http") ? `https://a.espncdn.com/combiner/i?img=${encodeURIComponent(p.headshot.replace(/^https:\/\/a\.espncdn\.com/, ""))}&w=96&h=96&scale=crop` : undefined,
         wikiPics[normTeam(p.name)],
       ]}
@@ -4510,10 +4602,11 @@ function MatchView({
     return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? `🅰️${st.assists > 1 ? st.assists : ""}` : "", st.yellow ? (st.yellow > 1 ? "🟨🟥" : "🟨") : "", st.red && st.yellow <= 1 ? "🟥" : "", st.ownGoals ? "🔴⚽" : ""].filter(Boolean).join(" ");
   };
   const ratingsSubLine = (p: LineupPlayer) => {
+    const bio = bioOf(p);
     if (ratingsInfo === "stats") return seasonStatOf(p);
-    if (ratingsInfo === "age") return p.age ? `${p.age} yrs` : p.pos;
-    if (ratingsInfo === "height") return p.height || p.pos;
-    if (ratingsInfo === "country") return p.country || p.pos;
+    if (ratingsInfo === "age") return (p.age ?? bio?.age) ? `${p.age ?? bio?.age} yrs` : "—";
+    if (ratingsInfo === "height") return p.height ?? bio?.height ?? "—";
+    if (ratingsInfo === "country") return p.country ?? bio?.country ?? "—";
     return "";
   };
   const ratingsChip = (lu: TeamLineup, p: LineupPlayer, wide: boolean) => {
@@ -5318,7 +5411,7 @@ function MatchView({
                   {motmOptions.map((pl) => (
                     <button key={`${pl.team}-${pl.name}`} type="button" onClick={() => { setMotmVote(pl.name); try { localStorage.setItem(`footgoal-motm-${match.id}`, pl.name); } catch { /* ignore */ } }}
                       className={`flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left ${motmVote === pl.name ? "bg-sky-600 text-white ring-1 ring-sky-300" : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"}`}>
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-extrabold">{pl.name}</span><span className="block truncate text-[11px] opacity-80">{pl.team}{motmVote === pl.name ? " · Your vote ✓" : ""}</span></span>
+                      <span className="min-w-0 flex-1"><span className="block text-[13px] leading-tight font-extrabold break-words">{pl.name}</span><span className="block text-[11px] leading-tight break-words opacity-80">{pl.team}{motmVote === pl.name ? " · Your vote ✓" : ""}</span></span>
                       <span className="shrink-0 rounded-full bg-black/30 px-2 py-0.5 text-xs font-black tabular-nums">{pl.rating?.toFixed(1)}</span>
                     </button>
                   ))}
@@ -9258,6 +9351,29 @@ export function FootGoal() {
             })}
           </div>
 
+          {(() => {
+            const tvMatches = allMatches.filter((m) => nigerianTvChannels(m.broadcast).length > 0)
+              .sort((a, b) => a.date.localeCompare(b.date));
+            return (
+              <section className="mb-4 overflow-hidden rounded-2xl bg-white shadow-sm">
+                <p className="border-b border-zinc-100 bg-[#0a3d2a] px-4 py-3 text-sm font-extrabold text-white">📺 On TV in Nigeria today</p>
+                {tvMatches.length > 0 ? tvMatches.slice(0, 8).map((m) => (
+                  <button key={`tv-${m.id}`} type="button" onClick={() => openMatch(m)} className="flex w-full min-w-0 items-center gap-2 border-b border-zinc-50 px-4 py-2.5 text-left last:border-b-0 hover:bg-emerald-50/60">
+                    <span className="shrink-0 text-xs font-black text-zinc-500 tabular-nums">{m.state === "in" ? "LIVE" : fmtTime(m.date)}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-bold text-zinc-800">{m.home.name} vs {m.away.name}</span>
+                    <span className="max-w-[42%] shrink-0 truncate rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800">{nigerianTvChannels(m.broadcast).join(", ")}</span>
+                  </button>
+                )) : (
+                  <div className="px-4 py-3">
+                    <p className="text-sm font-semibold text-zinc-600">No Nigerian TV listings in the feed for today yet — check back before kickoff.</p>
+                    <button type="button" onClick={() => setInfo("tv")} className="mt-2 rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700">TV schedules</button>
+                  </div>
+                )}
+                <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">SuperSport / GOtv / DStv / Canal+ / StarTimes listings from the data feed — only shown when the feed publishes them.</p>
+              </section>
+            );
+          })()}
+
           {loading && allMatches.length === 0 ? (
             <div className="rounded-2xl bg-white py-16 text-center text-zinc-400 shadow-sm">
               ⚽ Loading matches…
@@ -9287,24 +9403,6 @@ export function FootGoal() {
             </div>
           ) : (
             <div className="space-y-4">
-              {(() => {
-                const tvMatches = allMatches.filter((m) => nigerianTvChannels(m.broadcast).length > 0)
-                  .sort((a, b) => a.date.localeCompare(b.date));
-                if (tvMatches.length === 0 || filter === "ontv") return null;
-                return (
-                  <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-                    <p className="border-b border-zinc-100 bg-[#0a3d2a] px-4 py-3 text-sm font-extrabold text-white">📺 On TV in Nigeria today</p>
-                    {tvMatches.slice(0, 8).map((m) => (
-                      <button key={`tv-${m.id}`} type="button" onClick={() => openMatch(m)} className="flex w-full min-w-0 items-center gap-2 border-b border-zinc-50 px-4 py-2.5 text-left last:border-b-0 hover:bg-emerald-50/60">
-                        <span className="shrink-0 text-xs font-black text-zinc-500 tabular-nums">{m.state === "in" ? "LIVE" : fmtTime(m.date)}</span>
-                        <span className="min-w-0 flex-1 truncate text-sm font-bold text-zinc-800">{m.home.name} vs {m.away.name}</span>
-                        <span className="max-w-[42%] shrink-0 truncate rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-800">{nigerianTvChannels(m.broadcast).join(", ")}</span>
-                      </button>
-                    ))}
-                    <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">SuperSport / GOtv / DStv / Canal+ / StarTimes listings from the data feed — only shown when the feed publishes them.</p>
-                  </section>
-                );
-              })()}
               {sections.map(({ league: l, matches }, sectionIdx) => (
                 <Fragment key={l.code}>
                 <section
