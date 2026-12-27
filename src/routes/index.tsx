@@ -1404,36 +1404,83 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
   if (rows.length === 0) {
     return <p className="px-4 py-6 text-center text-sm text-zinc-400">Table loading or not available.</p>;
   }
-  // CSS grid rows (not <table>): table-fixed with fixed-px stat/Form
-  // columns + a % team column collapsed the team column to blank in
-  // narrow containers. Grid gives team minmax(0,1fr) — it always gets
-  // every leftover pixel, names truncate inside it, never vanish.
-  const gridCols = mini
-    ? "grid-cols-[24px_minmax(0,1fr)_28px_34px_38px]"
+  // Container-query grid rows. Viewport breakpoints were the bug: at a
+  // 1024px viewport the shell sidebars (220 + 300 + gaps/padding) leave
+  // only ~440px for this table, but the old sm: fixed columns summed to
+  // 442px, so minmax(0,1fr) team collapsed to ~0 and names went blank
+  // (same on league overview xl, match and team pages). Now columns are
+  // chosen by the CONTAINER width and team is minmax(130px,1fr): names
+  // can never go below 130px — lower-priority columns hide instead
+  // (+/- first, then W/D/L; # Team PL GD PTS always; Form kept on phone).
+  // Below ~346px container the inner row keeps its minimum width and
+  // scrolls sideways rather than crushing the team column.
+  const rowCls = mini
+    ? "fg-st-row fg-st-mini"
     : xg
       ? full
-        ? "grid-cols-[24px_minmax(0,1fr)_28px_44px_50px_38px_88px] sm:grid-cols-[36px_minmax(0,1fr)_36px_56px_56px_56px_48px_118px]"
-        : "grid-cols-[24px_minmax(0,1fr)_28px_44px_50px_38px] sm:grid-cols-[36px_minmax(0,1fr)_36px_56px_56px_56px_48px]"
+        ? "fg-st-row fg-st-xgfull"
+        : "fg-st-row fg-st-xgshort"
       : full
-        ? "grid-cols-[24px_minmax(0,1fr)_28px_34px_38px_88px] sm:grid-cols-[36px_minmax(0,1fr)_36px_36px_36px_36px_56px_40px_48px_118px]"
-        : "grid-cols-[24px_minmax(0,1fr)_28px_34px_38px] sm:grid-cols-[36px_minmax(0,1fr)_36px_36px_36px_36px_40px_48px]";
+        ? "fg-st-row fg-st-full"
+        : "fg-st-row fg-st-short";
   const headCls = "px-0.5 py-2 text-center font-semibold";
   const cellCls = "px-0.5 py-1.5 text-center tabular-nums";
   return (
-    <div>
-      <div className={`grid ${gridCols} items-center border-b border-zinc-100 text-xs text-zinc-400`}>
+    <div className="fg-standings">
+      <style>{`
+        .fg-standings{container-type:inline-size;overflow-x:auto}
+        .fg-st-inner{min-width:254px}
+        .fg-st-inner-fgfull{min-width:346px}
+        .fg-st-inner-fgxg{min-width:310px}
+        .fg-st-row{display:grid;align-items:center;font-size:13px}
+        .fg-st-mini{grid-template-columns:24px minmax(130px,1fr) 28px 34px 38px}
+        .fg-st-short{grid-template-columns:24px minmax(130px,1fr) 28px 34px 38px}
+        .fg-st-full{grid-template-columns:24px minmax(130px,1fr) 28px 34px 38px 92px}
+        .fg-st-xgshort{grid-template-columns:24px minmax(130px,1fr) 28px 42px 48px 38px}
+        .fg-st-xgfull{grid-template-columns:24px minmax(130px,1fr) 28px 42px 48px 38px}
+        .fg-col-wdl,.fg-col-gfga,.fg-col-xga,.fg-name-full{display:none}
+        .fg-st-xgfull .fg-col-form{display:none}
+        @container (min-width:436px){
+          .fg-col-wdl{display:block}
+          .fg-st-short{grid-template-columns:26px minmax(130px,1fr) 30px 28px 28px 28px 34px 38px}
+          .fg-st-full{grid-template-columns:26px minmax(130px,1fr) 30px 28px 28px 28px 34px 38px 92px}
+          .fg-st-xgshort .fg-col-xga{display:block}
+          .fg-st-xgshort{grid-template-columns:26px minmax(130px,1fr) 30px 44px 48px 50px 40px}
+          .fg-st-xgfull .fg-col-form{display:block}
+          .fg-st-xgfull{grid-template-columns:26px minmax(130px,1fr) 30px 44px 50px 40px 92px}
+        }
+        @container (min-width:560px){
+          .fg-name-short{display:none}
+          .fg-name-full{display:block}
+        }
+        @container (min-width:600px){
+          .fg-st-row{font-size:14px}
+          .fg-col-gfga{display:block}
+          .fg-st-short{grid-template-columns:32px minmax(130px,1fr) 34px 32px 32px 32px 38px 42px}
+          .fg-st-full{grid-template-columns:32px minmax(130px,1fr) 34px 32px 32px 32px 54px 38px 42px 96px}
+          .fg-st-xgshort{grid-template-columns:32px minmax(130px,1fr) 34px 52px 52px 54px 42px}
+          .fg-st-xgfull .fg-col-xga{display:block}
+          .fg-st-xgfull{grid-template-columns:32px minmax(130px,1fr) 34px 52px 52px 54px 42px 96px}
+        }
+        @container (min-width:820px){
+          .fg-st-full{grid-template-columns:36px minmax(130px,1fr) 38px 36px 36px 36px 58px 42px 46px 104px}
+          .fg-st-xgfull{grid-template-columns:36px minmax(130px,1fr) 38px 56px 56px 58px 46px 104px}
+        }
+      `}</style>
+      <div className={`fg-st-inner ${full && !xg ? "fg-st-inner-fgfull" : xg ? "fg-st-inner-fgxg" : ""}`}>
+      <div className={`${rowCls} border-b border-zinc-100 text-xs text-zinc-400`}>
         <span className="px-2 py-2 font-semibold">#</span>
         <span className="min-w-0 px-1 py-2 font-semibold">Team</span>
         <span className={headCls}>{full ? "PL" : "P"}</span>
         {xg ? <span className={headCls}>xG</span> : null}
-        {xg ? <span className={`hidden sm:block ${headCls}`}>xGA</span> : null}
-        {!mini && !xg ? <span className={`hidden sm:block ${headCls}`}>W</span> : null}
-        {!mini && !xg ? <span className={`hidden sm:block ${headCls}`}>D</span> : null}
-        {!mini && !xg ? <span className={`hidden sm:block ${headCls}`}>L</span> : null}
-        {full && !xg ? <span className={`hidden sm:block ${headCls}`}>+/-</span> : null}
+        {xg ? <span className={`fg-col-xga ${headCls}`}>xGA</span> : null}
+        {!mini && !xg ? <span className={`fg-col-wdl ${headCls}`}>W</span> : null}
+        {!mini && !xg ? <span className={`fg-col-wdl ${headCls}`}>D</span> : null}
+        {!mini && !xg ? <span className={`fg-col-wdl ${headCls}`}>L</span> : null}
+        {full && !xg ? <span className={`fg-col-gfga ${headCls}`}>+/-</span> : null}
         <span className={headCls}>{xg ? "xGD" : "GD"}</span>
         <span className="px-1 py-2 text-center font-semibold">PTS</span>
-        {full ? <span className="px-1 py-2 font-semibold">Form</span> : null}
+        {full ? <span className="fg-col-form px-1 py-2 font-semibold">Form</span> : null}
       </div>
       <div>
         {shown.map((r, idx) => {
@@ -1444,7 +1491,7 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
           return (
             <div
               key={r.pos}
-              className={`grid ${gridCols} items-center text-[13px] sm:text-sm ${zoneEnds ? "border-b-2 border-zinc-200" : "border-b border-zinc-50"} last:border-b-0 ${isMatchTeam ? "font-extrabold" : ""}`}
+              className={`${rowCls} ${zoneEnds ? "border-b-2 border-zinc-200" : "border-b border-zinc-50"} last:border-b-0 ${isMatchTeam ? "font-extrabold" : ""}`}
             >
               <span className="relative px-2 py-1.5 text-zinc-400 tabular-nums">
                 {zone ? <span aria-hidden className={`absolute top-0 bottom-0 left-0 w-1 ${zone.bar}`} title={zone.label} /> : null}
@@ -1454,23 +1501,24 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
                 {r.logo ? <img src={r.logo} alt="" width={18} height={18} className="h-[18px] w-[18px] shrink-0 object-contain" loading="lazy" /> : null}
                 {r.live ? <span aria-hidden title="Playing now" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" /> : null}
                 <button type="button" disabled={!onTeam} title={r.name} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`min-w-0 flex-1 truncate text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>
-                  <span className={mini ? "block truncate" : "block truncate sm:hidden"}>{shortTeamName(r.name)}</span>
-                  {mini ? null : <span className="hidden truncate sm:block">{r.name}</span>}
+                  <span className={mini ? "block truncate" : "fg-name-short block truncate"}>{shortTeamName(r.name)}</span>
+                  {mini ? null : <span className="fg-name-full truncate">{r.name}</span>}
                 </button>
               </span>
               <span className={cellCls}>{r.p}</span>
               {xg ? <span className={`${cellCls} font-bold`}>{r.xg ?? "-"}</span> : null}
-              {xg ? <span className={`hidden sm:block ${cellCls}`}>{r.xga ?? "-"}</span> : null}
-              {!mini && !xg ? <span className={`hidden sm:block ${cellCls}`}>{r.w}</span> : null}
-              {!mini && !xg ? <span className={`hidden sm:block ${cellCls}`}>{r.d}</span> : null}
-              {!mini && !xg ? <span className={`hidden sm:block ${cellCls}`}>{r.l}</span> : null}
-              {full && !xg ? <span className={`hidden whitespace-nowrap sm:block ${cellCls}`}>{r.gf}-{r.ga}</span> : null}
+              {xg ? <span className={`fg-col-xga ${cellCls}`}>{r.xga ?? "-"}</span> : null}
+              {!mini && !xg ? <span className={`fg-col-wdl ${cellCls}`}>{r.w}</span> : null}
+              {!mini && !xg ? <span className={`fg-col-wdl ${cellCls}`}>{r.d}</span> : null}
+              {!mini && !xg ? <span className={`fg-col-wdl ${cellCls}`}>{r.l}</span> : null}
+              {full && !xg ? <span className={`fg-col-gfga whitespace-nowrap ${cellCls}`}>{r.gf}-{r.ga}</span> : null}
               <span className={cellCls}>{xg ? ((Number(r.xg) || 0) - (Number(r.xga) || 0)).toFixed(2) : r.gd}</span>
               <span className="px-1 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</span>
-              {full ? <span className="whitespace-nowrap px-1 py-1.5"><FormBadges form={r.form} loading={formLoading} /></span> : null}
+              {full ? <span className="fg-col-form whitespace-nowrap px-0.5 py-1.5"><FormBadges form={r.form} loading={formLoading} /></span> : null}
             </div>
           );
         })}
+      </div>
       </div>
       {legend && legendZones.length > 0 ? (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 px-4 py-2.5 text-[11px] font-semibold text-zinc-600">
@@ -1486,20 +1534,20 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
 function FormBadges({ form, loading = false }: { form: string; loading?: boolean }) {
   if (!form && loading) {
     return (
-      <span className="inline-flex gap-0.5 sm:gap-1" aria-label="Form loading" title="Form loading…">
+      <span className="inline-flex gap-0.5" aria-label="Form loading" title="Form loading…">
         {[0, 1, 2, 3, 4].map((i) => (
-          <span key={i} className="h-4 w-4 animate-pulse rounded bg-zinc-200 sm:h-5 sm:w-5" />
+          <span key={i} className="h-4 w-4 animate-pulse rounded bg-zinc-200" />
         ))}
       </span>
     );
   }
   if (!form) return <span className="text-zinc-300">-</span>;
   return (
-    <span className="inline-flex gap-0.5 sm:gap-1" title={`Last ${form.length}: ${form.split("").join(" ")} (oldest first)`}>
+    <span className="inline-flex gap-0.5" title={`Last ${form.length}: ${form.split("").join(" ")} (oldest first)`}>
       {form.split("").map((r, i) => (
         <span
           key={i}
-          className={`flex h-4 w-4 items-center justify-center rounded text-[9px] font-extrabold text-white sm:h-5 sm:w-5 sm:text-[10px] ${
+          className={`flex h-4 w-4 items-center justify-center rounded text-[9px] font-extrabold text-white ${
             r === "W" ? "bg-emerald-500" : r === "L" ? "bg-red-500" : "bg-zinc-400"
           }`}
         >
