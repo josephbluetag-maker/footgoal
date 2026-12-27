@@ -3138,8 +3138,8 @@ function fetchCityWeather(city: string, country: string): Promise<string> {
   const job = (async () => {
     try {
       const geo = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=5&language=en&format=json`).then((r) => r.json());
-      const places: { latitude: number; longitude: number; country?: string }[] = geo?.results ?? [];
-      const place = places.find((x) => country && (x.country ?? "").toLowerCase() === country.toLowerCase()) ?? places[0];
+      const places: { latitude: number; longitude: number; country?: string; admin1?: string }[] = geo?.results ?? [];
+      const place = places.find((x) => country && [x.country, x.admin1].some((v) => (v ?? "").toLowerCase() === country.toLowerCase())) ?? places[0];
       if (!place) return "";
       const fc = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,weather_code,wind_speed_10m`).then((r) => r.json());
       const cur = fc?.current;
