@@ -4234,7 +4234,9 @@ function MatchView({
     </button>
   );
   const teamAvgRating = (lu: TeamLineup) => {
-    const rs = lu.players.filter((p) => p.starter).map((p) => statOf(p)?.rating).filter((r): r is number => r !== null && r !== undefined);
+    /* Same pool as the Ratings list below (everyone who played, unused
+       subs unrated) so pitch/lineup header and list averages agree. */
+    const rs = ratedOf(lu.team).map((x) => x.rating).filter((r): r is number => r !== null);
     return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
   };
   const ratingColor = (r: number) => (r >= 7 ? "bg-emerald-500" : r >= 6 ? "bg-amber-500" : "bg-red-500");
@@ -4316,7 +4318,7 @@ function MatchView({
         type="button"
         key={`rp-${lu.team}-${p.jersey}-${p.name}`}
         onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })}
-        className={`flex shrink-0 flex-col items-center text-center ${wide ? "w-[84px]" : "w-[64px]"}`}
+        className={`flex min-w-0 flex-col items-center text-center ${wide ? "w-full max-w-[84px]" : "w-16"}`}
       >
         <span className="relative">
           {playerFace(lu, p, wide ? 48 : 40)}
@@ -4353,9 +4355,9 @@ function MatchView({
       const lines = formationLines(lu);
       const shown = flip ? [...lines].reverse() : lines;
       return (
-        <div className="flex min-h-[540px] flex-1 items-stretch justify-between px-1 py-3">
+        <div className="flex min-h-[540px] min-w-0 flex-1 items-stretch justify-between px-1 py-3">
           {shown.map((line, i) => (
-            <div key={i} className="flex flex-col items-center justify-around gap-1">
+            <div key={i} className="flex min-w-0 flex-1 flex-col items-center justify-around gap-1">
               {line.map((pl) => ratingsChip(lu, pl, true))}
             </div>
           ))}
@@ -4363,7 +4365,16 @@ function MatchView({
       );
     };
     return (
-      <section className="overflow-hidden rounded-2xl bg-emerald-700 shadow-sm">
+      <section className="fg-rp overflow-hidden rounded-2xl bg-emerald-700 shadow-sm">
+        <style>{`
+          .fg-rp{container-type:inline-size}
+          .fg-rp-v{display:block}
+          .fg-rp-h{display:none}
+          @container (min-width:760px){
+            .fg-rp-v{display:none}
+            .fg-rp-h{display:block}
+          }
+        `}</style>
         <div className="flex items-center gap-2 bg-[#0a3d2a] px-3 py-2.5 text-white">
           {avgBadge(homeAvg)}
           {homeLu.logo ? <img src={homeLu.logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}
@@ -4384,8 +4395,11 @@ function MatchView({
             </button>
           ))}
         </div>
-        {/* Phone: vertical pitch, home top, away bottom */}
-        <div className="relative md:hidden">
+        {/* Narrow container (phone, or desktop with sidebars): vertical
+            pitch, home top, away bottom. Container query, not viewport:
+            at 1024px viewport the main column is only ~440px, and the
+            horizontal pitch (10 x 84px columns) clipped the away XI. */}
+        <div className="fg-rp-v relative">
           <div className="pointer-events-none absolute inset-x-8 top-0 h-12 rounded-b-lg border-2 border-t-0 border-white/20" />
           <div className="pointer-events-none absolute inset-x-8 bottom-0 h-12 rounded-t-lg border-2 border-b-0 border-white/20" />
           <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/20" />
@@ -4395,8 +4409,8 @@ function MatchView({
             {vHalf(awayLu, true)}
           </div>
         </div>
-        {/* Tablet/desktop: horizontal pitch like the reference */}
-        <div className="relative hidden md:block">
+        {/* Wide container (>=760px): horizontal pitch like the reference */}
+        <div className="fg-rp-h relative">
           <div className="pointer-events-none absolute top-1/2 left-0 h-56 w-16 -translate-y-1/2 rounded-r-lg border-2 border-l-0 border-white/20" />
           <div className="pointer-events-none absolute top-1/2 right-0 h-56 w-16 -translate-y-1/2 rounded-l-lg border-2 border-r-0 border-white/20" />
           <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 border-l-2 border-white/25" />
