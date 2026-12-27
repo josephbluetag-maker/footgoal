@@ -8829,8 +8829,8 @@ export function FootGoal() {
         if ("Notification" in window && Notification.permission === "granted") {
           const opts: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
             body,
-            icon: "/logo.svg?v=2",
-            badge: "/logo.svg?v=2",
+            icon: "/icon-192.png",
+            badge: "/icon-192.png",
             tag: dedupeKey ?? `footgoal-${matchId}-${kind}`,
             renotify: true,
             vibrate: [120, 60, 120],
