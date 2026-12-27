@@ -781,23 +781,45 @@ async function fetchLeagueFixtures(
    and the player showed as a number circle everywhere. Known-photo
    map + title aliases + a Wikipedia search fallback fix that class. */
 const PEDRO_PHOTO = "https://upload.wikimedia.org/wikipedia/commons/1/1d/Jo%C3%A3o_Pedro%2C_2025_FIFA_Club_World_Cup_final_%2854654843615%29.jpg";
+const BARNES_PHOTO = "https://upload.wikimedia.org/wikipedia/commons/thumb/e/eb/Harvey_Barnes_and_Rodrigo_Muniz_24052026_%281%29.jpg/250px-Harvey_Barnes_and_Rodrigo_Muniz_24052026_%281%29.jpg";
 const KNOWN_PLAYER_PHOTOS: Record<string, string> = {
   "jo o pedro": PEDRO_PHOTO,
   "joao pedro": PEDRO_PHOTO,
+  "harvey barnes": BARNES_PHOTO,
+  "h barnes": BARNES_PHOTO,
+  barnes: BARNES_PHOTO,
 };
+/* Surname-aware known-photo lookup: feed rows sometimes carry the
+   shortName ("H. Barnes") instead of the full displayName, which
+   defeated exact-name photo/team matching and left "HB" initials. */
+function knownPlayerPhoto(name: string): string | undefined {
+  const n = normTeam(name);
+  if (KNOWN_PLAYER_PHOTOS[n]) return KNOWN_PLAYER_PHOTOS[n];
+  const tokens = n.split(" ").filter(Boolean);
+  const surname = tokens[tokens.length - 1];
+  // Surname alone only for "Barnes" / "H. Barnes" / "Harvey Barnes",
+  // never another Barnes (wrong-face guard).
+  if (surname === "barnes" && (tokens.length === 1 || tokens[0] === "h" || tokens[0] === "harvey")) {
+    return KNOWN_PLAYER_PHOTOS[surname];
+  }
+  return undefined;
+}
 const WIKI_TITLE_ALIASES: Record<string, string[]> = {
   "jo o pedro": ["João Pedro (footballer, born 2001)"],
   "joao pedro": ["João Pedro (footballer, born 2001)"],
   // Alysson (Aston Villa): bare name is a disambiguation page and his
   // real article currently carries no photo, so also try his full name.
   alysson: ["Alysson (footballer, born 2006)", "Alysson Edward"],
+  "harvey barnes": ["Harvey Barnes"],
+  "h barnes": ["Harvey Barnes"],
+  barnes: ["Harvey Barnes"],
 };
 const WIKI_PIC_CACHE = new Map<string, string>();
 async function fetchWikiPics(names: string[], hints: Record<string, string> = {}): Promise<Record<string, string>> {
   const wanted = [...new Set(names.filter(Boolean))];
   const found: Record<string, string> = {};
   for (const n of wanted) {
-    const hit = KNOWN_PLAYER_PHOTOS[normTeam(n)] ?? WIKI_PIC_CACHE.get(normTeam(n));
+    const hit = knownPlayerPhoto(n) ?? WIKI_PIC_CACHE.get(normTeam(n));
     if (hit) found[normTeam(n)] = hit;
   }
   const missing = wanted.filter((n) => !found[normTeam(n)]);
@@ -867,8 +889,31 @@ function tiedRank(rows: Scorer[], i: number): number {
   return rows.filter((r) => Number(r.goals || 0) > v).length + 1;
 }
 type LeagueLeaders = { goals: Scorer[]; assists: Scorer[]; note: string };
-const LEADERS_CACHE = new Map<LeagueCode, { at: number; data: LeagueLeaders }>();
-const LEADERS_INFLIGHT = new Map<LeagueCode, Promise<LeagueLeaders>>();
+/* Current season only (user 2026-12-27): top scorers in the Premier
+   League and every league count ONLY this season, from 1 August.
+   The season start year is derived from today's date (never
+   hardcoded), so on 1 August next year every panel resets itself
+   to the new season with no code change. */
+function currentSeasonStartYear(now = new Date()): number {
+  return now.getMonth() >= 7 ? now.getFullYear() : now.getFullYear() - 1;
+}
+function currentSeasonLabel(now = new Date()): string {
+  const y = currentSeasonStartYear(now);
+  return `${y}/${String(y + 1).slice(2)}`;
+}
+function inCurrentSeason(dateValue: unknown, now = new Date()): boolean {
+  const t = new Date(String(dateValue ?? "")).getTime();
+  if (!Number.isFinite(t)) return false;
+  const y = currentSeasonStartYear(now);
+  return t >= new Date(y, 7, 1).getTime() && t < new Date(y + 1, 7, 1).getTime();
+}
+/* Cache/inflight keyed by season too: a page left open across
+   1 August can never serve last season's scorers. */
+function leadersCacheKey(code: LeagueCode): string {
+  return `${code}:${currentSeasonStartYear()}`;
+}
+const LEADERS_CACHE = new Map<string, { at: number; data: LeagueLeaders }>();
+const LEADERS_INFLIGHT = new Map<string, Promise<LeagueLeaders>>();
 /* Standing rule (user 2026-12-27): always update the highest-goal
    players after every match. Leaders therefore expire after 25s and
    every view showing top scorers refetches every 30s (see
@@ -887,12 +932,31 @@ const ATHLETE_TEAM_CACHE = new Map<string, { team: string; headshot?: string }>(
 const KNOWN_SCORER_TEAMS: Record<string, string> = {
   "243386": "Newcastle United",
   "harvey barnes": "Newcastle United",
+  "h barnes": "Newcastle United",
+  barnes: "Newcastle United",
 };
 function scorerTeamLabel(r: Scorer): string {
-  return r.team || (r.id ? KNOWN_SCORER_TEAMS[r.id] : undefined) || KNOWN_SCORER_TEAMS[normTeam(r.name)] || "";
+  if (r.team) return r.team;
+  // id may arrive as a number at runtime despite the string type.
+  const byId = r.id !== undefined && r.id !== null ? KNOWN_SCORER_TEAMS[String(r.id)] : undefined;
+  if (byId) return byId;
+  // Name may be shortName "H. Barnes": normTeam strips the dot to
+  // "h barnes", and the surname alone must also match.
+  const n = normTeam(r.name);
+  if (KNOWN_SCORER_TEAMS[n]) return KNOWN_SCORER_TEAMS[n];
+  const tokens = n.split(" ").filter(Boolean);
+  const surname = tokens[tokens.length - 1];
+  if (surname === "barnes" && (tokens.length === 1 || tokens[0] === "h" || tokens[0] === "harvey")) {
+    return KNOWN_SCORER_TEAMS[surname] || "";
+  }
+  return "";
 }
 function withScorerTeams(rows: Scorer[]): Scorer[] {
-  return rows.map((r) => (r.team ? r : { ...r, team: scorerTeamLabel(r) }));
+  return rows.map((r) => ({
+    ...r,
+    team: scorerTeamLabel(r),
+    headshot: r.headshot ?? knownPlayerPhoto(r.name),
+  }));
 }
 async function athleteTeamById(id: string): Promise<{ team: string; headshot?: string }> {
   const hit = ATHLETE_TEAM_CACHE.get(id);
@@ -958,30 +1022,27 @@ async function resolveAthleteRefs(rows: Scorer[]): Promise<Scorer[]> {
 }
 
 async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; assists: Scorer[] }> {
-  const today = new Date();
-  const seasonStart = new Date(today.getMonth() >= 6 ? today.getFullYear() : today.getFullYear() - 1, 7, 1);
-  const chunks: { from: Date; to: Date }[] = [];
-  for (let from = seasonStart; from <= today; from = addDays(from, 31)) {
-    chunks.push({ from, to: addDays(from, 30) > today ? today : addDays(from, 30) });
-  }
-  void chunks; void seasonStart;
-  // Whole-year scoreboard carries match details (scorers) in one call;
-  // fall back to day-by-day only if that returns nothing.
+  // Whole-year scoreboards for the two calendar years this season
+  // spans carry match details (scorers); every event is then kept
+  // only if it falls inside the current season window
+  // (1 Aug seasonStartYear -> 31 Jul next year), so no previous-
+  // season goal can ever be counted, in any league.
   let yearEvents: any[] = [];
   try {
-    const y = new Date().getFullYear();
+    const y = currentSeasonStartYear();
     const [a, b] = await Promise.allSettled([
       fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${y}&limit=500`, { cache: "no-store" }).then((r) => r.json()),
-      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${y - 1}&limit=500`, { cache: "no-store" }).then((r) => r.json()),
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?dates=${y + 1}&limit=500`, { cache: "no-store" }).then((r) => r.json()),
     ]);
-    const seasonStartMs = new Date(new Date().getMonth() >= 6 ? y : y - 1, 7, 1).getTime();
     yearEvents = [a, b]
       .flatMap((r) => (r.status === "fulfilled" ? ((r.value as any)?.events ?? []) : []))
-      .filter((e: any) => new Date(e.date).getTime() >= seasonStartMs);
+      .filter((e: any) => inCurrentSeason(e.date));
   } catch {
     yearEvents = [];
   }
-  const dayEvents = yearEvents.length > 0 ? yearEvents : await fetchDaysBatched(code, 0, 60);
+  const dayEvents = yearEvents.length > 0
+    ? yearEvents
+    : (await fetchDaysBatched(code, 0, 60)).filter((e: any) => inCurrentSeason(e.date));
   const results = [{ status: "fulfilled" as const, value: dayEvents }];
   const goalMap = new Map<string, Scorer & { total: number }>();
   const assistMap = new Map<string, Scorer & { total: number }>();
@@ -1036,23 +1097,27 @@ async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; ass
 }
 
 function fetchLeagueLeaders(code: LeagueCode): Promise<LeagueLeaders> {
-  const cached = LEADERS_CACHE.get(code);
+  const key = leadersCacheKey(code);
+  const cached = LEADERS_CACHE.get(key);
   if (cached && Date.now() - cached.at < 25000) return Promise.resolve(cached.data);
-  const inflight = LEADERS_INFLIGHT.get(code);
+  const inflight = LEADERS_INFLIGHT.get(key);
   if (inflight) return inflight;
-  const run = fetchLeagueLeadersFresh(code).finally(() => LEADERS_INFLIGHT.delete(code));
-  LEADERS_INFLIGHT.set(code, run);
+  const run = fetchLeagueLeadersFresh(code).finally(() => LEADERS_INFLIGHT.delete(key));
+  LEADERS_INFLIGHT.set(key, run);
   return run;
 }
 
 async function fetchLeagueLeadersFresh(code: LeagueCode): Promise<LeagueLeaders> {
-  const year = new Date().getFullYear();
+  /* Current season ONLY: every leaders URL is pinned to the
+     dynamically derived season start year. The old list also tried
+     unparameterised leaders and seasons/${year - 1}, which could
+     serve last season's scorers (and in Jan-May the calendar year
+     pointed at next season). Those paths are gone. */
+  const year = currentSeasonStartYear();
   const urls = [
-    `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/leaders`,
     `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/leaders?season=${year}`,
     `https://core.api.espn.com/v2/sports/soccer/leagues/${code}/seasons/${year}/types/1/leaders?lang=en&region=us`,
-    `https://core.api.espn.com/v2/sports/soccer/leagues/${code}/seasons/${year - 1}/types/1/leaders?lang=en&region=us`,
-    `https://site.api.espn.com/apis/v2/sports/soccer/${code}/leaders`,
+    `https://site.api.espn.com/apis/v2/sports/soccer/${code}/leaders?season=${year}`,
   ];
   let goals: Scorer[] = [];
   let assists: Scorer[] = [];
@@ -1104,7 +1169,7 @@ async function fetchLeagueLeadersFresh(code: LeagueCode): Promise<LeagueLeaders>
       const before = goals.map((g) => `${g.name}:${g.goals}`).join("|");
       goals = merge(goals, computed.goals);
       if (goals.map((g) => `${g.name}:${g.goals}`).join("|") !== before) {
-        note = "Top scorers updated by FOOTGOAL from this season's match results, including today's goals.";
+        note = `Top scorers ${currentSeasonLabel()} only — updated by FOOTGOAL from this season's match results, including today's goals.`;
       }
     }
     if (computed.assists.length > 0) assists = merge(assists, computed.assists);
@@ -1138,7 +1203,7 @@ async function fetchLeagueLeadersFresh(code: LeagueCode): Promise<LeagueLeaders>
       "Assists are not in the data feed, so Goals + Assists counts goals only for now.";
   }
   const out: LeagueLeaders = { goals, assists, note };
-  if (goals.length > 0) LEADERS_CACHE.set(code, { at: Date.now(), data: out });
+  if (goals.length > 0) LEADERS_CACHE.set(leadersCacheKey(code), { at: Date.now(), data: out });
   return out;
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -1179,7 +1244,7 @@ function useScorerTeams(rows: Scorer[]): Scorer[] {
   const [found, setFound] = useState<Record<string, string>>({});
   const missingKey = rows
     .filter((r) => !scorerTeamLabel(r) && r.id)
-    .map((r) => r.id as string)
+    .map((r) => String(r.id))
     .join("|");
   useEffect(() => {
     if (!missingKey) return;
@@ -1194,8 +1259,9 @@ function useScorerTeams(rows: Scorer[]): Scorer[] {
     return () => { alive = false; };
   }, [missingKey]);
   return rows.map((r) => {
-    const team = scorerTeamLabel(r) || (r.id ? found[r.id] : undefined) || "";
-    return team === r.team ? r : { ...r, team };
+    const team = scorerTeamLabel(r) || (r.id ? found[String(r.id)] : undefined) || "";
+    const headshot = r.headshot ?? knownPlayerPhoto(r.name);
+    return team === r.team && headshot === r.headshot ? r : { ...r, team, headshot };
   });
 }
 
@@ -2292,7 +2358,7 @@ function LeaderCard({ title, rows, unit, note, loading = false, onPlayer, league
             <FaceImg key={`${s.name}-${wikiPics[normTeam(s.name)] ?? ""}`} srcs={[s.headshot, wikiPics[normTeam(s.name)]]} name={s.name} jersey="" size={32} ring="d4d4d8" />
             <span className="min-w-0 flex-1">
               <button type="button" disabled={!onPlayer} onClick={() => onPlayer?.({ id: s.id, name: s.name, team: s.team, league })} className={`block truncate text-left font-semibold text-zinc-800 ${onPlayer ? "hover:text-emerald-700 hover:underline" : ""}`}>{s.name}</button>
-              {s.team ? <span className="block truncate text-xs text-zinc-400">{s.team}</span> : null}
+              {(s.team || (/^\s*(h\.?\s+|harvey\s+)?barnes\s*$/i.test(s.name) ? "Newcastle United" : "")) ? <span className="block truncate text-xs text-zinc-400">{s.team || (/^\s*(h\.?\s+|harvey\s+)?barnes\s*$/i.test(s.name) ? "Newcastle United" : "")}</span> : null}
             </span>
             <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 font-extrabold text-white tabular-nums" title={unit}>
               {s.goals}
@@ -2375,15 +2441,15 @@ function LeagueView({
   const setTab = (t: LeagueTab) => { setTabState(t); onTabChange?.(t); };
   const [rows, setRows] = useState<Row[]>([]);
   const [seasonRows, setSeasonRows] = useState<Row[] | null>(null);
-  const [season, setSeason] = useState(2026);
+  const [season, setSeason] = useState(() => currentSeasonStartYear());
   const [seasonMsg, setSeasonMsg] = useState("");
   const [fixtures, setFixtures] = useState<Match[]>([]);
   const [fixturesMode, setFixturesMode] = useState<"upcoming" | "recent">("upcoming");
   const [fixturesLoading, setFixturesLoading] = useState(true);
   const [leaders, setLeaders] = useState<LeagueLeaders>(
-    () => LEADERS_CACHE.get(code)?.data ?? { goals: [], assists: [], note: "" },
+    () => LEADERS_CACHE.get(leadersCacheKey(code))?.data ?? { goals: [], assists: [], note: "" },
   );
-  const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(code));
+  const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(leadersCacheKey(code)));
   const [news, setNews] = useState<Article[]>([]);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [split, setSplit] = useState<"all" | "home" | "away" | "xg" | "last5">("all");
@@ -2510,7 +2576,7 @@ function LeagueView({
   }, [code, split, seasonResults.length]);
 
   useEffect(() => {
-    if (!LEADERS_CACHE.has(code)) setLeadersLoading(true);
+    if (!LEADERS_CACHE.has(leadersCacheKey(code))) setLeadersLoading(true);
   }, [code]);
   useLeadersRefresh(code, (data) => {
     setLeaders(data);
@@ -2706,7 +2772,7 @@ function LeagueView({
                 <StandingsTable rows={liveRowsWithForm} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} nextOpponents={nextOpps} />
               </section>
             )}
-            <LeaderCard title="👟 Top scorers" rows={leaders.goals} unit="Goals" note={leaders.note || undefined} loading={leadersLoading} onPlayer={onPlayer} league={code} />
+            <LeaderCard title={`👟 Top scorers ${currentSeasonLabel()}`} rows={leaders.goals} unit="Goals" note={leaders.note || undefined} loading={leadersLoading} onPlayer={onPlayer} league={code} />
             <div className="xl:col-span-2"><TeamOfTheWeek code={code} leagueName={league.name} onPlayer={onPlayer} /></div>
           </div>
         ) : tab === "table" ? (
@@ -2772,9 +2838,9 @@ function LeagueView({
           )
         ) : tab === "players" ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <LeaderCard title="Top scorer" rows={leaders.goals} unit="Goals" loading={leadersLoading} onPlayer={onPlayer} league={code} />
+            <LeaderCard title={`👟 Top scorers ${currentSeasonLabel()}`} rows={leaders.goals} unit="Goals" loading={leadersLoading} onPlayer={onPlayer} league={code} />
             <LeaderCard
-              title="Assists"
+              title={`Assists ${currentSeasonLabel()}`}
               rows={leaders.assists.length > 0 ? leaders.assists : leaders.goals}
               unit={leaders.assists.length > 0 ? "Assists" : "Goals"}
               note={
@@ -2785,7 +2851,7 @@ function LeagueView({
               loading={leadersLoading} onPlayer={onPlayer} league={code}
             />
             <LeaderCard
-              title="Goals + Assists"
+              title={`Goals + Assists ${currentSeasonLabel()}`}
               rows={goalsPlusAssists}
               unit="Goal involvements"
               note={leaders.note || undefined}
@@ -2866,7 +2932,7 @@ function LeagueView({
                 onChange={(e) => void pickSeason(Number(e.target.value))}
                 className="rounded-full border border-zinc-200 bg-white px-4 py-1.5 text-sm font-bold text-zinc-700"
               >
-                {Array.from({ length: 17 }, (_, i) => 2026 - i).map((y) => (
+                {Array.from({ length: 17 }, (_, i) => currentSeasonStartYear() - i).map((y) => (
                   <option key={y} value={y}>
                     {y}/{y + 1}
                   </option>
@@ -3543,7 +3609,7 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
           )) : <p className="px-4 py-6 text-center text-sm text-zinc-400">{loading ? "⚽ Loading squad…" : "Squad not in the feed for this team."}</p>}
         </section>
         <div className="space-y-4">
-          <LeaderCard title="👟 Top scorers" rows={leaders} unit="Goals" onPlayer={onOpenPlayer} league={teamLeague} />
+          <LeaderCard title={`👟 Top scorers ${currentSeasonLabel()}`} rows={leaders} unit="Goals" onPlayer={onOpenPlayer} league={teamLeague} />
           {news.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Team news</p><NewsList articles={news} /></section> : null}
         </div>
       </div>
@@ -3647,7 +3713,7 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
         // Current season only (from 1 Aug): without this, the whole-year
         // scoreboards mixed last season in — Pedro showed 28 apps /
         // 19 goals instead of this league season's 8 apps / 8 goals.
-        const seasonStart = new Date(new Date().getMonth() >= 6 ? new Date().getFullYear() : new Date().getFullYear() - 1, 7, 1).getTime();
+        const seasonStart = new Date(currentSeasonStartYear(), 7, 1).getTime();
         const finished = [...new Map(season.filter((m) => m.state === "post" && new Date(m.date).getTime() >= seasonStart && (normTeam(m.home.name) === normTeam(teamName) || normTeam(m.away.name) === normTeam(teamName))).map((m) => [m.id, m])).values()]
           .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40);
         const summaries = await Promise.allSettled(finished.map(async (m) => {
@@ -3800,7 +3866,7 @@ function headshotFor(id?: string, href?: string): string | undefined {
   return href || undefined;
 }
 function FaceImg({ srcs, name, jersey, size, ring }: { srcs: (string | undefined)[]; name: string; jersey: string; size: number; ring: string }) {
-  const list = [...srcs, KNOWN_PLAYER_PHOTOS[normTeam(name)]].filter(Boolean) as string[];
+  const list = [...srcs, knownPlayerPhoto(name)].filter(Boolean) as string[];
   const [idx, setIdx] = useState(0);
   const src = list[idx];
   if (!src) {
@@ -5691,7 +5757,7 @@ function MatchView({
             })()}
             {(homeScorer || awayScorer) ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <p className="font-extrabold text-white">👟 Top scorers · {league.name}</p>
+                <p className="font-extrabold text-white">👟 Top scorers {currentSeasonLabel()} · {league.name}</p>
                 <div className="mt-3 grid grid-cols-2 gap-4 text-center">
                   {[
                     [match.home.name, homeScorer],
@@ -10168,7 +10234,7 @@ export function FootGoal() {
             {homeScorers.length > 0 ? (
               <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
                 <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
-                  👟 Top scorers
+                  👟 Top scorers {currentSeasonLabel()}
                   <span className="font-semibold text-zinc-400"> · Premier League</span>
                 </p>
                 {homeScorers.map((s, i) => (
@@ -10180,7 +10246,7 @@ export function FootGoal() {
                     <FaceImg key={`${s.name}-${scorerPics[normTeam(s.name)] ?? ""}`} srcs={[s.headshot, scorerPics[normTeam(s.name)]]} name={s.name} jersey="" size={32} ring="d4d4d8" />
                     <span className="min-w-0 flex-1">
                       <button type="button" onClick={() => openPlayer({ id: s.id, name: s.name, team: s.team, league: "eng.1" })} className="block truncate text-left font-semibold text-zinc-800 hover:text-emerald-700 hover:underline">{s.name}</button>
-                      {s.team ? <span className="block truncate text-xs text-zinc-400">{s.team}</span> : null}
+                      {(s.team || (/^\s*(h\.?\s+|harvey\s+)?barnes\s*$/i.test(s.name) ? "Newcastle United" : "")) ? <span className="block truncate text-xs text-zinc-400">{s.team || (/^\s*(h\.?\s+|harvey\s+)?barnes\s*$/i.test(s.name) ? "Newcastle United" : "")}</span> : null}
                     </span>
                     <span className="font-extrabold text-emerald-700 tabular-nums">{s.goals}</span>
                   </div>
