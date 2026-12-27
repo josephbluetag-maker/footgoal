@@ -3076,9 +3076,17 @@ function parseKeyEvents(data: any, m: Match): KeyEvent[] {
   return ((data?.keyEvents ?? []) as any[]).map((e: any) => {
     const teamId = String(e?.team?.id ?? "");
     const team = String(e?.team?.displayName ?? (teamId && teamId === String(m.home.id ?? "") ? m.home.name : teamId && teamId === String(m.away.id ?? "") ? m.away.name : ""));
+    const clock = String(e?.clock?.displayValue ?? "");
+    // Use the same ESPN displayValue as the scorer line (e.g. "7'", "45+2'")
+    // so header and timeline always show the same minute. clock.value is
+    // elapsed seconds (366 = 6:06 = 7th minute), so floor(value/60) was 6.
+    const clockParts = clock.match(/(\d+)(?:\+(\d+))?/);
+    const minute = clockParts
+      ? Number(clockParts[1]) + Number(clockParts[2] ?? 0)
+      : Math.max(0, Math.ceil((Number(e?.clock?.value) || 0) / 60));
     return {
-      minute: Math.floor((Number(e?.clock?.value) || 0) / 60),
-      clock: String(e?.clock?.displayValue ?? ""),
+      minute,
+      clock: clock || (minute > 0 ? `${minute}'` : ""),
       type: String(e?.type?.text ?? e?.type?.type ?? ""),
       teamId, team,
       x: Number.isFinite(Number(e?.fieldPositionX)) ? Number(e.fieldPositionX) : undefined,
@@ -3661,7 +3669,7 @@ function MatchView({
     if (fromKey.length > 0) return fromKey.reverse();
     // Fallback from scoreboard details before the summary lands.
     let fh = 0; let fa = 0;
-    const mins = (m: string) => Number(m.replace(/[^0-9]/g, "")) || 0;
+    const mins = (m: string) => { const p = m.match(/(\d+)(?:\+(\d+))?/); return p ? Number(p[1]) + Number(p[2] ?? 0) : 0; };
     const all: TimelineEvent[] = [
       ...match.goals.map((g): TimelineEvent => ({ minute: mins(g.minute), clock: g.minute, kind: g.ownGoal ? "ownGoal" : "goal", player: g.player, team: g.team, detail: g.ownGoal ? "Own goal" : g.penalty ? "Penalty" : g.assist ? `Assist by ${g.assist}` : "" })),
       ...(match.yellowCards ?? []).map((g): TimelineEvent => ({ minute: mins(g.minute), clock: g.minute, kind: "yellow", player: g.player, team: g.team, detail: "" })),
@@ -4008,11 +4016,11 @@ function MatchView({
                   );
                   return home ? (
                     <div key={i} className="flex items-center gap-3 py-2.5">
-                      <span className="w-7 shrink-0 font-bold text-zinc-300 tabular-nums">{e.minute}</span>{icon}{body}
+                      <span className="w-10 shrink-0 whitespace-nowrap font-bold text-zinc-300 tabular-nums">{e.clock || `${e.minute}'`}</span>{icon}{body}
                     </div>
                   ) : (
                     <div key={i} className="flex items-center justify-end gap-3 py-2.5">
-                      {body}{icon}<span className="w-7 shrink-0 text-right font-bold text-zinc-300 tabular-nums">{e.minute}</span>
+                      {body}{icon}<span className="w-10 shrink-0 whitespace-nowrap text-right font-bold text-zinc-300 tabular-nums">{e.clock || `${e.minute}'`}</span>
                     </div>
                   );
                 })}
