@@ -494,7 +494,7 @@ function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
       })
       .filter((x) => x.name || x.ref)
       .sort((a, b) => Number(b.goals || 0) - Number(a.goals || 0))
-      .slice(0, 10);
+      .slice(0, 25);
   };
   return {
     goals: pick(/goal/i, /against|conceded|difference/i),
@@ -774,8 +774,84 @@ async function fetchLeagueFixtures(
 /* Player stats: several ESPN leader endpoints, then FOOTGOAL-computed
    scorers/assists aggregated from this season's match details, so the
    Top scorer / Assists / Goals+Assists cards are never blank. */
+
+/* Player photos: ESPN publishes headshots for only ~1-2 players per
+   squad and some names (João Pedro) are Wikipedia disambiguation
+   pages, so the plain name/(footballer) lookup returns no thumbnail
+   and the player showed as a number circle everywhere. Known-photo
+   map + title aliases + a Wikipedia search fallback fix that class. */
+const PEDRO_PHOTO = "https://upload.wikimedia.org/wikipedia/commons/1/1d/Jo%C3%A3o_Pedro%2C_2025_FIFA_Club_World_Cup_final_%2854654843615%29.jpg";
+const KNOWN_PLAYER_PHOTOS: Record<string, string> = {
+  "jo o pedro": PEDRO_PHOTO,
+  "joao pedro": PEDRO_PHOTO,
+};
+const WIKI_TITLE_ALIASES: Record<string, string[]> = {
+  "jo o pedro": ["João Pedro (footballer, born 2001)"],
+  "joao pedro": ["João Pedro (footballer, born 2001)"],
+};
+const WIKI_PIC_CACHE = new Map<string, string>();
+async function fetchWikiPics(names: string[]): Promise<Record<string, string>> {
+  const wanted = [...new Set(names.filter(Boolean))];
+  const found: Record<string, string> = {};
+  for (const n of wanted) {
+    const hit = KNOWN_PLAYER_PHOTOS[normTeam(n)] ?? WIKI_PIC_CACHE.get(normTeam(n));
+    if (hit) found[normTeam(n)] = hit;
+  }
+  const missing = wanted.filter((n) => !found[normTeam(n)]);
+  if (missing.length === 0) return found;
+  const variants = missing.flatMap((n) => [n, `${n} (footballer)`, ...(WIKI_TITLE_ALIASES[normTeam(n)] ?? [])]);
+  const chunks: string[][] = [];
+  for (let i = 0; i < variants.length; i += 40) chunks.push(variants.slice(i, i + 40));
+  const results = await Promise.allSettled(
+    chunks.map((chunk) =>
+      fetch(`https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&format=json&pithumbsize=200&redirects=1&origin=*&titles=${encodeURIComponent(chunk.join("|"))}`).then((r) => r.json()),
+    ),
+  );
+  for (const res of results) {
+    if (res.status !== "fulfilled") continue;
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const q: any = (res.value as any)?.query ?? {};
+    const alias = new Map<string, string>();
+    for (const n of q.normalized ?? []) alias.set(normTeam(String(n.to)), String(n.from));
+    for (const r of q.redirects ?? []) alias.set(normTeam(String(r.to)), alias.get(normTeam(String(r.from))) ?? String(r.from));
+    for (const page of Object.values(q.pages ?? {}) as any[]) {
+      const thumb = page?.thumbnail?.source;
+      if (!thumb || !page?.title) continue;
+      const bare = String(page.title).replace(/ \(footballer[^)]*\)$/i, "");
+      if (!found[normTeam(bare)]) found[normTeam(bare)] = String(thumb);
+      found[normTeam(String(page.title))] = String(thumb);
+      const orig = alias.get(normTeam(String(page.title)));
+      if (orig) found[normTeam(orig.replace(/ \(footballer[^)]*\)$/i, ""))] = String(thumb);
+    }
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  }
+  /* Search fallback for disambiguation names still missing a photo. */
+  const still = missing.filter((n) => !found[normTeam(n)]).slice(0, 12);
+  await Promise.allSettled(still.map(async (n) => {
+    const d = await fetch(`https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(`${n} footballer`)}&gsrnamespace=0&gsrlimit=5&prop=pageimages&format=json&pithumbsize=200&origin=*`).then((r) => r.json());
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const pages = Object.values((d as any)?.query?.pages ?? {}) as any[];
+    const hit = pages.find((pg) => pg?.thumbnail?.source && normTeam(String(pg.title ?? "")).startsWith(normTeam(n)));
+    if (hit) found[normTeam(n)] = String(hit.thumbnail.source);
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  }));
+  for (const [k, v] of Object.entries(found)) WIKI_PIC_CACHE.set(k, v);
+  return found;
+}
+/* Top-N with ties: never cut players tied at the cutoff value
+   (João Pedro on 8 goals was 6th alphabetically behind two other
+   8-goal players and vanished from a top-5 card). */
+function withTiedCutoff(rows: Scorer[], n: number): Scorer[] {
+  if (rows.length <= n) return rows;
+  const cutoff = Number(rows[n - 1]?.goals || 0);
+  return rows.filter((r, i) => i < n || Number(r.goals || 0) >= cutoff).slice(0, Math.max(n, 10));
+}
+function tiedRank(rows: Scorer[], i: number): number {
+  const v = Number(rows[i]?.goals || 0);
+  return rows.filter((r) => Number(r.goals || 0) > v).length + 1;
+}
 type LeagueLeaders = { goals: Scorer[]; assists: Scorer[]; note: string };
-const LEADERS_CACHE = new Map<LeagueCode, LeagueLeaders>();
+const LEADERS_CACHE = new Map<LeagueCode, { at: number; data: LeagueLeaders }>();
 
 async function resolveAthleteRefs(rows: Scorer[]): Promise<Scorer[]> {
   return Promise.all(
@@ -871,14 +947,14 @@ async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; ass
   const top = (map: Map<string, Scorer & { total: number }>): Scorer[] =>
     [...map.values()]
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
-      .slice(0, 10)
+      .slice(0, 25)
       .map((x) => ({ id: x.id, name: x.name, team: x.team, goals: x.goals }));
   return { goals: top(goalMap), assists: top(assistMap) };
 }
 
 async function fetchLeagueLeaders(code: LeagueCode): Promise<LeagueLeaders> {
   const cached = LEADERS_CACHE.get(code);
-  if (cached) return cached;
+  if (cached && Date.now() - cached.at < 60000) return cached.data;
   const year = new Date().getFullYear();
   const urls = [
     `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/leaders`,
@@ -900,20 +976,37 @@ async function fetchLeagueLeaders(code: LeagueCode): Promise<LeagueLeaders> {
     if (assists.length === 0 && r.value.assists.length > 0) assists = await resolveAthleteRefs(r.value.assists);
   }
   let note = "";
-  if (goals.length === 0 || assists.length === 0) {
-    try {
-      const computed = await computedLeaders(code);
-      if (goals.length === 0 && computed.goals.length > 0) {
-        goals = computed.goals;
-        note = "Top scorers computed by FOOTGOAL from this season's match results.";
+  /* Always merge FOOTGOAL-computed season totals: the leaders feed
+     lags today's matches (and 404s for some leagues), which hid
+     hat-trick scorers. Merge by max(feed, computed) per player —
+     never add, so a goal already in the feed is not double-counted. */
+  try {
+    const computed = await computedLeaders(code);
+    const merge = (feed: Scorer[], comp: Scorer[]): Scorer[] => {
+      const byKey = new Map<string, Scorer>();
+      for (const r of feed) byKey.set(r.id ? `id:${r.id}` : normTeam(r.name), r);
+      for (const c of comp) {
+        const key = c.id && byKey.has(`id:${c.id}`) ? `id:${c.id}` : normTeam(c.name);
+        const cur = byKey.get(key) ?? [...byKey.values()].find((r) => normTeam(r.name) === normTeam(c.name));
+        if (!cur) byKey.set(key, c);
+        else if (Number(c.goals || 0) > Number(cur.goals || 0)) {
+          byKey.set(cur.id ? `id:${cur.id}` : normTeam(cur.name), { ...cur, goals: c.goals, id: cur.id ?? c.id, team: cur.team || c.team });
+        }
       }
-      if (assists.length === 0 && computed.assists.length > 0) {
-        assists = computed.assists;
-        note = note || "Assists computed by FOOTGOAL from this season's match details.";
+      return [...byKey.values()]
+        .sort((a, b) => Number(b.goals || 0) - Number(a.goals || 0) || a.name.localeCompare(b.name))
+        .slice(0, 25);
+    };
+    if (computed.goals.length > 0) {
+      const before = goals.map((g) => `${g.name}:${g.goals}`).join("|");
+      goals = merge(goals, computed.goals);
+      if (goals.map((g) => `${g.name}:${g.goals}`).join("|") !== before) {
+        note = "Top scorers updated by FOOTGOAL from this season's match results, including today's goals.";
       }
-    } catch {
-      /* keep endpoint data */
     }
+    if (computed.assists.length > 0) assists = merge(assists, computed.assists);
+  } catch {
+    /* keep endpoint data */
   }
   if (assists.length === 0 && goals.length > 0) {
     note =
@@ -921,7 +1014,7 @@ async function fetchLeagueLeaders(code: LeagueCode): Promise<LeagueLeaders> {
       "Assists are not in the data feed, so Goals + Assists counts goals only for now.";
   }
   const out: LeagueLeaders = { goals, assists, note };
-  if (goals.length > 0) LEADERS_CACHE.set(code, out);
+  if (goals.length > 0) LEADERS_CACHE.set(code, { at: Date.now(), data: out });
   return out;
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -1644,34 +1737,15 @@ function TeamOfTheWeek({ code, leagueName, onPlayer }: { code: LeagueCode; leagu
   const [shared, setShared] = useState("");
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   /* ESPN publishes headshots for only ~1-2 players per squad, so fill
-     TOTW faces from Wikipedia thumbnails (same fallback as MatchView). */
+     TOTW faces from Wikipedia (shared fetcher handles disambiguation
+     names like João Pedro). */
   useEffect(() => {
     const names = (xi ?? []).filter((pl) => !pl.headshot).map((pl) => pl.name);
     if (names.length === 0) return;
     let alive = true;
-    const variants = names.flatMap((n) => [n, `${n} (footballer)`]);
-    void fetch(`https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&format=json&pithumbsize=200&redirects=1&origin=*&titles=${encodeURIComponent(variants.join("|"))}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (!alive) return;
-        const found: Record<string, string> = {};
-        /* eslint-disable @typescript-eslint/no-explicit-any */
-        const q: any = d?.query ?? {};
-        const alias = new Map<string, string>();
-        for (const n of q.normalized ?? []) alias.set(normTeam(String(n.to)), String(n.from));
-        for (const r of q.redirects ?? []) alias.set(normTeam(String(r.to)), alias.get(normTeam(String(r.from))) ?? String(r.from));
-        for (const page of Object.values(q.pages ?? {}) as any[]) {
-          const thumb = page?.thumbnail?.source;
-          if (!thumb || !page?.title) continue;
-          const bare = String(page.title).replace(/ \(footballer\)$/i, "");
-          if (!found[normTeam(bare)]) found[normTeam(bare)] = String(thumb);
-          const orig = alias.get(normTeam(String(page.title)));
-          if (orig) found[normTeam(orig)] = String(thumb);
-        }
-        /* eslint-enable @typescript-eslint/no-explicit-any */
-        if (Object.keys(found).length) setWikiPics((prev) => ({ ...prev, ...found }));
-      })
-      .catch(() => { /* jersey circles remain */ });
+    void fetchWikiPics(names).then((found) => {
+      if (alive && Object.keys(found).length) setWikiPics((prev) => ({ ...prev, ...found }));
+    }).catch(() => { /* jersey circles remain */ });
     return () => { alive = false; };
   }, [xi]);
   useEffect(() => {
@@ -2013,6 +2087,17 @@ function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; 
 }
 
 function LeaderCard({ title, rows, unit, note, loading = false, onPlayer, league }: { title: string; rows: Scorer[]; unit: string; note?: string; loading?: boolean; onPlayer?: (p: PlayerRef) => void; league?: LeagueCode }) {
+  const shown = withTiedCutoff(rows, 5);
+  const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
+  const picKey = shown.filter((r) => !r.headshot).map((r) => r.name).join("|");
+  useEffect(() => {
+    if (!picKey) return;
+    let alive = true;
+    void fetchWikiPics(picKey.split("|")).then((found) => {
+      if (alive && Object.keys(found).length) setWikiPics((prev) => ({ ...prev, ...found }));
+    }).catch(() => { /* known-photo / circle fallback in FaceImg */ });
+    return () => { alive = false; };
+  }, [picKey]);
   return (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
       <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{title}</p>
@@ -2021,12 +2106,10 @@ function LeaderCard({ title, rows, unit, note, loading = false, onPlayer, league
           {loading ? "⚽ Loading player stats…" : "No player stats in the feed for this league yet."}
         </p>
       ) : (
-        rows.slice(0, 5).map((s, i) => (
+        shown.map((s, i) => (
           <div key={`${s.name}-${i}`} className="flex items-center gap-3 border-b border-zinc-50 px-4 py-2 text-sm last:border-b-0">
-            <span className="w-4 text-zinc-400 tabular-nums">{i + 1}</span>
-            {s.headshot ? (
-              <img src={s.headshot} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" loading="lazy" />
-            ) : null}
+            <span className="w-4 text-zinc-400 tabular-nums">{tiedRank(shown, i)}</span>
+            <FaceImg key={`${s.name}-${wikiPics[normTeam(s.name)] ?? ""}`} srcs={[s.headshot, wikiPics[normTeam(s.name)]]} name={s.name} jersey="" size={32} ring="d4d4d8" />
             <span className="min-w-0 flex-1">
               <button type="button" disabled={!onPlayer} onClick={() => onPlayer?.({ id: s.id, name: s.name, team: s.team, league })} className={`block truncate text-left font-semibold text-zinc-800 ${onPlayer ? "hover:text-emerald-700 hover:underline" : ""}`}>{s.name}</button>
               {s.team ? <span className="block truncate text-xs text-zinc-400">{s.team}</span> : null}
@@ -2118,7 +2201,7 @@ function LeagueView({
   const [fixturesMode, setFixturesMode] = useState<"upcoming" | "recent">("upcoming");
   const [fixturesLoading, setFixturesLoading] = useState(true);
   const [leaders, setLeaders] = useState<LeagueLeaders>(
-    () => LEADERS_CACHE.get(code) ?? { goals: [], assists: [], note: "" },
+    () => LEADERS_CACHE.get(code)?.data ?? { goals: [], assists: [], note: "" },
   );
   const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(code));
   const [news, setNews] = useState<Article[]>([]);
@@ -3281,7 +3364,7 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
           {squad.length ? squad.map((pl) => (
             <button key={pl.id || pl.name} type="button" onClick={() => onOpenPlayer?.({ id: pl.id, name: pl.name, team: teamName, league: teamLeague })} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2 text-left text-sm last:border-b-0 hover:bg-emerald-50/60">
               <span className="w-7 text-zinc-400 tabular-nums">{pl.jersey || "–"}</span>
-              {pl.headshot ? <img src={pl.headshot} alt="" className="h-8 w-8 rounded-full object-cover" loading="lazy" /> : null}
+              <FaceImg srcs={[pl.headshot]} name={pl.name} jersey={pl.jersey} size={32} ring="d4d4d8" />
               <span className="flex-1 font-bold text-zinc-800">{pl.name}</span><span className="text-xs font-bold text-zinc-400">{pl.pos}</span>
             </button>
           )) : <p className="px-4 py-6 text-center text-sm text-zinc-400">{loading ? "⚽ Loading squad…" : "Squad not in the feed for this team."}</p>}
@@ -3298,12 +3381,15 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
 function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void }) {
   const [info, setInfo] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<{ label: string; value: string }[]>([]);
+  const [aggStats, setAggStats] = useState<{ label: string; value: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [per90, setPer90] = useState(false);
   const [ranks, setRanks] = useState<{ label: string; rank: number }[]>([]);
   const [matchRatings, setMatchRatings] = useState<{ date: string; label: string; rating: number }[]>([]);
   const [career, setCareer] = useState<string[]>([]);
   const [trophies, setTrophies] = useState<string[]>([]);
+  const [wikiPic, setWikiPic] = useState("");
+  useEffect(() => { let alive = true; void fetchWikiPics([player.name]).then((f) => { if (alive) setWikiPic(f[normTeam(player.name)] ?? ""); }).catch(() => {}); return () => { alive = false; }; }, [player.name]);
   useEffect(() => {
     let alive = true;
     if (!player.id) { setLoading(false); return; }
@@ -3321,8 +3407,29 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
           birthplace: [a.birthPlace?.city, a.birthPlace?.country].filter(Boolean).join(", "),
           headshot: String(a.headshot?.href ?? ""), debut: String(a.debutYear ?? ""),
         });
-        const cats: any[] = a.statistics?.splits?.categories ?? d?.statistics?.splits?.categories ?? [];
-        setStats(cats.flatMap((c: any) => (c.stats ?? []).map((st: any) => ({ label: String(st.displayName ?? st.name ?? ""), value: String(st.displayValue ?? st.value ?? "") }))).filter((x) => x.label && x.value).slice(0, 24));
+        /* ESPN athlete statistics shapes vary: splits.categories[].stats,
+           statistics.categories, a flat stats array, or splits as an array.
+           Collect label/value pairs from every statistics branch, dedupe,
+           and keep minutes/apps/goals first so the slice can never cut
+           minutes (which Per 90 depends on). */
+        const found: { label: string; value: string }[] = [];
+        const walkStats = (node: any, depth: number): void => {
+          if (!node || depth > 6) return;
+          if (Array.isArray(node)) { node.forEach((x) => walkStats(x, depth + 1)); return; }
+          if (typeof node !== "object") return;
+          const label = String(node.displayName ?? node.name ?? node.label ?? "");
+          const value = node.displayValue ?? node.value;
+          if (label && value !== undefined && value !== null && String(value) !== "" && !/^(statistics|splits|categories|season|league|team)$/i.test(label)) {
+            found.push({ label, value: String(value) });
+          }
+          for (const key of ["statistics", "splits", "categories", "stats", "season", "seasons"]) {
+            if (node[key]) walkStats(node[key], depth + 1);
+          }
+        };
+        walkStats(a.statistics ?? d?.statistics ?? a.stats ?? d?.stats, 0);
+        const deduped = [...new Map(found.map((x) => [x.label.toLowerCase(), x])).values()];
+        const priority = (label: string) => /minutes/i.test(label) ? 0 : /appearances|games played|matches/i.test(label) ? 1 : /goals/i.test(label) ? 2 : /assists/i.test(label) ? 3 : 4;
+        setStats(deduped.sort((x, y) => priority(x.label) - priority(y.label)).slice(0, 24));
         const line = (x: any): string => typeof x === "string" ? x : [x?.team?.displayName ?? x?.team?.name ?? x?.displayName ?? x?.name ?? x?.title, x?.season?.displayName ?? x?.year ?? x?.years].filter(Boolean).join(" · ");
         setCareer([...(a.teams ?? []), ...(a.career ?? []), ...(a.teamHistory ?? [])].map(line).filter(Boolean).slice(0, 12));
         setTrophies([...(a.trophies ?? []), ...(a.honors ?? []), ...(a.awards ?? [])].map(line).filter(Boolean).slice(0, 12));
@@ -3342,7 +3449,7 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
         if (!alive) return;
         const findRank = (list: Scorer[]) => {
           const i = list.findIndex((x) => (player.id && x.id === player.id) || normTeam(x.name) === normTeam(player.name));
-          return i >= 0 ? i + 1 : 0;
+          return i >= 0 ? tiedRank(list, i) : 0;
         };
         setRanks([
           { label: "Goals", rank: findRank(leaders.goals) },
@@ -3354,19 +3461,56 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
         const y = new Date().getFullYear();
         const season = (await Promise.allSettled([y, y - 1].map((yy) => fetchScoreboardQuery(league, `?dates=${yy}&limit=500`))))
           .flatMap((r) => r.status === "fulfilled" ? r.value : []);
-        const recent = [...new Map(season.filter((m) => m.state === "post" && (normTeam(m.home.name) === normTeam(teamName) || normTeam(m.away.name) === normTeam(teamName))).map((m) => [m.id, m])).values()]
-          .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
-        const rated = await Promise.allSettled(recent.map(async (m) => {
+        const finished = [...new Map(season.filter((m) => m.state === "post" && (normTeam(m.home.name) === normTeam(teamName) || normTeam(m.away.name) === normTeam(teamName))).map((m) => [m.id, m])).values()]
+          .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40);
+        const summaries = await Promise.allSettled(finished.map(async (m) => {
           const data = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/summary?event=${encodeURIComponent(m.eventId ?? m.id.replace(`${league}-`, ""))}`).then((r) => r.json());
           const mine = parsePlayerStats(data).find((x) => (player.id && x.id === player.id) || normTeam(x.name) === normTeam(player.name));
-          return mine?.rating != null ? { date: m.date, label: `${m.home.name} ${m.home.score ?? ""}-${m.away.score ?? ""} ${m.away.name}`, rating: mine.rating } : null;
+          return { match: m, mine };
         }));
-        if (alive) setMatchRatings(rated.flatMap((r) => r.status === "fulfilled" && r.value ? [r.value] : []));
+        const played = summaries.flatMap((r) => r.status === "fulfilled" && r.value.mine && (r.value.mine.starter || r.value.mine.subbedIn) ? [r.value] : []);
+        if (alive) {
+          setMatchRatings(played.filter((x) => x.mine.rating != null).slice(0, 5)
+            .map((x) => ({ date: x.match.date, label: `${x.match.home.name} ${x.match.home.score ?? ""}-${x.match.away.score ?? ""} ${x.match.away.name}`, rating: x.mine.rating as number })));
+          /* Season aggregate from published match data: the athlete
+             endpoint often returns no statistics branch at all, which
+             hid the whole Season stats / Per 90 section. Minutes are
+             published per match, so sum them (and the counting stats)
+             across every finished league match the player appeared in. */
+          if (played.length > 0) {
+            const sum = (pick: (x: PlayerStat) => number) => played.reduce((acc, x) => acc + (pick(x.mine) || 0), 0);
+            const agg: [string, number][] = [
+              ["Appearances", played.length],
+              ["Starts", played.filter((x) => x.mine.starter).length],
+              ["Minutes played", sum((x) => x.minutes)],
+              ["Goals", sum((x) => x.goals)],
+              ["Assists", sum((x) => x.assists)],
+              ["Shots", sum((x) => x.shots)],
+              ["Shots on target", sum((x) => x.onTarget)],
+              ["Passes", sum((x) => x.passes)],
+              ["Accurate passes", sum((x) => x.accuratePasses)],
+              ["Tackles", sum((x) => x.tackles)],
+              ["Interceptions", sum((x) => x.interceptions)],
+              ["Clearances", sum((x) => x.clearances)],
+              ["Duels won", sum((x) => x.duelsWon)],
+              ["Fouls committed", sum((x) => x.fouls)],
+              ["Fouls suffered", sum((x) => x.fouled)],
+              ["Offsides", sum((x) => x.offsides)],
+              ["Yellow cards", sum((x) => x.yellow)],
+              ["Red cards", sum((x) => x.red)],
+              ["Saves", sum((x) => x.saves)],
+            ];
+            setAggStats(agg.filter(([, v]) => v > 0).map(([label, value]) => ({ label, value: String(value) })));
+          }
+        }
       } catch { /* hide section */ }
     })();
     return () => { alive = false; };
   }, [player.id, player.name, player.team, player.league, info.team]);
-  const minutesStat = stats.find((x) => /minutes/i.test(x.label));
+  const hasMinutes = (list: { label: string; value: string }[]) => list.some((x) => /minutes/i.test(x.label) && Number(String(x.value).replace(/[^\d.]/g, "")) > 0);
+  const shownStats = hasMinutes(stats) ? stats : aggStats.length > 0 ? aggStats : stats;
+  const statsFromMatches = shownStats === aggStats && aggStats.length > 0;
+  const minutesStat = shownStats.find((x) => /minutes/i.test(x.label));
   const minutesPlayed = minutesStat ? Number(String(minutesStat.value).replace(/[^\d.]/g, "")) : 0;
   const statDisplay = (st: { label: string; value: string }): string => {
     if (!per90 || minutesPlayed <= 0 || /minutes|appearances|starts|rating|%/i.test(st.label)) return st.value;
@@ -3379,7 +3523,7 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
       <button type="button" onClick={onBack} className="text-sm font-extrabold text-emerald-700">← Back</button>
       <section className="rounded-2xl bg-[#0a3d2a] px-5 py-5 text-white shadow-sm">
         <div className="flex items-center gap-4">
-          {info.headshot ? <img src={info.headshot} alt="" className="h-20 w-20 rounded-full bg-white object-cover" /> : <span className="text-6xl">👤</span>}
+          <FaceImg key={`${player.name}-${wikiPic}`} srcs={[info.headshot || undefined, wikiPic || undefined]} name={info.name || player.name} jersey="👤" size={80} ring="ffffff" />
           <div className="min-w-0 flex-1"><h1 className="text-2xl font-black">{info.name || player.name}</h1><p className="text-sm text-emerald-100">{[info.team || player.team, info.pos].filter(Boolean).join(" · ")}</p></div>
           <ShareButton title={`${info.name || player.name} on FOOTGOAL`} text={`${info.name || player.name} profile and season stats on FOOTGOAL:`} />
         </div>
@@ -3395,16 +3539,21 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
           rows.filter(([, v]) => v).map(([k, v]) => <div key={k} className="flex justify-between border-b border-zinc-50 px-4 py-2.5 text-sm last:border-b-0"><span className="text-zinc-500">{k}</span><span className="font-bold text-zinc-800">{v}</span></div>)}
         {!loading && !player.id ? <p className="px-4 py-6 text-center text-sm text-zinc-400">Full profile is not in the feed for this player yet.</p> : null}
       </section>
-      {stats.length ? (
+      {!loading ? (
         <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
           <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50 px-4 py-3">
-            <p className="flex-1 text-sm font-extrabold">Season stats{per90 && minutesPlayed > 0 ? " · per 90" : ""}</p>
+            <p className="flex-1 text-sm font-extrabold">Season stats{per90 && minutesPlayed > 0 ? " · Per 90" : ""}</p>
             <div className="flex rounded-full bg-zinc-200 p-1">
               <button type="button" onClick={() => setPer90(false)} className={`rounded-full px-3.5 py-1 text-xs font-extrabold ${!per90 ? "bg-[#0a3d2a] text-white" : "text-zinc-600"}`}>Total</button>
               <button type="button" disabled={minutesPlayed <= 0} onClick={() => setPer90(true)} title={minutesPlayed <= 0 ? "Minutes not in the feed" : undefined} className={`rounded-full px-3.5 py-1 text-xs font-extrabold disabled:opacity-40 ${per90 ? "bg-[#0a3d2a] text-white" : "text-zinc-600"}`}>Per 90</button>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-px bg-zinc-100 sm:grid-cols-3">{stats.map((st) => <div key={st.label} className="bg-white px-4 py-3 text-center"><p className="text-xl font-black text-emerald-700">{statDisplay(st)}</p><p className="text-xs font-bold text-zinc-500">{st.label}</p></div>)}</div>
+          {shownStats.length > 0 ? (
+            <div className="grid grid-cols-2 gap-px bg-zinc-100 sm:grid-cols-3">{shownStats.map((st) => <div key={st.label} className="bg-white px-4 py-3 text-center"><p className="text-xl font-black text-emerald-700">{statDisplay(st)}</p><p className="text-xs font-bold text-zinc-500">{st.label}</p></div>)}</div>
+          ) : (
+            <p className="px-4 py-6 text-center text-sm text-zinc-400">Season stats are not in the feed for this player yet.</p>
+          )}
+          {statsFromMatches ? <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">Season totals from this league's match data{per90 && minutesPlayed > 0 ? ` · Per 90 = total ÷ ${minutesPlayed} minutes × 90` : ""}.</p> : null}
           {minutesPlayed <= 0 ? <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">Per 90 needs minutes played, which the feed has not published for this player.</p> : null}
         </section>
       ) : null}
@@ -3464,7 +3613,7 @@ function headshotFor(id?: string, href?: string): string | undefined {
   return href || undefined;
 }
 function FaceImg({ srcs, name, jersey, size, ring }: { srcs: (string | undefined)[]; name: string; jersey: string; size: number; ring: string }) {
-  const list = srcs.filter(Boolean) as string[];
+  const list = [...srcs, KNOWN_PLAYER_PHOTOS[normTeam(name)]].filter(Boolean) as string[];
   const [idx, setIdx] = useState(0);
   const src = list[idx];
   if (!src) {
@@ -4405,44 +4554,15 @@ function MatchView({
   // Real player photos: ESPN publishes headshots for only ~1-2 players
   // per squad, so batch-fetch Wikipedia page thumbnails for everyone in
   // the lineups/injuries (one API call, CORS via origin=*).
-  const picNames = [...lineups, ...predicted].flatMap((t) => [...t.players.map((p) => p.name), t.coach].filter(Boolean)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name), commentary.map((c) => c.player ?? "").filter(Boolean), referee);
+  const picNames = [...lineups, ...predicted].flatMap((t) => [...t.players.map((p) => p.name), t.coach].filter(Boolean)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name), commentary.map((c) => c.player ?? "").filter(Boolean), referee, leaders.goals.slice(0, 10).map((x) => x.name));
   const picKey = [...new Set(picNames)].sort().join("|");
   useEffect(() => {
     const names = picKey ? picKey.split("|").filter((n) => n && !wikiPics[normTeam(n)]) : [];
     if (names.length === 0) return;
     let alive = true;
-    const chunks: string[][] = [];
-    const variants = names.flatMap((n) => [n, `${n} (footballer)`]);
-    for (let i = 0; i < variants.length; i += 40) chunks.push(variants.slice(i, i + 40));
-    void Promise.allSettled(
-      chunks.map((chunk) =>
-        fetch(
-          `https://en.wikipedia.org/w/api.php?action=query&prop=pageimages&format=json&pithumbsize=200&redirects=1&origin=*&titles=${encodeURIComponent(chunk.join("|"))}`,
-        ).then((r) => r.json()),
-      ),
-    ).then((results) => {
-      if (!alive) return;
-      const found: Record<string, string> = {};
-      for (const res of results) {
-        if (res.status !== "fulfilled") continue;
-        /* eslint-disable @typescript-eslint/no-explicit-any */
-        const q: any = (res.value as any)?.query ?? {};
-        const alias = new Map<string, string>();
-        for (const n of q.normalized ?? []) alias.set(normTeam(String(n.to)), String(n.from));
-        for (const r of q.redirects ?? []) alias.set(normTeam(String(r.to)), alias.get(normTeam(String(r.from))) ?? String(r.from));
-        for (const page of Object.values(q.pages ?? {}) as any[]) {
-          const thumb = page?.thumbnail?.source;
-          if (!thumb || !page?.title) continue;
-          const bare = String(page.title).replace(/ \(footballer\)$/i, "");
-          if (!found[normTeam(bare)]) found[normTeam(bare)] = String(thumb);
-          found[normTeam(String(page.title))] = String(thumb);
-          const orig = alias.get(normTeam(String(page.title)));
-          if (orig) found[normTeam(orig)] = String(thumb);
-        }
-        /* eslint-enable @typescript-eslint/no-explicit-any */
-      }
-      if (Object.keys(found).length) setWikiPics((prev) => ({ ...prev, ...found }));
-    });
+    void fetchWikiPics(names).then((found) => {
+      if (alive && Object.keys(found).length) setWikiPics((prev) => ({ ...prev, ...found }));
+    }).catch(() => { /* jersey circles remain */ });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picKey]);
@@ -5361,8 +5481,8 @@ function MatchView({
                     [match.away.name, awayScorer],
                   ].map(([team, scorer]) => (
                     <div key={String(team)}>
-                      {scorer && typeof scorer === "object" && scorer.headshot ? (
-                        <img src={scorer.headshot} alt="" className="mx-auto h-14 w-14 rounded-full object-cover" loading="lazy" />
+                      {scorer && typeof scorer === "object" ? (
+                        <span className="mx-auto block w-fit"><FaceImg key={`${scorer.name}-${wikiPics[normTeam(scorer.name)] ?? ""}`} srcs={[scorer.headshot, wikiPics[normTeam(scorer.name)]]} name={scorer.name} jersey="👟" size={56} ring="3f3f46" /></span>
                       ) : (
                         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-zinc-800 text-xl">👟</span>
                       )}
@@ -7803,6 +7923,7 @@ export function FootGoal() {
   const [byLeague, setByLeague] = useState<Partial<Record<LeagueCode, Match[]>>>({});
   const [standings, setStandings] = useState<Partial<Record<LeagueCode, Row[]>>>({});
   const [scorers, setScorers] = useState<Scorer[]>([]);
+  const [scorerPics, setScorerPics] = useState<Record<string, string>>({});
   const [favorites, setFavorites] = useState<string[]>([]);
   const [favTeams, setFavTeams] = useState<FavTeam[]>([]);
   const [favNotice, setFavNotice] = useState("");
@@ -7863,6 +7984,8 @@ export function FootGoal() {
   const routeCanBackRef = useRef(false);
   const [leagueQuery, setLeagueQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ id: string; name: string; type: string; league?: string }[]>([]);
+  const [searchPics, setSearchPics] = useState<Record<string, string>>({});
+  useEffect(() => { const names = searchResults.filter((r) => r.type === "athlete").map((r) => r.name); if (names.length) void fetchWikiPics(names).then((f) => setSearchPics((prev) => ({ ...prev, ...f }))).catch(() => {}); }, [searchResults]);
   const [prefs, setPrefs] = useState<FootgoalPrefs>(DEFAULT_PREFS);
   const [systemDark, setSystemDark] = useState(false);
   const [homeQuery, setHomeQuery] = useState("");
@@ -8840,7 +8963,12 @@ export function FootGoal() {
   useEffect(() => {
     void loadStandings("eng.1");
     fetchLeagueLeaders("eng.1")
-      .then((d) => setScorers(d.goals.slice(0, 5)))
+      .then((d) => {
+        const shown = withTiedCutoff(d.goals, 5);
+        setScorers(shown);
+        void fetchWikiPics(shown.filter((x) => !x.headshot).map((x) => x.name))
+          .then((found) => setScorerPics(found)).catch(() => {});
+      })
       .catch(() => setScorers([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -9365,7 +9493,6 @@ export function FootGoal() {
                     {([
                       { label: "Currency", key: "currency", options: ["NGN ₦", "USD $", "GBP £", "EUR €"] },
                       { label: "Temperature", key: "temperature", options: ["°C", "°F"] },
-              { label: "Distance", key: "distance", options: ["km", "miles"] },
                       { label: "Distance", key: "distance", options: ["km", "miles"] },
                     ] as const).map((row) => (
                       <label key={row.key} className="flex items-center justify-between gap-3 text-sm">
@@ -9404,7 +9531,7 @@ export function FootGoal() {
               <button key={l.code} type="button" onClick={() => { pickLeague(l.code); setQuery(""); setMenuOpen(false); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-left text-sm hover:bg-emerald-50"><span>{l.flag}</span><span className="flex-1 font-bold">{l.name}</span><span className="text-xs text-zinc-400">League · {l.country}</span></button>
             ))}
             {searchResults.map((r) => (
-              <button key={`${r.type}-${r.id}`} type="button" onClick={() => { if (r.type === "team") openTeam({ id: r.id, name: r.name, league: r.league && LEAGUES.some((l) => l.code === r.league) ? r.league : "eng.1" }); else openPlayer({ id: r.id, name: r.name, league: r.league }); setQuery(""); setMenuOpen(false); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-emerald-50"><span>{r.type === "team" ? "⚽" : "👤"}</span><span className="flex-1 font-bold">{r.name}</span><span className="text-xs text-zinc-400">{r.type === "team" ? "Team" : "Player"}</span></button>
+              <button key={`${r.type}-${r.id}`} type="button" onClick={() => { if (r.type === "team") openTeam({ id: r.id, name: r.name, league: r.league && LEAGUES.some((l) => l.code === r.league) ? r.league : "eng.1" }); else openPlayer({ id: r.id, name: r.name, league: r.league }); setQuery(""); setMenuOpen(false); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-emerald-50">{r.type === "team" ? <span>⚽</span> : <FaceImg srcs={[searchPics[normTeam(r.name)]]} name={r.name} jersey="👤" size={28} ring="d4d4d8" />}<span className="flex-1 font-bold">{r.name}</span><span className="text-xs text-zinc-400">{r.type === "team" ? "Team" : "Player"}</span></button>
             ))}
             {searchResults.length === 0 ? <p className="px-4 py-3 text-sm text-zinc-400">Searching… teams and players from the live feed.</p> : null}
           </div>
@@ -9847,7 +9974,8 @@ export function FootGoal() {
                     key={`${s.name}-${i}`}
                     className="flex items-center gap-3 border-b border-zinc-50 px-4 py-2 text-sm last:border-b-0"
                   >
-                    <span className="w-4 text-zinc-400 tabular-nums">{i + 1}</span>
+                    <span className="w-4 text-zinc-400 tabular-nums">{tiedRank(scorers, i)}</span>
+                    <FaceImg key={`${s.name}-${scorerPics[normTeam(s.name)] ?? ""}`} srcs={[s.headshot, scorerPics[normTeam(s.name)]]} name={s.name} jersey="" size={32} ring="d4d4d8" />
                     <span className="min-w-0 flex-1">
                       <button type="button" onClick={() => openPlayer({ id: s.id, name: s.name, team: s.team, league: "eng.1" })} className="block truncate text-left font-semibold text-zinc-800 hover:text-emerald-700 hover:underline">{s.name}</button>
                       {s.team ? <span className="block truncate text-xs text-zinc-400">{s.team}</span> : null}
