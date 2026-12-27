@@ -4148,7 +4148,7 @@ function MatchView({
                     {[homeRow, awayRow].filter(Boolean).sort((a, b) => (a as Row).pos - (b as Row).pos).map((r) => (
                       <tr key={(r as Row).name} className="border-t border-zinc-800 font-semibold">
                         <td className="px-4 py-2.5 tabular-nums">{(r as Row).pos}</td>
-                        <td className="max-w-0 px-1 py-2.5"><span className="flex items-center gap-2">{(r as Row).logo ? <img src={(r as Row).logo} alt="" className="h-5 w-5 shrink-0 object-contain" /> : null}<span className="truncate font-bold text-white">{(r as Row).name}</span>{(liveScore?.state ?? match.state) === "in" ? <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" title="Playing now" /> : null}</span></td>
+                        <td className="min-w-[7rem] px-1 py-2.5"><span className="flex items-center gap-2">{(liveScore?.state ?? match.state) === "in" ? <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" title="Playing now" /> : null}{(r as Row).logo ? <img src={(r as Row).logo} alt="" className="h-5 w-5 shrink-0 object-contain" /> : null}<span className="truncate font-bold text-white">{(r as Row).name}</span></span></td>
                         <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).p}</td>
                         <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).w}</td>
                         <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).d}</td>
