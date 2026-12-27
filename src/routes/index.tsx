@@ -7183,8 +7183,8 @@ export function FootGoal() {
         if ("Notification" in window && Notification.permission === "granted") {
           const opts: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
             body,
-            icon: "/favicon.svg",
-            badge: "/favicon.svg",
+            icon: "/logo.svg",
+            badge: "/logo.svg",
             tag: dedupeKey ?? `footgoal-${matchId}-${kind}`,
             renotify: true,
             vibrate: [120, 60, 120],
@@ -7915,7 +7915,7 @@ export function FootGoal() {
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
         <div className="mx-auto flex max-w-7xl flex-nowrap items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
           <button type="button" onClick={goHome} className="flex shrink-0 items-center gap-1.5 text-xl font-extrabold tracking-tight sm:gap-2 sm:text-2xl">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-base sm:h-9 sm:w-9 sm:text-lg">⚽</span>
+            <img src="/logo.svg" alt="FOOTGOAL logo" className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-amber-300/70 sm:h-10 sm:w-10" />
             <span>
               <span className="text-emerald-300">FOOT</span>GOAL
             </span>
