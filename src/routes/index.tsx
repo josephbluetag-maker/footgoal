@@ -4234,8 +4234,8 @@ function MatchView({
     </button>
   );
   const teamAvgRating = (lu: TeamLineup) => {
-    /* Same pool as the Ratings list below (everyone who played, unused
-       subs unrated) so pitch/lineup header and list averages agree. */
+    /* Everyone who played (unused subs unrated), so pitch/lineup
+       header averages match the ratings shown. */
     const rs = ratedOf(lu.team).map((x) => x.rating).filter((r): r is number => r !== null);
     return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
   };
@@ -4318,14 +4318,17 @@ function MatchView({
         type="button"
         key={`rp-${lu.team}-${p.jersey}-${p.name}`}
         onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })}
-        className={`flex min-w-0 flex-col items-center text-center ${wide ? "w-full max-w-[84px]" : "w-16"}`}
+        className={`flex min-w-0 flex-col items-center text-center ${wide ? "w-full max-w-[80px]" : "w-[60px]"}`}
       >
         <span className="relative">
-          {playerFace(lu, p, wide ? 48 : 40)}
+          {playerFace(lu, p, wide ? 44 : 36)}
           {ratingBadge(p)}
-          {off ? <span className="absolute -top-1.5 -left-3 rounded-full bg-white px-1 py-px text-[10px] font-black whitespace-nowrap text-red-600 shadow">{off} 🔽</span> : null}
+          {/* Sub-off minute sits centred under the face, never beside the
+              rating badge: top-left overlapped it on narrow chips and hid
+              the POTM 10.0. Name gets extra top margin when pill shows. */}
+          {off ? <span className="absolute -bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-white px-1 py-px text-[9px] font-black whitespace-nowrap text-red-600 shadow">{off} 🔽</span> : null}
         </span>
-        <span className={`mt-1 w-full leading-tight font-bold break-words text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${wide ? "text-xs" : "text-[11px]"}`}>
+        <span className={`${off ? "mt-3" : "mt-1"} w-full leading-tight font-bold break-words text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${wide ? "text-xs" : "text-[11px]"}`}>
           {p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").length === 2 && p.name.length <= 12 ? p.name : p.name.split(" ").slice(-1)[0]}
         </span>
         {icons ? <span className="text-[11px] leading-tight">{icons}</span> : null}
@@ -4342,9 +4345,9 @@ function MatchView({
       const lines = formationLines(lu);
       const shown = flip ? [...lines].reverse() : lines;
       return (
-        <div className="space-y-2.5 px-1 py-3">
+        <div className="space-y-5 px-1 py-5">
           {shown.map((line, i) => (
-            <div key={i} className="flex items-start justify-center gap-0.5">
+            <div key={i} className="flex items-start justify-center gap-1">
               {line.map((pl) => ratingsChip(lu, pl, false))}
             </div>
           ))}
@@ -4355,7 +4358,7 @@ function MatchView({
       const lines = formationLines(lu);
       const shown = flip ? [...lines].reverse() : lines;
       return (
-        <div className="flex min-h-[540px] min-w-0 flex-1 items-stretch justify-between px-1 py-3">
+        <div className="flex min-h-[640px] min-w-0 flex-1 items-stretch justify-between gap-2 px-2 py-4">
           {shown.map((line, i) => (
             <div key={i} className="flex min-w-0 flex-1 flex-col items-center justify-around gap-1">
               {line.map((pl) => ratingsChip(lu, pl, true))}
@@ -4420,6 +4423,34 @@ function MatchView({
             {hHalf(awayLu, true)}
           </div>
         </div>
+        {/* Compact substitute ratings: pitch shows starters only, so
+            subs who played keep their rating as small chips here —
+            no sorted list under the pitch (user removed it). */}
+        {[homeLu, awayLu].map((lu) => {
+          const onPitch = new Set(formationLines(lu).flat().map((pl) => normTeam(pl.name)));
+          const subs = lu.players
+            .filter((pl) => !onPitch.has(normTeam(pl.name)))
+            .map((pl) => ({ pl, st: statOf(pl) }))
+            .filter((x) => x.st && x.st.rating !== null)
+            .sort((a, b) => (b.st!.rating ?? 0) - (a.st!.rating ?? 0));
+          if (subs.length === 0) return null;
+          return (
+            <div key={`rsubs-${lu.team}`} className="flex items-center gap-2 overflow-x-auto bg-emerald-800/70 px-3 py-2">
+              <span className="shrink-0 text-[11px] font-extrabold tracking-wide text-emerald-100 uppercase">{lu.team} subs</span>
+              {subs.map(({ pl, st }) => (
+                <button
+                  key={`rsub-${lu.team}-${pl.jersey}-${pl.name}`}
+                  type="button"
+                  onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })}
+                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-950/60 py-1 pr-1 pl-2.5 text-xs font-bold whitespace-nowrap text-white"
+                >
+                  {pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}{pitchIcons(pl) ? ` ${pitchIcons(pl)}` : ""}
+                  <span className={`rounded-full px-1.5 py-px text-[11px] font-black tabular-nums ${isPotm(st) ? "bg-sky-500" : ratingColor(st!.rating ?? 0)}`}>{st!.rating?.toFixed(1)}{isPotm(st) ? " ★" : ""}</span>
+                </button>
+              ))}
+            </div>
+          );
+        })}
         <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">FOOTGOAL rating from match stats{matchState === "in" ? " · updates live" : matchState === "post" ? " · full time" : ""} · ★ player of the match</p>
       </section>
     );
@@ -5102,8 +5133,11 @@ function MatchView({
 
         {tab === "ratings" ? (
           playerStats.some((x) => x.rating !== null) ? (
+            ratingsPitch ?? (
             <>
-              {ratingsPitch}
+              {/* Thin-feed fallback only: no lineups for a pitch, so the
+                  sorted list stays here instead of a blank tab. When the
+                  pitch renders, it is the whole Ratings tab. */}
               {playerOfMatch ? (
                 <section className="overflow-hidden rounded-2xl bg-[#0a3d2a] px-4 py-4 text-white shadow-sm">
                   <p className="text-xs font-black tracking-wide text-amber-300 uppercase">{matchState === "post" ? "⭐ Player of the match" : "⭐ Top rated so far"}</p>
@@ -5149,6 +5183,7 @@ function MatchView({
               })}
               <p className="px-1 text-center text-[11px] font-semibold text-zinc-400">FOOTGOAL rating from match stats{matchState === "in" ? " · updates live" : ""}</p>
             </>
+            )
           ) : (
             <section className="rounded-2xl bg-white px-4 py-10 text-center shadow-sm">
               <p className="text-sm text-zinc-400">{matchState === "pre" ? `Player ratings appear once the match starts — kickoff ${fmtTime(match.date)} WAT. After full time, every player's rating drops here.` : loading ? "Loading player ratings…" : "No player ratings in the data feed yet. This page keeps checking automatically."}</p>
