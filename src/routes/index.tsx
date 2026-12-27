@@ -3677,7 +3677,7 @@ function MatchView({
     if (m) return m[0].replace(/^\w/, (c) => c.toUpperCase());
     return raw && raw.length <= 28 && !/english premier league|^\d{4}/i.test(raw) ? raw : "";
   })();
-  const tvList = [...new Set(`${match.broadcast ?? ""},${tvChannels}`.split(",").map((x) => x.trim()).filter(Boolean))];
+  const tvList = [...new Set(`${match.broadcast ?? ""},${tvChannels}`.split(",").map((x) => x.trim()).filter((x) => /supersport|dstv|canal\+|gotv|startimes|africa|nigeria/i.test(x)))];
   const xgStat = statOfLabel("Expected goals (xG)");
   const xgEstimate = (() => {
     if (xgStat) return { home: xgStat.homeNum, away: xgStat.awayNum, real: true };
