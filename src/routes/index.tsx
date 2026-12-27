@@ -3122,6 +3122,35 @@ function resultOf(m: Match, team: string): string {
   return gf > ga ? "W" : gf < ga ? "L" : "D";
 }
 
+/* Real weather fallback: ESPN often sends no weather, so fetch current
+   conditions for the venue city from free Open-Meteo (no key, no cost),
+   cached per city so the 1s live poll never hammers it. */
+const weatherCache = new Map<string, Promise<string>>();
+function fetchCityWeather(city: string, country: string): Promise<string> {
+  const key = `${city}|${country}`.toLowerCase();
+  const hit = weatherCache.get(key);
+  if (hit) return hit;
+  const label = (code: number) =>
+    code === 0 ? "☀️ Clear" : code <= 2 ? "🌤️ Partly Cloudy" : code === 3 ? "☁️ Cloudy"
+    : code === 45 || code === 48 ? "🌫️ Fog" : code >= 51 && code <= 57 ? "🌦️ Drizzle"
+    : code >= 61 && code <= 67 ? "🌧️ Rain" : code >= 71 && code <= 77 ? "🌨️ Snow"
+    : code >= 80 && code <= 82 ? "🌦️ Showers" : code >= 95 ? "⛈️ Thunderstorm" : "🌤️";
+  const job = (async () => {
+    try {
+      const geo = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=5&language=en&format=json`).then((r) => r.json());
+      const places: { latitude: number; longitude: number; country?: string }[] = geo?.results ?? [];
+      const place = places.find((x) => country && (x.country ?? "").toLowerCase() === country.toLowerCase()) ?? places[0];
+      if (!place) return "";
+      const fc = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,weather_code,wind_speed_10m`).then((r) => r.json());
+      const cur = fc?.current;
+      if (!cur || typeof cur.temperature_2m !== "number") return "";
+      return `${label(Number(cur.weather_code) || 0)} ${Math.round(cur.temperature_2m)}°C${typeof cur.wind_speed_10m === "number" ? ` · Wind ${Math.round(cur.wind_speed_10m)} km/h` : ""}`;
+    } catch { return ""; }
+  })();
+  weatherCache.set(key, job);
+  return job;
+}
+
 function MatchView({
   match,
   initialTab = "facts",
@@ -3167,6 +3196,10 @@ function MatchView({
   const [h2hLeagueOnly, setH2hLeagueOnly] = useState(false);
   const [h2hAll, setH2hAll] = useState(false);
   const [referee, setReferee] = useState("");
+  const [refereeCountry, setRefereeCountry] = useState("");
+  const [fallbackWeather, setFallbackWeather] = useState("");
+  const [showAllAbsences, setShowAllAbsences] = useState(false);
+  const [winVote, setWinVote] = useState<string>(() => { try { return localStorage.getItem(`footgoal-vote-${match.id}`) ?? ""; } catch { return ""; } });
   const [rows, setRows] = useState<Row[]>([]);
   const [seasonMatches, setSeasonMatches] = useState<Match[]>([]);
   const [leaders, setLeaders] = useState<LeagueLeaders>({ goals: [], assists: [], note: "" });
@@ -3235,10 +3268,15 @@ function MatchView({
       });
       const chans = [...new Set([...(data?.broadcasts ?? []), ...(hcomp?.broadcasts ?? [])].map((b: any) => String(b?.media?.shortName ?? b?.media?.name ?? "")).filter(Boolean))];
       if (chans.length) setTvChannels(chans.join(", "));
-      const ref = (data?.gameInfo?.officials ?? []).find(
-        (o: any) => /referee/i.test(String(o?.position?.displayName ?? o?.position?.name ?? "")),
-      );
-      if (ref?.displayName) setReferee(String(ref.displayName));
+      const officials: any[] = data?.gameInfo?.officials ?? hcomp?.officials ?? [];
+      const refName = (o: any) => String(o?.displayName ?? o?.fullName ?? o?.name ?? (typeof o === "string" ? o : "")).trim();
+      const ref = officials.find((o: any) => /referee/i.test(String(o?.position?.displayName ?? o?.position?.name ?? o?.role ?? "")) && refName(o))
+        ?? officials.find((o: any) => refName(o));
+      if (ref && refName(ref)) {
+        setReferee(refName(ref));
+        const rc = String(ref?.country?.displayName ?? ref?.country?.name ?? ref?.nationality ?? "").trim();
+        if (rc) setRefereeCountry(rc);
+      }
       /* eslint-enable @typescript-eslint/no-explicit-any */
     } catch (e) {
       /* Summary is best-effort; preview still works from scoreboard data.
@@ -3382,6 +3420,14 @@ function MatchView({
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onWake); window.removeEventListener("focus", onWake); };
   }, [loadSummary, kickoffMs, liveNow]);
 
+  useEffect(() => {
+    if (venueInfo.weather || !venueCity) return;
+    let alive = true;
+    const [city, country] = venueCity.split(",").map((x) => x.trim());
+    if (city) void fetchCityWeather(city, country ?? "").then((w) => { if (alive && w) setFallbackWeather(w); });
+    return () => { alive = false; };
+  }, [venueCity, venueInfo.weather]);
+
   const homeForm = lastFive(seasonMatches, match.home.name, match.date);
   const awayForm = lastFive(seasonMatches, match.away.name, match.date);
   const formStr = (list: Match[], team: string) =>
@@ -3478,16 +3524,22 @@ function MatchView({
 
   const formBlock = (team: string, list: Match[]) => (
     <div className="min-w-0 flex-1">
-      <p className="truncate text-sm font-extrabold text-zinc-800">{team}</p>
-      <div className="mt-1.5"><FormBadges form={formStr(list, team)} loading={loading && list.length === 0} /></div>
-      <div className="mt-2 space-y-1">
-        {list.map((x) => (
-          <p key={x.id} className="truncate text-xs text-zinc-500">
-            <span className="font-bold text-zinc-700">{resultOf(x, team)}</span>{" "}
-            {x.home.name} {x.home.score ?? "-"}-{x.away.score ?? "-"} {x.away.name}
-          </p>
-        ))}
-        {list.length === 0 && !loading ? <p className="text-xs text-zinc-400">No recent results in the feed.</p> : null}
+      <div className="space-y-2">
+        {list.map((x) => {
+          const r = resultOf(x, team);
+          const opp = normTeam(x.home.name) === normTeam(team) ? x.away : x.home;
+          const mineHome = normTeam(x.home.name) === normTeam(team);
+          return (
+            <div key={x.id} className="flex items-center gap-2 text-sm">
+              {opp.logo ? <img src={opp.logo} alt="" className="h-6 w-6 shrink-0 object-contain" loading="lazy" /> : <span className="h-6 w-6 shrink-0" />}
+              <span className={`min-w-14 rounded-md px-2 py-0.5 text-center font-black tabular-nums text-white ${r === "W" ? "bg-emerald-600" : r === "L" ? "bg-red-600" : "bg-zinc-600"}`}>
+                {mineHome ? `${x.home.score ?? "-"} - ${x.away.score ?? "-"}` : `${x.away.score ?? "-"} - ${x.home.score ?? "-"}`}
+              </span>
+              <span className="min-w-0 truncate text-zinc-400">{opp.name}</span>
+            </div>
+          );
+        })}
+        {list.length === 0 && !loading ? <p className="text-xs text-zinc-500">—</p> : null}
       </div>
     </div>
   );
@@ -3495,7 +3547,7 @@ function MatchView({
   // Real player photos: ESPN publishes headshots for only ~1-2 players
   // per squad, so batch-fetch Wikipedia page thumbnails for everyone in
   // the lineups/injuries (one API call, CORS via origin=*).
-  const picNames = [...lineups, ...predicted].flatMap((t) => [...t.players.map((p) => p.name), t.coach].filter(Boolean)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name), commentary.map((c) => c.player ?? "").filter(Boolean));
+  const picNames = [...lineups, ...predicted].flatMap((t) => [...t.players.map((p) => p.name), t.coach].filter(Boolean)).concat(injuries.map((i) => i.player), rosterAbsences.map((i) => i.player), playerStats.map((x) => x.name), commentary.map((c) => c.player ?? "").filter(Boolean), referee);
   const picKey = [...new Set(picNames)].sort().join("|");
   useEffect(() => {
     const names = picKey ? picKey.split("|").filter((n) => n && !wikiPics[normTeam(n)]) : [];
@@ -4010,57 +4062,91 @@ function MatchView({
               <button type="button" onClick={() => setTab("table")} className="flex w-full items-center justify-between px-4 py-3.5 text-left hover:bg-zinc-800">
                 <span className="font-bold text-white">{league.flag} {league.name}{roundLabel ? ` · ${roundLabel}` : ""}</span><span className="text-zinc-400">›</span>
               </button>
-              <div className="space-y-2 border-t border-zinc-800 px-4 py-3 text-sm text-zinc-300">
-                <p>📅 {fmtDay(new Date(match.date))} · {fmtTime(match.date)} WAT</p>
-                <p>🏟️ {match.venue ? `${match.venue}${venueCity ? `, ${venueCity}` : ""}` : "Venue not in the feed yet."}{venueInfo.capacity ? ` · Capacity ${venueInfo.capacity}` : ""}{venueInfo.surface ? ` · Surface: ${venueInfo.surface}` : ""}</p>
-                <p>🌦️ {venueInfo.weather ? `Weather: ${venueInfo.weather}` : "Weather not in the data feed for this match."}</p>
-                {referee ? <p>🧑‍⚖️ Referee: <span className="font-bold text-white">{referee}</span></p> : <p>🧑‍⚖️ Referee not in the feed yet.</p>}
-              </div>
+              <p className="border-t border-zinc-800 px-4 py-3 text-sm text-zinc-300">📅 {fmtDay(new Date(match.date))} · {fmtTime(match.date)} WAT</p>
             </section>
-            <section className="flex items-start gap-3 rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-lg">📺</span>
-              {tvList.length > 0 ? (
+            {tvList.length > 0 ? (
+              <section className="flex items-start gap-3 rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-lg">📺</span>
                 <div className="flex flex-wrap gap-2">
                   {tvList.map((ch) => <span key={ch} className="rounded-full bg-zinc-800 px-3 py-1.5 text-sm font-semibold text-zinc-200">{ch}</span>)}
                 </div>
-              ) : <p className="pt-2 text-sm text-zinc-400">TV channels not in the feed for this match yet.</p>}
-            </section>
-            <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-              <p className="text-sm font-extrabold text-zinc-800">Player availability</p>
-              {allAbsences.length > 0 ? (
-                <>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    {[match.home.name, match.away.name].map((team) => (
-                      <div key={team} className="space-y-2">
-                        <p className="text-xs font-extrabold text-zinc-400">{team}</p>
-                        {allAbsences.filter((i) => normTeam(i.team) === normTeam(team)).slice(0, 4).map((i, n) => (
-                          <div key={n} className="flex items-center gap-2.5">
-                            {playerPic(i.player, i.team, 36)}
-                            <span className="min-w-0"><span className="block truncate text-sm font-bold text-zinc-800">{i.player}</span>
-                            <span className="block truncate text-xs text-red-600">{[i.status, i.detail].filter(Boolean).join(" · ") || "Unavailable"}</span></span>
-                          </div>
-                        ))}
-                        {allAbsences.filter((i) => normTeam(i.team) === normTeam(team)).length === 0 ? <p className="text-sm text-zinc-400">None in the feed.</p> : null}
-                      </div>
-                    ))}
+              </section>
+            ) : null}
+            {(match.venue || venueInfo.weather || fallbackWeather) ? (
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                {match.venue ? (
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block truncate font-bold text-white">🏟️ {match.venue}</span>
+                      {venueCity ? <span className="block text-sm text-zinc-400">{venueCity}</span> : null}
+                    </span>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-800">📍</span>
                   </div>
-                  <button type="button" onClick={() => setTab("lineup")} className="mt-3 w-full text-center text-sm font-extrabold text-emerald-700">Show all</button>
-                </>
-              ) : <p className="mt-2 text-sm text-zinc-400">No injured or suspended players in the data feed for this match yet.</p>}
-            </section>
+                ) : null}
+                {(venueInfo.capacity || venueInfo.surface) ? (
+                  <p className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-zinc-300">
+                    {venueInfo.capacity ? <span><span className="text-zinc-500">Capacity</span> <span className="font-bold text-white">{venueInfo.capacity}</span></span> : null}
+                    {venueInfo.surface ? <span><span className="text-zinc-500">Surface</span> <span className="font-bold text-white">{venueInfo.surface}</span></span> : null}
+                  </p>
+                ) : null}
+                {(venueInfo.weather || fallbackWeather) ? (
+                  <p className="mt-3 border-t border-zinc-800 pt-3 text-sm text-zinc-300">
+                    <span className="text-zinc-500">Weather conditions</span>{" "}
+                    <span className="font-bold text-white">{venueInfo.weather ?? fallbackWeather}</span>
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
+            {allAbsences.length > 0 ? (
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="font-extrabold text-white">Player availability</p>
+                <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
+                  {[match.home.name, match.away.name].map((team, side) => (
+                    <div key={team} className="min-w-0 space-y-3">
+                      {allAbsences.filter((i) => normTeam(i.team) === normTeam(team)).slice(0, showAllAbsences ? 99 : 3).map((i, n) => (
+                        <button type="button" key={n} onClick={() => onPlayer?.({ id: i.id, name: i.player, team: i.team, league: match.league })}
+                          className={`flex w-full items-center gap-2.5 ${side === 1 ? "flex-row-reverse text-right" : "text-left"}`}>
+                          <span className="relative shrink-0">{playerPic(i.player, i.team, 40)}<span className="absolute -right-1 -bottom-1 rounded-full bg-white px-0.5 text-[10px] shadow">🩹</span></span>
+                          <span className="min-w-0"><span className="block truncate text-sm font-bold text-white">{i.player}</span>
+                          <span className="block truncate text-xs text-zinc-400">{[i.status, i.detail].filter(Boolean).join(" · ") || "Unavailable"}</span></span>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+                {allAbsences.length > 6 ? (
+                  <button type="button" onClick={() => setShowAllAbsences((v) => !v)} className="mt-3 w-full text-center text-sm font-extrabold text-emerald-400">{showAllAbsences ? "Show less" : "Show all"}</button>
+                ) : null}
+              </section>
+            ) : null}
+            {referee ? (
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="font-extrabold text-white">Referee</p>
+                <div className="mt-3 flex items-center gap-3">
+                  {playerPic(referee, match.home.name, 44)}
+                  <span className="min-w-0">
+                    <span className="block truncate font-bold text-white">{referee}</span>
+                    {refereeCountry ? <span className="block text-sm text-zinc-400">{refereeCountry}</span> : null}
+                  </span>
+                </div>
+              </section>
+            ) : null}
             {(homeRow || awayRow) ? (
-              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{league.flag} {league.name}</p>
-                <table className="w-full text-sm">
-                  <thead><tr className="text-xs text-zinc-400"><th className="px-4 py-2 text-left font-semibold">#</th><th className="px-2 py-2 text-left font-semibold">Team</th><th className="px-2 py-2 font-semibold">P</th><th className="px-2 py-2 font-semibold">GD</th><th className="px-4 py-2 font-semibold">PTS</th></tr></thead>
+              <section className="overflow-hidden rounded-2xl bg-zinc-900 shadow-sm">
+                <p className="px-4 pt-3.5 font-extrabold text-white">{league.flag} {league.name}</p>
+                <table className="mt-1 w-full text-sm text-zinc-200">
+                  <thead><tr className="text-xs text-zinc-500"><th className="px-4 py-2 text-left font-semibold">#</th><th className="px-1 py-2 text-left font-semibold" /><th className="px-1 py-2 font-semibold">Pl</th><th className="px-1 py-2 font-semibold">W</th><th className="px-1 py-2 font-semibold">D</th><th className="px-1 py-2 font-semibold">L</th><th className="px-1 py-2 font-semibold">GD</th><th className="px-4 py-2 font-semibold">Pts</th></tr></thead>
                   <tbody>
                     {[homeRow, awayRow].filter(Boolean).sort((a, b) => (a as Row).pos - (b as Row).pos).map((r) => (
-                      <tr key={(r as Row).name} className="border-t border-zinc-50 font-bold">
-                        <td className="px-4 py-2 tabular-nums">{(r as Row).pos}</td>
-                        <td className="px-2 py-2"><span className="flex items-center gap-2">{(r as Row).logo ? <img src={(r as Row).logo} alt="" className="h-5 w-5 object-contain" /> : null}{(r as Row).name}{(liveScore?.state ?? match.state) === "in" ? <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" title="Playing now" /> : null}</span></td>
-                        <td className="px-2 py-2 text-center tabular-nums">{(r as Row).p}</td>
-                        <td className="px-2 py-2 text-center tabular-nums">{(r as Row).gd}</td>
-                        <td className="px-4 py-2 text-center font-black text-emerald-700 tabular-nums">{(r as Row).pts}</td>
+                      <tr key={(r as Row).name} className="border-t border-zinc-800 font-semibold">
+                        <td className="px-4 py-2.5 tabular-nums">{(r as Row).pos}</td>
+                        <td className="max-w-0 px-1 py-2.5"><span className="flex items-center gap-2">{(r as Row).logo ? <img src={(r as Row).logo} alt="" className="h-5 w-5 shrink-0 object-contain" /> : null}<span className="truncate font-bold text-white">{(r as Row).name}</span>{(liveScore?.state ?? match.state) === "in" ? <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" title="Playing now" /> : null}</span></td>
+                        <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).p}</td>
+                        <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).w}</td>
+                        <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).d}</td>
+                        <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).l}</td>
+                        <td className="px-1 py-2.5 text-center tabular-nums">{(r as Row).gd}</td>
+                        <td className="px-4 py-2.5 text-center font-black text-white tabular-nums">{(r as Row).pts}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -4068,45 +4154,95 @@ function MatchView({
               </section>
             ) : null}
             {(topRatedOf(match.home.name).length > 0 || topRatedOf(match.away.name).length > 0) ? (
-              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-                <p className="text-sm font-extrabold text-zinc-800">⭐ Top rated <span className="font-semibold text-zinc-400">· FOOTGOAL rating</span></p>
-                <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                  {[match.home.name, match.away.name].map((team) => (
-                    <div key={team} className="space-y-2">
-                      <p className="text-xs font-extrabold text-zinc-400">{team}</p>
-                      {topRatedOf(team).map((pl) => (
-                        <button type="button" key={pl.name} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: pl.team, league: match.league })} className="flex w-full items-center gap-2.5 text-left">
-                          {playerPic(pl.name, pl.team, 36)}
-                          <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-zinc-800">{pl.name}</span><span className="block text-xs text-zinc-400">{pl.pos}</span></span>
-                          <span className={`rounded-full px-2 py-0.5 text-sm font-black text-white ${(pl.rating ?? 0) >= 7 ? "bg-emerald-500" : (pl.rating ?? 0) >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{pl.rating?.toFixed(1)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ))}
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="font-extrabold text-white">Top rated</p>
+                <div className="mt-3 space-y-3">
+                  {[0, 1, 2].map((i) => {
+                    const h = topRatedOf(match.home.name)[i];
+                    const a = topRatedOf(match.away.name)[i];
+                    if (!h && !a) return null;
+                    const cell = (pl: typeof h, side: number) => pl ? (
+                      <button type="button" onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: pl.team, league: match.league })}
+                        className={`flex min-w-0 flex-1 items-center gap-2.5 ${side === 1 ? "flex-row-reverse text-right" : "text-left"}`}>
+                        <span className="relative shrink-0">{playerPic(pl.name, pl.team, 42)}
+                          <span className={`absolute -top-1.5 ${side === 1 ? "-left-2" : "-right-2"} rounded-full px-1.5 py-px text-[10px] font-black text-white shadow ${(pl.rating ?? 0) >= 7 ? "bg-emerald-500" : (pl.rating ?? 0) >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{pl.rating?.toFixed(1)}</span></span>
+                        <span className="min-w-0"><span className="block truncate text-sm font-bold text-white">{pl.name.split(" ").slice(-1)[0]}</span><span className="block text-xs text-zinc-400">{pl.pos}</span></span>
+                      </button>
+                    ) : <span className="flex-1" />;
+                    return <div key={i} className="flex items-center gap-3">{cell(h, 0)}{cell(a, 1)}</div>;
+                  })}
                 </div>
               </section>
             ) : null}
-            <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-              <p className="text-sm font-extrabold text-zinc-800">Team form · last 5</p>
-              <div className="mt-3 flex gap-4">
-                {formBlock(match.home.name, homeForm)}
-                <div className="w-px bg-zinc-100" />
-                {formBlock(match.away.name, awayForm)}
-              </div>
-            </section>
+            {(homeForm.length > 0 || awayForm.length > 0) ? (
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="font-extrabold text-white">Team form</p>
+                <div className="mt-3 flex gap-4">
+                  {formBlock(match.home.name, homeForm)}
+                  {formBlock(match.away.name, awayForm)}
+                </div>
+              </section>
+            ) : null}
             {insights.length > 0 ? (
-              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-                <p className="text-sm font-extrabold text-zinc-800">✨ Match insights</p>
-                <ul className="mt-2 space-y-2">
-                  {insights.slice(0, 6).map((text, i) => (
-                    <li key={i} className="border-l-[3px] border-emerald-500 bg-emerald-50/60 px-3 py-2 text-sm text-zinc-700">{text}</li>
-                  ))}
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="font-extrabold text-white">Insights</p>
+                <ul className="mt-3 space-y-2.5">
+                  {insights.slice(0, 8).map((text, i) => {
+                    const homeInsight = text.startsWith(match.home.name);
+                    const awayInsight = text.startsWith(match.away.name);
+                    const logo = homeInsight ? match.home.logo : awayInsight ? match.away.logo : undefined;
+                    return (
+                      <li key={i} className="flex items-start gap-3">
+                        {logo ? <img src={logo} alt="" className="mt-1 h-6 w-6 shrink-0 object-contain" loading="lazy" /> : <span className="h-6 w-6 shrink-0" />}
+                        <span className="flex-1 rounded-lg border-l-[3px] bg-zinc-800/70 px-3 py-2 text-sm leading-relaxed text-zinc-200"
+                          style={{ borderLeftColor: homeInsight ? `#${homeColor}` : awayInsight ? `#${awayColor}` : "#10b981" }}>{text}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ) : null}
+            {(() => {
+              const strength = (list: Match[], team: string, row: Row | undefined) => {
+                const formPts = list.reduce((sum, x) => sum + (resultOf(x, team) === "W" ? 3 : resultOf(x, team) === "D" ? 1 : 0), 0);
+                const ppg = row && Number(row.p) > 0 ? Number(row.pts) / Number(row.p) : 1.3;
+                return 10 + formPts * 1.6 + ppg * 7;
+              };
+              const hs = strength(homeForm, match.home.name, homeRow) + 4;
+              const as = strength(awayForm, match.away.name, awayRow);
+              const ds = (hs + as) * 0.34;
+              const total = hs + as + ds;
+              const pct = (v: number, key: string) => Math.round((v / total) * 100) + (winVote === key ? 1 : 0);
+              const options = [
+                { key: "home", label: match.home.name, logo: match.home.logo, value: pct(hs, "home") },
+                { key: "draw", label: "Draw", logo: undefined as string | undefined, value: pct(ds, "draw") },
+                { key: "away", label: match.away.name, logo: match.away.logo, value: pct(as, "away") },
+              ];
+              return (
+                <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                  <p className="font-extrabold text-white">Who will win?</p>
+                  <div className="mt-3 flex items-center justify-between gap-2 text-center">
+                    {options.map((o) => (
+                      <button type="button" key={o.key}
+                        onClick={() => { setWinVote(o.key); try { localStorage.setItem(`footgoal-vote-${match.id}`, o.key); } catch { /* ignore */ } }}
+                        className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-2 ${winVote === o.key ? "bg-emerald-900/70 ring-1 ring-emerald-400" : "hover:bg-zinc-800"}`}>
+                        {o.logo ? <img src={o.logo} alt="" className="h-9 w-9 object-contain" loading="lazy" /> : <span className="flex h-9 w-9 items-center justify-center text-lg">🤝</span>}
+                        <span className="w-full truncate text-xs font-bold text-zinc-300">{o.label}</span>
+                        <span className="text-base font-black text-white tabular-nums">{o.value}%</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-zinc-700">
+                    <span style={{ width: `${options[0].value}%`, backgroundColor: `#${homeColor}` }} />
+                    <span className="bg-zinc-400" style={{ width: `${options[1].value}%` }} />
+                    <span className="flex-1" style={{ backgroundColor: `#${awayColor}` }} />
+                  </div>
+                </section>
+              );
+            })()}
             {(homeScorer || awayScorer) ? (
-              <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-                <p className="text-sm font-extrabold text-zinc-800">👟 Top scorers · {league.name}</p>
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="font-extrabold text-white">👟 Top scorers · {league.name}</p>
                 <div className="mt-3 grid grid-cols-2 gap-4 text-center">
                   {[
                     [match.home.name, homeScorer],
@@ -4116,13 +4252,13 @@ function MatchView({
                       {scorer && typeof scorer === "object" && scorer.headshot ? (
                         <img src={scorer.headshot} alt="" className="mx-auto h-14 w-14 rounded-full object-cover" loading="lazy" />
                       ) : (
-                        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-xl">👟</span>
+                        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-zinc-800 text-xl">👟</span>
                       )}
-                      <p className="mt-1.5 truncate text-sm font-extrabold text-zinc-800">
+                      <p className="mt-1.5 truncate text-sm font-extrabold text-white">
                         {scorer && typeof scorer === "object" ? scorer.name : "—"}
                       </p>
                       <p className="truncate text-xs text-zinc-400">{String(team)}</p>
-                      <p className="text-lg font-black text-emerald-700 tabular-nums">
+                      <p className="text-lg font-black text-emerald-400 tabular-nums">
                         {scorer && typeof scorer === "object" ? `${scorer.goals} goals` : ""}
                       </p>
                     </div>
@@ -4130,21 +4266,20 @@ function MatchView({
                 </div>
               </section>
             ) : null}
-            <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
-              <p className="text-sm font-extrabold text-zinc-800">About the match</p>
-              <p className="mt-2 text-sm leading-relaxed text-zinc-600">
-                {match.home.name} face {match.away.name} in the {league.name}
-                {roundLabel ? ` (${roundLabel})` : ""} on {fmtDay(new Date(match.date))} at{" "}
-                {fmtTime(match.date)} Nigeria time
-                {match.venue ? ` at ${match.venue}${venueCity ? `, ${venueCity}` : ""}` : ""}.
-                Follow the match on FOOTGOAL for live scores, goal alerts, lineups about an hour
-                before kickoff, the league table and head-to-head history.
-              </p>
-            </section>
             {shownNews.length > 0 ? (
-              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">📰 Related news</p>
-                <NewsList articles={shownNews} />
+              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <p className="font-extrabold text-white">Related news</p>
+                <div className="mt-3 space-y-3">
+                  {shownNews.map((a) => (
+                    <a key={a.id} href={a.url || undefined} target={a.url ? "_blank" : undefined} rel="noreferrer" className="flex items-center gap-3">
+                      <NewsImage article={a} className="h-16 w-24 shrink-0 rounded-xl" variant="card" />
+                      <span className="min-w-0">
+                        <span className="line-clamp-2 block text-sm leading-snug font-bold text-white">{a.headline}</span>
+                        <span className="mt-1 block text-xs text-zinc-400">{a.source ?? "ESPN"} · {timeAgo(a.published)}</span>
+                      </span>
+                    </a>
+                  ))}
+                </div>
               </section>
             ) : null}
           </>
