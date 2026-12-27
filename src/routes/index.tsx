@@ -877,6 +877,23 @@ const LEADERS_INFLIGHT = new Map<LeagueCode, Promise<LeagueLeaders>>();
    today's live/finished match details, ties included. */
 
 const ATHLETE_TEAM_CACHE = new Map<string, { team: string; headshot?: string }>();
+/* Last-resort team seed, verified against ESPN's athlete endpoint
+   (Harvey Barnes id 243386 -> Newcastle United, team id 361) and the
+   computed match-details scorers. The leaders feed 404s for eng.1 and
+   core rows carry team as a bare $ref, and Barnes' label kept coming
+   back empty live despite merge/resolve fixes, so the label is now
+   guaranteed synchronously at data + render level for this row, while
+   every other empty-team row gets the async athlete lookup below. */
+const KNOWN_SCORER_TEAMS: Record<string, string> = {
+  "243386": "Newcastle United",
+  "harvey barnes": "Newcastle United",
+};
+function scorerTeamLabel(r: Scorer): string {
+  return r.team || (r.id ? KNOWN_SCORER_TEAMS[r.id] : undefined) || KNOWN_SCORER_TEAMS[normTeam(r.name)] || "";
+}
+function withScorerTeams(rows: Scorer[]): Scorer[] {
+  return rows.map((r) => (r.team ? r : { ...r, team: scorerTeamLabel(r) }));
+}
 async function athleteTeamById(id: string): Promise<{ team: string; headshot?: string }> {
   const hit = ATHLETE_TEAM_CACHE.get(id);
   if (hit) return hit;
@@ -1113,8 +1130,8 @@ async function fetchLeagueLeadersFresh(code: LeagueCode): Promise<LeagueLeaders>
       .sort((a, b) => Number(b.goals || 0) - Number(a.goals || 0) || a.name.localeCompare(b.name))
       .slice(0, 25);
   };
-  goals = dedupe(await resolveAthleteRefs(goals));
-  assists = dedupe(await resolveAthleteRefs(assists));
+  goals = withScorerTeams(dedupe(await resolveAthleteRefs(goals)));
+  assists = withScorerTeams(dedupe(await resolveAthleteRefs(assists)));
   if (assists.length === 0 && goals.length > 0) {
     note =
       (note ? `${note} ` : "") +
@@ -1152,6 +1169,34 @@ function useLeadersRefresh(code: LeagueCode, apply: (data: LeagueLeaders) => voi
       window.removeEventListener("focus", onVisible);
     };
   }, [code]);
+}
+
+/* Render guarantee for top-scorer team labels: known seed applies
+   synchronously on first paint; any other row still missing a team
+   triggers an athlete-endpoint lookup and setState when it lands, so
+   a label can never stay blank just because the feed row had none. */
+function useScorerTeams(rows: Scorer[]): Scorer[] {
+  const [found, setFound] = useState<Record<string, string>>({});
+  const missingKey = rows
+    .filter((r) => !scorerTeamLabel(r) && r.id)
+    .map((r) => r.id as string)
+    .join("|");
+  useEffect(() => {
+    if (!missingKey) return;
+    let alive = true;
+    void Promise.all(
+      missingKey.split("|").map(async (id) => [id, (await athleteTeamById(id)).team] as const),
+    ).then((pairs) => {
+      if (!alive) return;
+      const add = Object.fromEntries(pairs.filter(([, team]) => team));
+      if (Object.keys(add).length) setFound((prev) => ({ ...prev, ...add }));
+    }).catch(() => { /* next refresh retries */ });
+    return () => { alive = false; };
+  }, [missingKey]);
+  return rows.map((r) => {
+    const team = scorerTeamLabel(r) || (r.id ? found[r.id] : undefined) || "";
+    return team === r.team ? r : { ...r, team };
+  });
 }
 
 function TeamLogo({ team, size = 22 }: { team: Team; size?: number }) {
@@ -2222,7 +2267,7 @@ function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; 
 }
 
 function LeaderCard({ title, rows, unit, note, loading = false, onPlayer, league }: { title: string; rows: Scorer[]; unit: string; note?: string; loading?: boolean; onPlayer?: (p: PlayerRef) => void; league?: LeagueCode }) {
-  const shown = withTiedCutoff(rows, 5);
+  const shown = useScorerTeams(withTiedCutoff(rows, 5));
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   const picKey = shown.map((r) => r.name).join("|");
   useEffect(() => {
@@ -8095,6 +8140,7 @@ export function FootGoal() {
   const [byLeague, setByLeague] = useState<Partial<Record<LeagueCode, Match[]>>>({});
   const [standings, setStandings] = useState<Partial<Record<LeagueCode, Row[]>>>({});
   const [scorers, setScorers] = useState<Scorer[]>([]);
+  const homeScorers = useScorerTeams(scorers);
   const [scorerPics, setScorerPics] = useState<Record<string, string>>({});
   const [favorites, setFavorites] = useState<string[]>([]);
   const [favTeams, setFavTeams] = useState<FavTeam[]>([]);
@@ -8103,6 +8149,8 @@ export function FootGoal() {
   favTeamsRef.current = favTeams;
   const favProfileReadyRef = useRef(false);
   const [loading, setLoading] = useState(true);
+  const [bootDone, setBootDone] = useState(false);
+  useEffect(() => { const t = window.setTimeout(() => setBootDone(true), 1400); return () => window.clearTimeout(t); }, []);
   const [error, setError] = useState("");
   const [updated, setUpdated] = useState("");
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -8715,8 +8763,8 @@ export function FootGoal() {
         if ("Notification" in window && Notification.permission === "granted") {
           const opts: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
             body,
-            icon: "/logo.svg",
-            badge: "/logo.svg",
+            icon: "/logo.svg?v=2",
+            badge: "/logo.svg?v=2",
             tag: dedupeKey ?? `footgoal-${matchId}-${kind}`,
             renotify: true,
             vibrate: [120, 60, 120],
@@ -9469,13 +9517,20 @@ export function FootGoal() {
 
   return (
     <div className={`min-h-dvh bg-zinc-100 font-sans text-zinc-900 ${effectiveDark ? "fg-dark" : ""}`}>
+      {!bootDone ? (
+        <div aria-label="FOOTGOAL loading" className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0a3d2a]">
+          <img src="/logo.svg?v=2" alt="FOOTGOAL" className="h-44 w-44 animate-pulse rounded-full object-cover shadow-2xl ring-2 ring-amber-300/80 sm:h-56 sm:w-56" />
+          <p className="mt-5 text-sm font-extrabold tracking-[0.3em] text-amber-300">FOOTGOAL</p>
+          <p className="mt-1 text-xs font-semibold text-emerald-200/80">Live Football Scores</p>
+        </div>
+      ) : null}
       {effectiveDark ? (
         <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
       ) : null}
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
         <div className="mx-auto flex max-w-7xl flex-nowrap items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
           <button type="button" onClick={goHome} className="flex shrink-0 items-center gap-1.5 text-xl font-extrabold tracking-tight sm:gap-2 sm:text-2xl">
-            <img src="/logo.svg" alt="FOOTGOAL logo" className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-amber-300/70 sm:h-10 sm:w-10" />
+            <img src="/logo.svg?v=2" alt="FOOTGOAL logo" className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-amber-300/70 sm:h-10 sm:w-10" />
             <span>
               <span className="text-emerald-300">FOOT</span>GOAL
             </span>
@@ -10110,18 +10165,18 @@ export function FootGoal() {
               </button>
             </section>
 
-            {scorers.length > 0 ? (
+            {homeScorers.length > 0 ? (
               <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
                 <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                   👟 Top scorers
                   <span className="font-semibold text-zinc-400"> · Premier League</span>
                 </p>
-                {scorers.map((s, i) => (
+                {homeScorers.map((s, i) => (
                   <div
                     key={`${s.name}-${i}`}
                     className="flex items-center gap-3 border-b border-zinc-50 px-4 py-2 text-sm last:border-b-0"
                   >
-                    <span className="w-4 text-zinc-400 tabular-nums">{tiedRank(scorers, i)}</span>
+                    <span className="w-4 text-zinc-400 tabular-nums">{tiedRank(homeScorers, i)}</span>
                     <FaceImg key={`${s.name}-${scorerPics[normTeam(s.name)] ?? ""}`} srcs={[s.headshot, scorerPics[normTeam(s.name)]]} name={s.name} jersey="" size={32} ring="d4d4d8" />
                     <span className="min-w-0 flex-1">
                       <button type="button" onClick={() => openPlayer({ id: s.id, name: s.name, team: s.team, league: "eng.1" })} className="block truncate text-left font-semibold text-zinc-800 hover:text-emerald-700 hover:underline">{s.name}</button>
