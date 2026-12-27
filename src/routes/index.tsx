@@ -141,6 +141,7 @@ type Row = {
   gd: string;
   pts: string;
   form: string;
+  live?: boolean;
   zone?: string;
   cleanSheets: string;
   xg?: string;
@@ -1103,6 +1104,157 @@ function MatchRow({
   );
 }
 
+/* --- Live provisional table ---
+   ESPN standings are the pre-match table: they do not move while a match
+   is in play (Chelsea stayed 10th on 23pts while winning 1-0 at
+   Coventry, 27 Dec 2026), and only catch up after full time. So overlay
+   every in-play match in the league on the standings: PL/W/D/L/GF/GA/GD/
+   PTS and the form badge move with the current score, then re-sort by
+   points, GD, goals for, name.
+   Double-counting guard: only state "in" matches are applied, never
+   "post" (finished) ones -- once ESPN marks a match finished its result
+   belongs to the standings feed, and the standings are re-fetched (see
+   useStandingsRefresh) so the provisional row hands over to the official
+   one. Matches are de-duplicated by id and a team can only be adjusted
+   once, so a duplicated scoreboard entry cannot count twice. A match is
+   skipped unless both teams are in the table with numeric rows. */
+function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode): Row[] {
+  if (rows.length === 0) return rows;
+  const liveById = new Map<string, Match>();
+  for (const m of matches) {
+    if (m.state === "in" && (!leagueCode || m.league === leagueCode) && !liveById.has(m.id)) liveById.set(m.id, m);
+  }
+  const live = [...liveById.values()];
+  if (live.length === 0) return rows;
+  const out = rows.map((r) => ({ ...r }));
+  const findRow = (t: Team) =>
+    out.find((r) => (t.id && r.id && String(r.id) === String(t.id)) || normTeam(r.name) === normTeam(t.name));
+  const adjusted = new Set<string>();
+  let changed = false;
+  for (const m of live) {
+    const hs = Number(m.home.score);
+    const as = Number(m.away.score);
+    if (!Number.isInteger(hs) || !Number.isInteger(as) || hs < 0 || as < 0) continue;
+    const home = findRow(m.home);
+    const away = findRow(m.away);
+    if (!home || !away || home === away) continue;
+    if (adjusted.has(normTeam(home.name)) || adjusted.has(normTeam(away.name))) continue;
+    const nums = (r: Row) => [r.p, r.w, r.d, r.l, r.gf, r.ga, r.pts].map(Number);
+    if ([...nums(home), ...nums(away)].some((n) => !Number.isFinite(n))) continue;
+    const apply = (r: Row, gf: number, ga: number) => {
+      const p = Number(r.p) + 1;
+      const w = Number(r.w) + (gf > ga ? 1 : 0);
+      const d = Number(r.d) + (gf === ga ? 1 : 0);
+      const l = Number(r.l) + (gf < ga ? 1 : 0);
+      const goalsFor = Number(r.gf) + gf;
+      const goalsAgainst = Number(r.ga) + ga;
+      r.p = String(p); r.w = String(w); r.d = String(d); r.l = String(l);
+      r.gf = String(goalsFor); r.ga = String(goalsAgainst);
+      const gd = goalsFor - goalsAgainst;
+      r.gd = gd > 0 ? `+${gd}` : String(gd);
+      r.pts = String(Number(r.pts) + (gf > ga ? 3 : gf === ga ? 1 : 0));
+      if (ga === 0 && Number.isFinite(Number(r.cleanSheets))) r.cleanSheets = String(Number(r.cleanSheets) + 1);
+      // Form is built from finished matches only, so the live result is
+      // appended (oldest badge drops off) and never double-counted.
+      if (r.form) r.form = `${r.form}${gf > ga ? "W" : gf < ga ? "L" : "D"}`.slice(-5);
+      r.live = true;
+      adjusted.add(normTeam(r.name));
+    };
+    apply(home, hs, as);
+    apply(away, as, hs);
+    changed = true;
+  }
+  if (!changed) return rows;
+  return out
+    .sort((a, b) =>
+      Number(b.pts) - Number(a.pts) ||
+      Number(b.gd) - Number(a.gd) ||
+      Number(b.gf) - Number(a.gf) ||
+      a.name.localeCompare(b.name))
+    .map((r, i) => ({ ...r, pos: i + 1 }));
+}
+/* Readable short names for phone tables, where the full name was being
+   squeezed to one letter by the stat + form columns. */
+function shortTeamName(name: string): string {
+  const map: Record<string, string> = {
+    "Manchester City": "Man City", "Manchester United": "Man Utd",
+    "Tottenham Hotspur": "Tottenham", "Newcastle United": "Newcastle",
+    "Brighton & Hove Albion": "Brighton", "Nottingham Forest": "Nottm Forest",
+    "AFC Bournemouth": "Bournemouth", "Wolverhampton Wanderers": "Wolves",
+    "West Ham United": "West Ham", "Leeds United": "Leeds",
+    "Coventry City": "Coventry", "Ipswich Town": "Ipswich",
+    "Crystal Palace": "Palace", "Hull City": "Hull",
+    "Leicester City": "Leicester", "Sheffield United": "Sheff Utd",
+    "Sheffield Wednesday": "Sheff Wed", "West Bromwich Albion": "West Brom",
+    "Queens Park Rangers": "QPR", "Borussia Dortmund": "Dortmund",
+    "Borussia Monchengladbach": "Gladbach", "Bayer Leverkusen": "Leverkusen",
+    "Eintracht Frankfurt": "Frankfurt", "VfB Stuttgart": "Stuttgart",
+    "Atletico Madrid": "Atletico", "Real Sociedad": "Sociedad",
+    "Inter Milan": "Inter", "AC Milan": "Milan",
+    "Paris Saint-Germain": "PSG", "Olympique Marseille": "Marseille",
+    "Olympique Lyonnais": "Lyon",
+  };
+  return map[name] ?? name.replace(/\s+(Football Club|AFC|FC|CF|SC)$/i, "");
+}
+/* Keep the base standings fresh around live matches: re-fetch every 60s
+   while a match in this league is in play, and again shortly after the
+   last one finishes, so the official table replaces the provisional
+   live overlay instead of reverting to the pre-match table. Light: one
+   standings call a minute, only while live. */
+/* Live matches for a league the home scoreboard does not poll (non-top
+   leagues): one scoreboard call every 10s while the view is open, so
+   EVERY league's table moves live, not only the top leagues the parent
+   refreshes every second. */
+function useLeagueLiveMatches(code: LeagueCode, enabled: boolean): Match[] {
+  const [matches, setMatches] = useState<Match[]>([]);
+  useEffect(() => {
+    if (!enabled || !code) { setMatches([]); return; }
+    let alive = true;
+    const load = () => {
+      fetchScoreboardQuery(code, `?dates=${ymd(new Date())}&limit=100`)
+        .then((m) => { if (alive) setMatches(m); })
+        .catch(() => { /* keep last scores; next tick retries */ });
+    };
+    load();
+    const t = setInterval(load, 10_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [code, enabled]);
+  return matches;
+}
+function useStandingsRefresh(code: LeagueCode, hasLive: boolean, apply: (rows: Row[]) => void) {
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  const wasLiveRef = useRef(false);
+  useEffect(() => {
+    if (!code) return;
+    let alive = true;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const refresh = () => {
+      fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${code}/standings`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((data) => {
+          const rows = parseStandings(data as never);
+          if (alive && rows.length) applyRef.current(rows);
+        })
+        .catch(() => { /* keep current rows; next tick retries */ });
+    };
+    let interval: ReturnType<typeof setInterval> | undefined;
+    if (hasLive) {
+      wasLiveRef.current = true;
+      interval = setInterval(refresh, 60_000);
+    } else if (wasLiveRef.current) {
+      wasLiveRef.current = false;
+      timers.push(setTimeout(refresh, 5_000));
+      timers.push(setTimeout(refresh, 35_000));
+    }
+    return () => {
+      alive = false;
+      if (interval) clearInterval(interval);
+      timers.forEach(clearTimeout);
+    };
+  }, [code, hasLive]);
+}
+
 type Zone = { label: string; bar: string; dot: string };
 function StandingsTable({ rows, mini = false, full = false, formLoading = false, highlight = [], legend = false, leagueCode = "", onTeam, xg = false }: { rows: Row[]; mini?: boolean; full?: boolean; formLoading?: boolean; highlight?: string[]; legend?: boolean; leagueCode?: string; onTeam?: (t: TeamRef) => void; xg?: boolean }) {
   const shown = mini ? rows.slice(0, 10) : rows;
@@ -1140,21 +1292,38 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
   }
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-sm">
+      {/* table-fixed + sized stat/form columns: on phones the team name
+          was squeezed to one letter and Form ran off the edge. Team gets
+          the remaining width, short names show below sm. */}
+      <table className="w-full table-fixed text-[13px] sm:text-sm">
+        <colgroup>
+          <col className="w-7 sm:w-9" />
+          <col />
+          <col className="w-7 sm:w-9" />
+          {xg ? <col className="w-11 sm:w-14" /> : null}
+          {xg ? <col className="w-11 sm:w-14" /> : null}
+          {!mini && !xg ? <col className="w-6 sm:w-9" /> : null}
+          {!mini && !xg ? <col className="w-6 sm:w-9" /> : null}
+          {!mini && !xg ? <col className="w-6 sm:w-9" /> : null}
+          {full && !xg ? <col className="hidden w-14 sm:table-column" /> : null}
+          <col className={xg ? "w-12 sm:w-14" : "w-8 sm:w-10"} />
+          <col className="w-9 sm:w-12" />
+          {full ? <col className="w-[92px] sm:w-[118px]" /> : null}
+        </colgroup>
         <thead>
           <tr className="border-b border-zinc-100 text-left text-xs text-zinc-400">
-            <th className="px-3 py-2 font-semibold">#</th>
-            <th className="px-2 py-2 font-semibold">Team</th>
-            <th className="px-1.5 py-2 text-center font-semibold">{full ? "PL" : "P"}</th>
-            {xg ? <th className="px-1.5 py-2 text-center font-semibold">xG</th> : null}
-            {xg ? <th className="px-1.5 py-2 text-center font-semibold">xGA</th> : null}
-            {!mini && !xg ? <th className="px-1.5 py-2 text-center font-semibold">W</th> : null}
-            {!mini && !xg ? <th className="px-1.5 py-2 text-center font-semibold">D</th> : null}
-            {!mini && !xg ? <th className="px-1.5 py-2 text-center font-semibold">L</th> : null}
-            {full && !xg ? <th className="hidden px-1.5 py-2 text-center font-semibold sm:table-cell">+/-</th> : null}
-            <th className="px-1.5 py-2 text-center font-semibold">{xg ? "xGD" : "GD"}</th>
-            <th className="px-3 py-2 text-center font-semibold">PTS</th>
-            {full ? <th className="px-2 py-2 font-semibold">Form</th> : null}
+            <th className="px-2 py-2 font-semibold">#</th>
+            <th className="px-1 py-2 font-semibold">Team</th>
+            <th className="px-0.5 py-2 text-center font-semibold">{full ? "PL" : "P"}</th>
+            {xg ? <th className="px-0.5 py-2 text-center font-semibold">xG</th> : null}
+            {xg ? <th className="px-0.5 py-2 text-center font-semibold">xGA</th> : null}
+            {!mini && !xg ? <th className="px-0.5 py-2 text-center font-semibold">W</th> : null}
+            {!mini && !xg ? <th className="px-0.5 py-2 text-center font-semibold">D</th> : null}
+            {!mini && !xg ? <th className="px-0.5 py-2 text-center font-semibold">L</th> : null}
+            {full && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">+/-</th> : null}
+            <th className="px-0.5 py-2 text-center font-semibold">{xg ? "xGD" : "GD"}</th>
+            <th className="px-1 py-2 text-center font-semibold">PTS</th>
+            {full ? <th className="px-1 py-2 font-semibold">Form</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -1168,34 +1337,37 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
               key={r.pos}
               className={`${zoneEnds ? "border-b-2 border-zinc-200" : "border-b border-zinc-50"} last:border-b-0 ${isMatchTeam ? "font-extrabold" : ""}`}
             >
-              <td className="relative px-3 py-1.5 text-zinc-400 tabular-nums">
+              <td className="relative px-2 py-1.5 text-zinc-400 tabular-nums">
                 {zone ? <span aria-hidden className={`absolute top-0 bottom-0 left-0 w-1 ${zone.bar}`} title={zone.label} /> : null}
                 {r.pos}
               </td>
-              <td className="max-w-0 px-2 py-1.5">
-                <span className="flex items-center gap-2 font-medium text-zinc-800">
+              <td className="min-w-0 px-1 py-1.5">
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-zinc-800">
                   {r.logo ? (
                     <img src={r.logo} alt="" width={18} height={18} className="h-[18px] w-[18px] shrink-0 object-contain" loading="lazy" />
                   ) : null}
-                  {isMatchTeam ? <span aria-hidden className="shrink-0 text-[9px] text-emerald-700">●</span> : null}
-                  <button type="button" disabled={!onTeam} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`${mini ? "leading-tight break-words" : "truncate"} text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>{r.name}</button>
+                  {r.live ? <span aria-hidden title="Playing now" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" /> : null}
+                  <button type="button" disabled={!onTeam} title={r.name} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`min-w-0 truncate text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>
+                    <span className={mini ? "" : "sm:hidden"}>{shortTeamName(r.name)}</span>
+                    {mini ? null : <span className="hidden sm:inline">{r.name}</span>}
+                  </button>
                 </span>
               </td>
-              <td className="px-1.5 py-1.5 text-center tabular-nums">{r.p}</td>
-              {xg ? <td className="px-1.5 py-1.5 text-center font-bold tabular-nums">{r.xg ?? "-"}</td> : null}
-              {xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.xga ?? "-"}</td> : null}
-              {!mini && !xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.w}</td> : null}
-              {!mini && !xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.d}</td> : null}
-              {!mini && !xg ? <td className="px-1.5 py-1.5 text-center tabular-nums">{r.l}</td> : null}
+              <td className="px-0.5 py-1.5 text-center tabular-nums">{r.p}</td>
+              {xg ? <td className="px-0.5 py-1.5 text-center font-bold tabular-nums">{r.xg ?? "-"}</td> : null}
+              {xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.xga ?? "-"}</td> : null}
+              {!mini && !xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.w}</td> : null}
+              {!mini && !xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.d}</td> : null}
+              {!mini && !xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.l}</td> : null}
               {full && !xg ? (
-                <td className="hidden whitespace-nowrap px-1.5 py-1.5 text-center tabular-nums sm:table-cell">
+                <td className="hidden whitespace-nowrap px-0.5 py-1.5 text-center tabular-nums sm:table-cell">
                   {r.gf}-{r.ga}
                 </td>
               ) : null}
-              <td className="px-1.5 py-1.5 text-center tabular-nums">{xg ? ((Number(r.xg) || 0) - (Number(r.xga) || 0)).toFixed(2) : r.gd}</td>
-              <td className="px-3 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</td>
+              <td className="px-0.5 py-1.5 text-center tabular-nums">{xg ? ((Number(r.xg) || 0) - (Number(r.xga) || 0)).toFixed(2) : r.gd}</td>
+              <td className="px-1 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</td>
               {full ? (
-                <td className="whitespace-nowrap px-2 py-1.5">
+                <td className="whitespace-nowrap px-1 py-1.5">
                   <FormBadges form={r.form} loading={formLoading} />
                 </td>
               ) : null}
@@ -1218,20 +1390,20 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
 function FormBadges({ form, loading = false }: { form: string; loading?: boolean }) {
   if (!form && loading) {
     return (
-      <span className="inline-flex gap-1" aria-label="Form loading" title="Form loading…">
+      <span className="inline-flex gap-0.5 sm:gap-1" aria-label="Form loading" title="Form loading…">
         {[0, 1, 2, 3, 4].map((i) => (
-          <span key={i} className="h-5 w-5 animate-pulse rounded bg-zinc-200" />
+          <span key={i} className="h-4 w-4 animate-pulse rounded bg-zinc-200 sm:h-5 sm:w-5" />
         ))}
       </span>
     );
   }
   if (!form) return <span className="text-zinc-300">-</span>;
   return (
-    <span className="inline-flex gap-1" title={`Last ${form.length}: ${form.split("").join(" ")} (oldest first)`}>
+    <span className="inline-flex gap-0.5 sm:gap-1" title={`Last ${form.length}: ${form.split("").join(" ")} (oldest first)`}>
       {form.split("").map((r, i) => (
         <span
           key={i}
-          className={`flex h-5 w-5 items-center justify-center rounded text-[10px] font-extrabold text-white ${
+          className={`flex h-4 w-4 items-center justify-center rounded text-[9px] font-extrabold text-white sm:h-5 sm:w-5 sm:text-[10px] ${
             r === "W" ? "bg-emerald-500" : r === "L" ? "bg-red-500" : "bg-zinc-400"
           }`}
         >
@@ -1512,6 +1684,7 @@ const LEAGUE_TABS: { key: LeagueTab; label: string }[] = [
 
 function LeagueView({
   code,
+  liveMatches = [],
   initialTab,
   onTabChange,
   favorites,
@@ -1523,6 +1696,7 @@ function LeagueView({
   onPlayer,
 }: {
   code: LeagueCode;
+  liveMatches?: Match[];
   initialTab: LeagueTab;
   onTabChange?: (t: LeagueTab) => void;
   favorites: string[];
@@ -1694,6 +1868,13 @@ function LeagueView({
   const rowsWithForm: Row[] = rows.map((r) =>
     r.form ? r : { ...r, form: formMap[normTeam(r.name)] ?? "" },
   );
+  // Live provisional table: parent polls today's scoreboards every 1s
+  // while live, so positions/points/GD move as goals go in. Fixtures are
+  // only a fallback for leagues the parent does not poll.
+  const polledLive = useLeagueLiveMatches(code, liveMatches.length === 0);
+  const liveSource = liveMatches.length ? liveMatches : polledLive.length ? polledLive : fixtures;
+  const liveRowsWithForm: Row[] = liveTableRows(rowsWithForm, liveSource, code);
+  useStandingsRefresh(code, liveSource.some((m) => m.state === "in"), setRows);
 
   const pickSeason = async (year: number) => {
     setSeason(year);
@@ -1718,19 +1899,19 @@ function LeagueView({
 
   const splitRows: Row[] =
     split === "all"
-      ? rowsWithForm
+      ? liveRowsWithForm
       : split === "xg"
-        ? [...rowsWithForm]
+        ? [...liveRowsWithForm]
             .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
             .map((r, i) => ({ ...r, pos: i + 1 }))
         : splitTableRows(rowsWithForm, seasonResults, split);
 
   const perMatch = (pick: (r: Row) => string, asc = false) =>
-    rows
+    liveRowsWithForm
       .filter((r) => Number(r.p) > 0 && pick(r) !== "-")
       .map((r) => ({ name: r.name, logo: r.logo, v: Number(pick(r)) / Number(r.p) }))
       .sort((a, b) => (asc ? a.v - b.v : b.v - a.v));
-  const cleanSheets = rows
+  const cleanSheets = liveRowsWithForm
     .filter((r) => r.cleanSheets !== "-")
     .map((r) => ({ name: r.name, logo: r.logo, v: Number(r.cleanSheets) }))
     .sort((a, b) => b.v - a.v);
@@ -1849,7 +2030,7 @@ function LeagueView({
             ) : (
               <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
                 <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">Table</p>
-                <StandingsTable rows={rowsWithForm} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} />
+                <StandingsTable rows={liveRowsWithForm} full formLoading={formLoading} legend leagueCode={league.code} onTeam={onTeam} />
               </section>
             )}
             <LeaderCard title="👟 Top scorers" rows={leaders.goals} unit="Goals" note={leaders.note || undefined} loading={leadersLoading} onPlayer={onPlayer} league={code} />
@@ -1974,11 +2155,11 @@ function LeagueView({
             {cleanSheets.length > 0 ? (
               <TeamStatCard title="Clean sheets" rows={cleanSheets} value={(v) => String(v)} />
             ) : (
-              <TeamStatCard title="Goals scored" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.gf || 0) })).sort((a, b) => b.v - a.v)} value={(v) => String(v)} />
+              <TeamStatCard title="Goals scored" rows={liveRowsWithForm.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.gf || 0) })).sort((a, b) => b.v - a.v)} value={(v) => String(v)} />
             )}
-            <TeamStatCard title="Best goal difference" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.gd || 0) })).sort((a, b) => b.v - a.v)} value={(v) => (v > 0 ? `+${v}` : String(v))} />
-            <TeamStatCard title="Most wins" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.w || 0) })).sort((a, b) => b.v - a.v)} value={(v) => String(v)} />
-            <TeamStatCard title="Fewest defeats" rows={rows.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.l || 0) })).sort((a, b) => a.v - b.v)} value={(v) => String(v)} />
+            <TeamStatCard title="Best goal difference" rows={liveRowsWithForm.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.gd || 0) })).sort((a, b) => b.v - a.v)} value={(v) => (v > 0 ? `+${v}` : String(v))} />
+            <TeamStatCard title="Most wins" rows={liveRowsWithForm.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.w || 0) })).sort((a, b) => b.v - a.v)} value={(v) => String(v)} />
+            <TeamStatCard title="Fewest defeats" rows={liveRowsWithForm.map((r) => ({ name: r.name, logo: r.logo, v: Number(r.l || 0) })).sort((a, b) => a.v - b.v)} value={(v) => String(v)} />
           </div>
           )
         ) : tab === "transfers" ? (
@@ -2024,7 +2205,7 @@ function LeagueView({
                 next ties and recent results.
               </p>
             ) : (
-              <StandingsTable rows={seasonRows ?? rowsWithForm} full formLoading={!seasonRows && formLoading} legend leagueCode={league.code} onTeam={onTeam} />
+              <StandingsTable rows={seasonRows ?? liveRowsWithForm} full formLoading={!seasonRows && formLoading} legend leagueCode={league.code} onTeam={onTeam} />
             )}
           </section>
         ) : (
@@ -2575,8 +2756,8 @@ function FavouritePicker({ favs, onToggle }: { favs: FavTeam[]; onToggle: (t: Fa
   );
 }
 
-function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpenPlayer, onTeam }: {
-  team: TeamRef; favorites: string[]; flashIds: string[];
+function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, onOpenMatch, onOpenPlayer, onTeam }: {
+  team: TeamRef; liveMatches?: Match[]; favorites: string[]; flashIds: string[];
   onFav: (m: Match) => void; onBack: () => void;
   onOpenMatch?: (m: Match) => void; onOpenPlayer?: (p: PlayerRef) => void;
   onTeam?: (t: TeamRef) => void;
@@ -2628,7 +2809,11 @@ function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpe
   }, [team.id, teamName, teamLeague]);
   const upcoming = matches.filter((m) => m?.state !== "post").sort((a, b) => String(a?.date ?? "").localeCompare(String(b?.date ?? ""))).slice(0, 10);
   const results = matches.filter((m) => m?.state === "post").sort((a, b) => String(b?.date ?? "").localeCompare(String(a?.date ?? ""))).slice(0, 10);
-  const row = rows.find((r) => normTeam(r.name) === normTeam(teamName));
+  const polledLive = useLeagueLiveMatches(teamLeague, liveMatches.length === 0);
+  const liveSource = liveMatches.length ? liveMatches : polledLive.length ? polledLive : matches;
+  const liveRows = liveTableRows(rows, liveSource, teamLeague);
+  useStandingsRefresh(teamLeague, liveSource.some((m) => m.state === "in"), setRows);
+  const row = liveRows.find((r) => normTeam(r.name) === normTeam(teamName));
   const matchList = (title: string, list: Match[]) => (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
       <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{title}</p>
@@ -2652,7 +2837,7 @@ function TeamView({ team, favorites, flashIds, onFav, onBack, onOpenMatch, onOpe
       </section>
       {matchList("Upcoming fixtures", upcoming)}
       {matchList("Recent results", results)}
-      {rows.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">League table</p><StandingsTable rows={rows} highlight={[teamName]} legend leagueCode={teamLeague} onTeam={onTeam} /></section> : null}
+      {rows.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">League table</p><StandingsTable rows={liveRows} highlight={[teamName]} legend leagueCode={teamLeague} onTeam={onTeam} /></section> : null}
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
           <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Squad</p>
@@ -3161,6 +3346,7 @@ function fetchCityWeather(city: string, country: string): Promise<string> {
 
 function MatchView({
   match,
+  liveMatches = [],
   initialTab = "facts",
   onTabChange,
   followed,
@@ -3170,6 +3356,7 @@ function MatchView({
   onPlayer,
 }: {
   match: Match;
+  liveMatches?: Match[];
   initialTab?: MatchTab;
   onTabChange?: (t: MatchTab) => void;
   followed: boolean;
@@ -3473,7 +3660,23 @@ function MatchView({
     }).length;
   const h2hDraws = h2hPlayed.filter((g) => Number(g.homeScore) === Number(g.awayScore)).length;
 
-  const rowOf = (team: string) => rows.find((r) => normTeam(r.name) === normTeam(team));
+  // Live provisional rows for Facts mini table, insights and Table tab:
+  // this match uses the 1s summary score, other live matches in the
+  // league come from the parent's 1s scoreboard poll.
+  const currentForTable: Match = {
+    ...match,
+    state: ((liveScore?.state as Match["state"] | undefined) ?? match.state),
+    home: { ...match.home, score: liveScore?.home ?? match.home.score },
+    away: { ...match.away, score: liveScore?.away ?? match.away.score },
+  };
+  const polledLive = useLeagueLiveMatches(match.league, liveMatches.length === 0);
+  const liveSource: Match[] = [
+    currentForTable,
+    ...(liveMatches.length ? liveMatches : polledLive.length ? polledLive : seasonMatches).filter((m) => m.id !== match.id),
+  ];
+  const liveRowsBase = liveTableRows(rows, liveSource, match.league);
+  useStandingsRefresh(match.league, liveSource.some((m) => m.state === "in"), setRows);
+  const rowOf = (team: string) => liveRowsBase.find((r) => normTeam(r.name) === normTeam(team));
   const homeRow = rowOf(match.home.name);
   const awayRow = rowOf(match.away.name);
   const topScorerOf = (team: string) =>
@@ -3741,7 +3944,8 @@ function MatchView({
     return p > 0 && Number.isFinite(v) ? (v / p).toFixed(2) : "—";
   };
   const rowsWithForm: Row[] = rows.map((r) => r.form ? r : { ...r, form: formStr(lastFive(seasonMatches, r.name, match.date), r.name) });
-  const splitRows: Row[] = tableSplit === "overall" ? rowsWithForm : tableSplit === "xg" ? [...rowsWithForm]
+  const liveRowsWithForm: Row[] = liveTableRows(rowsWithForm, liveSource, match.league);
+  const splitRows: Row[] = tableSplit === "overall" ? liveRowsWithForm : tableSplit === "xg" ? [...liveRowsWithForm]
     .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
     .map((r, i) => ({ ...r, pos: i + 1 }))
     : splitTableRows(rowsWithForm, seasonMatches, tableSplit);
@@ -4442,7 +4646,7 @@ function MatchView({
             </div>
             <p className="flex items-center gap-2 px-4 pt-3 text-sm font-extrabold text-zinc-800">
               {league.flag} {league.name}
-              {(liveScore?.state ?? match.state) === "in" ? <span className="flex items-center gap-1 text-xs font-black text-red-600"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> Live</span> : null}
+              {liveRowsWithForm.some((r) => r.live) ? <span className="flex items-center gap-1 text-xs font-black text-red-600"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> Live</span> : null}
             </p>
             {rows.length > 0 ? (
               <>
@@ -7596,6 +7800,9 @@ export function FootGoal() {
     [standings],
   );
 
+  useStandingsRefresh("eng.1", (byLeague["eng.1"] ?? []).some((m) => m.state === "in"), (rows) =>
+    setStandings((prev) => ({ ...prev, "eng.1": rows })),
+  );
   useEffect(() => {
     void loadStandings("eng.1");
     fetchLeagueLeaders("eng.1")
@@ -8327,11 +8534,12 @@ export function FootGoal() {
         {playerPage ? (
           <PlayerView key={playerPage.id ?? playerPage.name} player={playerPage} onBack={() => goBackOr(() => setPlayerPage(null))} />
         ) : teamPage ? (
-          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => goBackOr(() => setTeamPage(null))} onOpenMatch={openMatch} onOpenPlayer={openPlayer} onTeam={openTeam} />
+          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} liveMatches={byLeague[teamPage.league] ?? []} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => goBackOr(() => setTeamPage(null))} onOpenMatch={openMatch} onOpenPlayer={openPlayer} onTeam={openTeam} />
         ) : matchPage ? (
           <MatchView
             key={matchPage.id}
             match={allMatches.find((m) => m.id === matchPage.id) ?? matchPage}
+            liveMatches={byLeague[matchPage.league] ?? []}
             initialTab={matchTab}
             onTabChange={setMatchTab}
             followed={favorites.includes(favKey(matchPage))}
@@ -8344,6 +8552,7 @@ export function FootGoal() {
           <LeagueView
             key={leaguePage.code}
             code={leaguePage.code}
+            liveMatches={byLeague[leaguePage.code] ?? []}
             initialTab={leaguePage.tab}
             onTabChange={(t) => setLeaguePage((prev) => (prev ? { ...prev, tab: t } : prev))}
             favorites={favorites}
@@ -8479,7 +8688,7 @@ export function FootGoal() {
                 🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League
                 <span className="font-semibold text-zinc-400"> · Table</span>
               </p>
-              <StandingsTable rows={standings["eng.1"] ?? []} mini leagueCode="eng.1" onTeam={openTeam} />
+              <StandingsTable rows={liveTableRows(standings["eng.1"] ?? [], byLeague["eng.1"] ?? [], "eng.1")} mini leagueCode="eng.1" onTeam={openTeam} />
               <button
                 type="button"
                 onClick={() => {
