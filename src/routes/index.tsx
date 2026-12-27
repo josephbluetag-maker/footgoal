@@ -1404,95 +1404,74 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
   if (rows.length === 0) {
     return <p className="px-4 py-6 text-center text-sm text-zinc-400">Table loading or not available.</p>;
   }
+  // CSS grid rows (not <table>): table-fixed with fixed-px stat/Form
+  // columns + a % team column collapsed the team column to blank in
+  // narrow containers. Grid gives team minmax(0,1fr) — it always gets
+  // every leftover pixel, names truncate inside it, never vanish.
+  const gridCols = mini
+    ? "grid-cols-[24px_minmax(0,1fr)_28px_34px_38px]"
+    : xg
+      ? full
+        ? "grid-cols-[24px_minmax(0,1fr)_28px_44px_50px_38px_88px] sm:grid-cols-[36px_minmax(0,1fr)_36px_56px_56px_56px_48px_118px]"
+        : "grid-cols-[24px_minmax(0,1fr)_28px_44px_50px_38px] sm:grid-cols-[36px_minmax(0,1fr)_36px_56px_56px_56px_48px]"
+      : full
+        ? "grid-cols-[24px_minmax(0,1fr)_28px_34px_38px_88px] sm:grid-cols-[36px_minmax(0,1fr)_36px_36px_36px_36px_56px_40px_48px_118px]"
+        : "grid-cols-[24px_minmax(0,1fr)_28px_34px_38px] sm:grid-cols-[36px_minmax(0,1fr)_36px_36px_36px_36px_40px_48px]";
+  const headCls = "px-0.5 py-2 text-center font-semibold";
+  const cellCls = "px-0.5 py-1.5 text-center tabular-nums";
   return (
-    <div className="overflow-x-auto">
-      {/* table-fixed with an explicit wide team column. The full table
-          used to squeeze the team column to almost nothing on phones
-          (blank names, Team/PL headers overlapping) because every stat
-          + Form column took fixed width first. Now W/D/L (and xGA, +/-)
-          hide below sm, team keeps ~40% with readable short names, and
-          Form fits. No display:none <col> (that shifts columns). */}
-      <table className="w-full table-fixed text-[13px] sm:text-sm">
-        <colgroup>
-          <col className="w-6 sm:w-9" />
-          <col className="w-[40%] sm:w-[34%]" />
-          <col className="w-7 sm:w-9" />
-          {xg ? <col className="w-11 sm:w-14" /> : null}
-          {xg ? <col className="w-0 sm:w-14" /> : null}
-          {!mini && !xg ? <col className="w-0 sm:w-9" /> : null}
-          {!mini && !xg ? <col className="w-0 sm:w-9" /> : null}
-          {!mini && !xg ? <col className="w-0 sm:w-9" /> : null}
-          {full && !xg ? <col className="w-0 sm:w-14" /> : null}
-          <col className={xg ? "w-12 sm:w-14" : "w-8 sm:w-10"} />
-          <col className="w-9 sm:w-12" />
-          {full ? <col className="w-[88px] sm:w-[118px]" /> : null}
-        </colgroup>
-        <thead>
-          <tr className="border-b border-zinc-100 text-left text-xs text-zinc-400">
-            <th className="px-2 py-2 font-semibold">#</th>
-            <th className="overflow-hidden px-1 py-2 font-semibold whitespace-nowrap">Team</th>
-            <th className="px-0.5 py-2 text-center font-semibold">{full ? "PL" : "P"}</th>
-            {xg ? <th className="px-0.5 py-2 text-center font-semibold">xG</th> : null}
-            {xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">xGA</th> : null}
-            {!mini && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">W</th> : null}
-            {!mini && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">D</th> : null}
-            {!mini && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">L</th> : null}
-            {full && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">+/-</th> : null}
-            <th className="px-0.5 py-2 text-center font-semibold">{xg ? "xGD" : "GD"}</th>
-            <th className="px-1 py-2 text-center font-semibold">PTS</th>
-            {full ? <th className="px-1 py-2 font-semibold">Form</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((r, idx) => {
-            const zone = zoneOf(r);
-            const nextZone = idx + 1 < shown.length ? zoneOf(shown[idx + 1]) : null;
-            const zoneEnds = (zone?.label ?? "") !== (nextZone?.label ?? "");
-            const isMatchTeam = highlight.some((h) => normTeam(h) === normTeam(r.name));
-            return (
-            <tr
+    <div>
+      <div className={`grid ${gridCols} items-center border-b border-zinc-100 text-xs text-zinc-400`}>
+        <span className="px-2 py-2 font-semibold">#</span>
+        <span className="min-w-0 px-1 py-2 font-semibold">Team</span>
+        <span className={headCls}>{full ? "PL" : "P"}</span>
+        {xg ? <span className={headCls}>xG</span> : null}
+        {xg ? <span className={`hidden sm:block ${headCls}`}>xGA</span> : null}
+        {!mini && !xg ? <span className={`hidden sm:block ${headCls}`}>W</span> : null}
+        {!mini && !xg ? <span className={`hidden sm:block ${headCls}`}>D</span> : null}
+        {!mini && !xg ? <span className={`hidden sm:block ${headCls}`}>L</span> : null}
+        {full && !xg ? <span className={`hidden sm:block ${headCls}`}>+/-</span> : null}
+        <span className={headCls}>{xg ? "xGD" : "GD"}</span>
+        <span className="px-1 py-2 text-center font-semibold">PTS</span>
+        {full ? <span className="px-1 py-2 font-semibold">Form</span> : null}
+      </div>
+      <div>
+        {shown.map((r, idx) => {
+          const zone = zoneOf(r);
+          const nextZone = idx + 1 < shown.length ? zoneOf(shown[idx + 1]) : null;
+          const zoneEnds = (zone?.label ?? "") !== (nextZone?.label ?? "");
+          const isMatchTeam = highlight.some((h) => normTeam(h) === normTeam(r.name));
+          return (
+            <div
               key={r.pos}
-              className={`${zoneEnds ? "border-b-2 border-zinc-200" : "border-b border-zinc-50"} last:border-b-0 ${isMatchTeam ? "font-extrabold" : ""}`}
+              className={`grid ${gridCols} items-center text-[13px] sm:text-sm ${zoneEnds ? "border-b-2 border-zinc-200" : "border-b border-zinc-50"} last:border-b-0 ${isMatchTeam ? "font-extrabold" : ""}`}
             >
-              <td className="relative px-2 py-1.5 text-zinc-400 tabular-nums">
+              <span className="relative px-2 py-1.5 text-zinc-400 tabular-nums">
                 {zone ? <span aria-hidden className={`absolute top-0 bottom-0 left-0 w-1 ${zone.bar}`} title={zone.label} /> : null}
                 {r.pos}
-              </td>
-              <td className="overflow-hidden px-1 py-1.5">
-                <span className="flex w-full min-w-0 items-center gap-1.5 font-medium text-zinc-800">
-                  {r.logo ? (
-                    <img src={r.logo} alt="" width={18} height={18} className="h-[18px] w-[18px] shrink-0 object-contain" loading="lazy" />
-                  ) : null}
-                  {r.live ? <span aria-hidden title="Playing now" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" /> : null}
-                  <button type="button" disabled={!onTeam} title={r.name} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`min-w-0 flex-1 truncate text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>
-                    <span className={mini ? "block truncate" : "block truncate sm:hidden"}>{shortTeamName(r.name)}</span>
-                    {mini ? null : <span className="hidden truncate sm:block">{r.name}</span>}
-                  </button>
-                </span>
-              </td>
-              <td className="px-0.5 py-1.5 text-center tabular-nums">{r.p}</td>
-              {xg ? <td className="px-0.5 py-1.5 text-center font-bold tabular-nums">{r.xg ?? "-"}</td> : null}
-              {xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.xga ?? "-"}</td> : null}
-              {!mini && !xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.w}</td> : null}
-              {!mini && !xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.d}</td> : null}
-              {!mini && !xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.l}</td> : null}
-              {full && !xg ? (
-                <td className="hidden whitespace-nowrap px-0.5 py-1.5 text-center tabular-nums sm:table-cell">
-                  {r.gf}-{r.ga}
-                </td>
-              ) : null}
-              <td className="px-0.5 py-1.5 text-center tabular-nums">{xg ? ((Number(r.xg) || 0) - (Number(r.xga) || 0)).toFixed(2) : r.gd}</td>
-              <td className="px-1 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</td>
-              {full ? (
-                <td className="whitespace-nowrap px-1 py-1.5">
-                  <FormBadges form={r.form} loading={formLoading} />
-                </td>
-              ) : null}
-            </tr>
-            );
-          })}
-        </tbody>
-      </table>
+              </span>
+              <span className="flex min-w-0 items-center gap-1.5 px-1 py-1.5 font-medium text-zinc-800">
+                {r.logo ? <img src={r.logo} alt="" width={18} height={18} className="h-[18px] w-[18px] shrink-0 object-contain" loading="lazy" /> : null}
+                {r.live ? <span aria-hidden title="Playing now" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" /> : null}
+                <button type="button" disabled={!onTeam} title={r.name} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`min-w-0 flex-1 truncate text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>
+                  <span className={mini ? "block truncate" : "block truncate sm:hidden"}>{shortTeamName(r.name)}</span>
+                  {mini ? null : <span className="hidden truncate sm:block">{r.name}</span>}
+                </button>
+              </span>
+              <span className={cellCls}>{r.p}</span>
+              {xg ? <span className={`${cellCls} font-bold`}>{r.xg ?? "-"}</span> : null}
+              {xg ? <span className={`hidden sm:block ${cellCls}`}>{r.xga ?? "-"}</span> : null}
+              {!mini && !xg ? <span className={`hidden sm:block ${cellCls}`}>{r.w}</span> : null}
+              {!mini && !xg ? <span className={`hidden sm:block ${cellCls}`}>{r.d}</span> : null}
+              {!mini && !xg ? <span className={`hidden sm:block ${cellCls}`}>{r.l}</span> : null}
+              {full && !xg ? <span className={`hidden whitespace-nowrap sm:block ${cellCls}`}>{r.gf}-{r.ga}</span> : null}
+              <span className={cellCls}>{xg ? ((Number(r.xg) || 0) - (Number(r.xga) || 0)).toFixed(2) : r.gd}</span>
+              <span className="px-1 py-1.5 text-center font-extrabold text-emerald-700 tabular-nums">{r.pts}</span>
+              {full ? <span className="whitespace-nowrap px-1 py-1.5"><FormBadges form={r.form} loading={formLoading} /></span> : null}
+            </div>
+          );
+        })}
+      </div>
       {legend && legendZones.length > 0 ? (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 px-4 py-2.5 text-[11px] font-semibold text-zinc-600">
           {legendZones.map((z) => (
@@ -3035,14 +3014,14 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
    before kickoff) the Lineup tab shows a clearly labelled Predicted
    Lineup built from each team's last match XI (squad fallback), then
    auto-refresh switches it to the confirmed/live lineup on its own. */
-type MatchTab = "facts" | "commentary" | "lineup" | "table" | "stats" | "h2h";
+type MatchTab = "facts" | "commentary" | "lineup" | "ratings" | "table" | "stats" | "h2h";
 type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string; age?: number; goals?: number; assists?: number; captain?: boolean; subbedIn?: boolean; subbedOut?: boolean };
 type TeamLineup = { team: string; id?: string; logo?: string; color?: string; altColor?: string; formation: string; coach: string; players: LineupPlayer[]; predicted?: boolean; source?: string };
 type H2HGame = { date: string; home: string; away: string; homeScore: string; awayScore: string; league: string; state: string };
 type Injury = { team: string; player: string; status: string; detail: string; id?: string; headshot?: string; age?: number };
 type CommentaryItem = { minute: string; text: string; seq: number; type?: string; team?: string; player?: string; x?: number; y?: number; period?: number };
 type MatchStat = { label: string; home: string; away: string; homeNum: number; awayNum: number; group: string };
-type PlayerStat = { id?: string; name: string; team: string; jersey: string; pos: string; starter: boolean; subbedIn: boolean; subbedOut: boolean; goals: number; assists: number; shots: number; onTarget: number; saves: number; conceded: number; fouls: number; fouled: number; offsides: number; yellow: number; red: number; ownGoals: number; rating: number | null };
+type PlayerStat = { id?: string; name: string; team: string; jersey: string; pos: string; starter: boolean; subbedIn: boolean; subbedOut: boolean; goals: number; assists: number; shots: number; onTarget: number; saves: number; conceded: number; fouls: number; fouled: number; offsides: number; yellow: number; red: number; ownGoals: number; minutes: number; rating: number | null };
 type KeyEvent = { minute: number; clock: string; type: string; teamId: string; team: string; x?: number; scoring: boolean; player?: string; assist?: string; text?: string; ownGoal?: boolean };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -3360,21 +3339,46 @@ function parsePlayerStats(data: any): PlayerStat[] {
         fouls: get("foulsCommitted"), fouled: get("foulsSuffered"),
         offsides: get("offsides"), yellow: get("yellowCards"),
         red: get("redCards"), ownGoals: get("ownGoals"),
+        minutes: get("minutesPlayed") || get("minutes"),
         rating: null,
       };
-      if (played) {
-        // FOOTGOAL rating: our own score from the match stats in the feed.
-        let rating = 6.0 + row.goals * 1.2 + row.assists * 0.7 + row.onTarget * 0.15
-          + Math.max(0, row.shots - row.onTarget) * 0.04 + row.saves * 0.22
-          + row.fouled * 0.04 - row.fouls * 0.05 - row.offsides * 0.05
-          - row.yellow * 0.3 - row.red * 1.0 - row.ownGoals * 0.8;
-        if (/^G/.test(row.pos)) rating -= row.conceded * 0.25;
-        row.rating = Math.round(Math.min(10, Math.max(4, rating)) * 10) / 10;
-      }
+      void played;
       out.push(row);
     }
   }
-  return out.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+  // Some leagues publish rosters with thin/no player stats: top up
+  // goals/assists/cards from key events (max, never double-counted).
+  const evCount = (name: string, test: (e: any) => boolean, who: number) =>
+    ((data?.keyEvents ?? []) as any[]).filter((e) => test(e) && normTeam(String(e?.participants?.[who]?.athlete?.displayName ?? "")) === normTeam(name)).length;
+  const oppScore = new Map<string, number>();
+  const hcs: any[] = data?.header?.competitions?.[0]?.competitors ?? [];
+  for (const c of hcs) {
+    const other = hcs.find((x) => x !== c);
+    const t = normTeam(String(c?.team?.displayName ?? ""));
+    if (t && other) oppScore.set(t, Number(other?.score) || 0);
+  }
+  for (const row of out) {
+    row.goals = Math.max(row.goals, evCount(row.name, (e) => e?.scoringPlay === true && !/own goal/i.test(String(e?.type?.text ?? "")), 0));
+    row.assists = Math.max(row.assists, evCount(row.name, (e) => e?.scoringPlay === true, 1));
+    row.yellow = Math.max(row.yellow, evCount(row.name, (e) => /yellow card/i.test(String(e?.type?.text ?? "")), 0));
+    row.red = Math.max(row.red, evCount(row.name, (e) => /red card/i.test(String(e?.type?.text ?? "")), 0));
+    row.ownGoals = Math.max(row.ownGoals, evCount(row.name, (e) => /own goal/i.test(String(e?.type?.text ?? "")), 0));
+    if (row.starter || row.subbedIn) {
+      // FOOTGOAL rating: our own score from the match stats in the feed
+      // (ESPN does not publish an official player rating).
+      let rating = 6.0 + row.goals * 1.2 + row.assists * 0.7 + row.onTarget * 0.15
+        + Math.max(0, row.shots - row.onTarget) * 0.04 + row.saves * 0.22
+        + row.fouled * 0.04 - row.fouls * 0.05 - row.offsides * 0.05
+        - row.yellow * 0.3 - row.red * 1.0 - row.ownGoals * 0.8;
+      const conceded = oppScore.get(normTeam(row.team));
+      if (/^G/.test(row.pos)) rating -= (row.conceded || conceded || 0) * 0.25;
+      if (/^(G|D|LB|RB|CB|CD|LWB|RWB)/.test(row.pos) && conceded === 0) rating += 0.3;
+      if (/^(D|LB|RB|CB|CD|LWB|RWB)/.test(row.pos) && conceded) rating -= conceded * 0.08;
+      if (row.minutes > 0 && row.minutes < 20) rating = 6.0 + (rating - 6.0) * (0.4 + row.minutes / 50);
+      row.rating = Math.round(Math.min(10, Math.max(4, rating)) * 10) / 10;
+    }
+  }
+  return out.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || b.goals - a.goals || b.assists - a.assists);
 }
 function parseKeyEvents(data: any, m: Match): KeyEvent[] {
   return ((data?.keyEvents ?? []) as any[]).map((e: any) => {
@@ -4044,6 +4048,10 @@ function MatchView({
     };
   })();
   const topRatedOf = (team: string) => playerStats.filter((x) => normTeam(x.team) === normTeam(team) && x.rating !== null).slice(0, 3);
+  const ratedOf = (team: string) => playerStats.filter((x) => normTeam(x.team) === normTeam(team) && x.rating !== null);
+  const unusedOf = (team: string) => playerStats.filter((x) => normTeam(x.team) === normTeam(team) && x.rating === null);
+  const playerOfMatch = playerStats.find((x) => x.rating !== null) ?? null;
+  const matchState = liveScore?.state ?? match.state;
   const biggestOf = (team: string, win: boolean) => {
     let best: { text: string; diff: number } | null = null;
     for (const x of seasonMatches) {
@@ -4294,6 +4302,7 @@ function MatchView({
             ["facts", "Facts"],
             ["commentary", "Commentary"],
             ["lineup", "Lineup"],
+            ["ratings", "Ratings"],
             ["table", "Table"],
             ["stats", "Stats"],
             ["h2h", "H2H"],
@@ -4487,7 +4496,11 @@ function MatchView({
             ) : null}
             {(topRatedOf(match.home.name).length > 0 || topRatedOf(match.away.name).length > 0) ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <p className="font-extrabold text-white">Top rated</p>
+                <button type="button" onClick={() => setTab("ratings")} className="flex w-full items-center justify-between text-left">
+                  <span className="font-extrabold text-white">{matchState === "post" ? "⭐ Player ratings" : "Top rated"}</span>
+                  <span className="text-xs font-extrabold text-amber-400">All ratings ›</span>
+                </button>
+                {matchState === "post" && playerOfMatch ? <p className="mt-1 text-xs font-bold text-zinc-400">Player of the match: {playerOfMatch.name} ({playerOfMatch.team}) · {playerOfMatch.rating?.toFixed(1)}</p> : null}
                 <div className="mt-3 space-y-3">
                   {[0, 1, 2].map((i) => {
                     const h = topRatedOf(match.home.name)[i];
@@ -4897,6 +4910,61 @@ function MatchView({
           </>
           );
         })() : null}
+
+        {tab === "ratings" ? (
+          playerStats.some((x) => x.rating !== null) ? (
+            <>
+              {playerOfMatch ? (
+                <section className="overflow-hidden rounded-2xl bg-[#0a3d2a] px-4 py-4 text-white shadow-sm">
+                  <p className="text-xs font-black tracking-wide text-amber-300 uppercase">{matchState === "post" ? "⭐ Player of the match" : "⭐ Top rated so far"}</p>
+                  <button type="button" onClick={() => onPlayer?.({ id: playerOfMatch.id, name: playerOfMatch.name, team: playerOfMatch.team, league: match.league })} className="mt-3 flex w-full items-center gap-3 text-left">
+                    {playerPic(playerOfMatch.name, playerOfMatch.team, 56)}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-lg leading-tight font-black break-words">{playerOfMatch.name}</span>
+                      <span className="block text-sm font-semibold text-emerald-100/80">{playerOfMatch.team}{playerOfMatch.pos ? ` · ${playerOfMatch.pos}` : ""}{playerOfMatch.goals ? ` · ⚽${playerOfMatch.goals}` : ""}{playerOfMatch.assists ? ` · 🅰️${playerOfMatch.assists}` : ""}</span>
+                    </span>
+                    <span className={`shrink-0 rounded-full px-3 py-1 text-lg font-black tabular-nums ${(playerOfMatch.rating ?? 0) >= 7 ? "bg-emerald-500" : (playerOfMatch.rating ?? 0) >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{playerOfMatch.rating?.toFixed(1)}</span>
+                  </button>
+                </section>
+              ) : null}
+              {[match.home, match.away].map((side) => {
+                const rated = ratedOf(side.name);
+                const unused = unusedOf(side.name);
+                if (rated.length === 0 && unused.length === 0) return null;
+                const avg = rated.length ? rated.reduce((sum, x) => sum + (x.rating ?? 0), 0) / rated.length : null;
+                return (
+                  <section key={side.name} className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                    <div className="flex items-center gap-2">
+                      {side.logo ? <img src={side.logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}
+                      <p className="min-w-0 flex-1 font-extrabold break-words text-white">{side.name}</p>
+                      {avg !== null ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-black text-white tabular-nums ${avg >= 7 ? "bg-emerald-500" : avg >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{avg.toFixed(1)}</span> : null}
+                    </div>
+                    <div className="mt-2 divide-y divide-zinc-800">
+                      {rated.map((pl) => (
+                        <button type="button" key={`${pl.team}-${pl.name}`} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: pl.team, league: match.league })} className="flex w-full items-center gap-3 py-2.5 text-left">
+                          {playerPic(pl.name, pl.team, 40)}
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm leading-snug font-bold break-words text-white">{pl.jersey ? `${pl.jersey} ` : ""}{pl.name}{pl.goals ? ` ⚽${pl.goals > 1 ? pl.goals : ""}` : ""}{pl.assists ? ` 🅰️${pl.assists > 1 ? pl.assists : ""}` : ""}{pl.yellow ? " 🟨" : ""}{pl.red ? " 🟥" : ""}{pl.ownGoals ? " 🔴⚽" : ""}</span>
+                            <span className="block text-xs text-zinc-400">{[pl.pos, pl.subbedIn ? "Sub on" : pl.subbedOut ? "Sub off" : pl.starter ? "Starter" : "", pl.minutes ? `${pl.minutes}'` : ""].filter(Boolean).join(" · ")}</span>
+                          </span>
+                          <span className={`shrink-0 rounded-full px-2.5 py-0.5 font-black text-white tabular-nums ${(pl.rating ?? 0) >= 7 ? "bg-emerald-500" : (pl.rating ?? 0) >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{pl.rating?.toFixed(1)}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {unused.length > 0 ? (
+                      <p className="mt-3 border-t border-zinc-800 pt-3 text-xs leading-relaxed text-zinc-500"><span className="font-bold text-zinc-400">Unused subs:</span> {unused.map((x) => x.name).join(", ")}</p>
+                    ) : null}
+                  </section>
+                );
+              })}
+              <p className="px-1 text-center text-[11px] font-semibold text-zinc-400">FOOTGOAL rating from match stats{matchState === "in" ? " · updates live" : ""}</p>
+            </>
+          ) : (
+            <section className="rounded-2xl bg-white px-4 py-10 text-center shadow-sm">
+              <p className="text-sm text-zinc-400">{matchState === "pre" ? `Player ratings appear once the match starts — kickoff ${fmtTime(match.date)} WAT. After full time, every player's rating drops here.` : loading ? "Loading player ratings…" : "No player ratings in the data feed yet. This page keeps checking automatically."}</p>
+            </section>
+          )
+        ) : null}
 
         {tab === "stats" ? (
           matchStats.length > 0 ? (
@@ -6801,7 +6869,7 @@ type RouteState = {
 };
 const ROUTE_KEY = "footgoal-route-v1";
 const LEAGUE_TAB_KEYS: LeagueTab[] = ["overview", "table", "fixtures", "players", "teams", "transfers", "seasons", "news"];
-const MATCH_TAB_KEYS: MatchTab[] = ["facts", "commentary", "lineup", "table", "stats", "h2h"];
+const MATCH_TAB_KEYS: MatchTab[] = ["facts", "commentary", "lineup", "ratings", "table", "stats", "h2h"];
 const FILTER_KEYS: Filter[] = ["all", "live", "finished", "upcoming", "favorites", "following", "ontv"];
 function dateKey(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
