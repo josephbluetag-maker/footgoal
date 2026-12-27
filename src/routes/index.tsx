@@ -1107,31 +1107,65 @@ function MatchRow({
 /* --- Live provisional table ---
    ESPN standings are the pre-match table: they do not move while a match
    is in play (Chelsea stayed 10th on 23pts while winning 1-0 at
-   Coventry, 27 Dec 2026), and only catch up after full time. So overlay
-   every in-play match in the league on the standings: PL/W/D/L/GF/GA/GD/
-   PTS and the form badge move with the current score, then re-sort by
-   points, GD, goals for, name.
-   Double-counting guard: only state "in" matches are applied, never
-   "post" (finished) ones -- once ESPN marks a match finished its result
-   belongs to the standings feed, and the standings are re-fetched (see
-   useStandingsRefresh) so the provisional row hands over to the official
-   one. Matches are de-duplicated by id and a team can only be adjusted
-   once, so a duplicated scoreboard entry cannot count twice. A match is
-   skipped unless both teams are in the table with numeric rows. */
-function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode): Row[] {
+   Coventry, 27 Dec 2026), and they also lag behind full time (after
+   Coventry 1-3 Chelsea FT the table dropped Chelsea back to 10th/P16/
+   23pts, even after reload). So overlay every in-play match AND every
+   recently finished match the base standings have not incorporated yet:
+   PL/W/D/L/GF/GA/GD/PTS and the form badge move with the score, then
+   re-sort by points, GD, goals for, name.
+   Double-counting guard for finished matches (in-play ones are never in
+   the standings yet, so they always apply):
+   1. Only matches kicked off within the last 12 hours are candidates;
+      older results belong to the official standings (which are also
+      re-fetched every minute while a recent result is pending, see
+      useStandingsRefresh), so the overlay expires on its own.
+   2. Preferred check, when season finished-counts are loaded
+      (useSeasonFinishedCounts): apply only when each team's finished
+      matches this season == base played + 1 and this match is each
+      team's latest finished match -- exactly one result is missing
+      from the base. If finished == played, the base already includes
+      it, so skip. Anything else is ambiguous and is skipped, never
+      double-counted. Limits: counts come from ESPN year scoreboards
+      (limit=500) with the season segment found by the summer gap, so
+      a league whose feed truncates or mixes play-off/cup games into
+      the league code can make counts look ambiguous; then the row
+      waits for the official standings instead of guessing.
+   3. Fallback while counts load (or look incomplete): played-count
+      inference. If both teams have played fewer games than the most
+      -played team not involved in a candidate match, their result is
+      not in the base yet (Coventry/Chelsea P16 vs the rest on P17);
+      once the base catches up (both P17) it no longer applies.
+   Matches are de-duplicated by id and a team can only be adjusted
+   once. A match is skipped unless both teams are in the table with
+   numeric rows. */
+type FinishedCount = { count: number; lastId: string };
+function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode, finishedCounts?: Record<string, FinishedCount>): Row[] {
   if (rows.length === 0) return rows;
-  const liveById = new Map<string, Match>();
+  const now = Date.now();
+  const byId = new Map<string, Match>();
   for (const m of matches) {
-    if (m.state === "in" && (!leagueCode || m.league === leagueCode) && !liveById.has(m.id)) liveById.set(m.id, m);
+    if (leagueCode && m.league !== leagueCode) continue;
+    if (m.state === "in") {
+      if (!byId.has(m.id)) byId.set(m.id, m);
+    } else if (m.state === "post") {
+      const ko = new Date(m.date).getTime();
+      if (!Number.isFinite(ko) || ko > now || now - ko > 12 * 3600_000) continue;
+      if (!byId.has(m.id)) byId.set(m.id, m);
+    }
   }
-  const live = [...liveById.values()];
-  if (live.length === 0) return rows;
+  const candidates = [...byId.values()];
+  if (candidates.length === 0) return rows;
   const out = rows.map((r) => ({ ...r }));
   const findRow = (t: Team) =>
     out.find((r) => (t.id && r.id && String(r.id) === String(t.id)) || normTeam(r.name) === normTeam(t.name));
+  const candidateTeams = new Set(candidates.flatMap((m) => [normTeam(m.home.name), normTeam(m.away.name)]));
+  const refPlayed = Math.max(
+    0,
+    ...out.filter((r) => !candidateTeams.has(normTeam(r.name))).map((r) => Number(r.p) || 0),
+  );
   const adjusted = new Set<string>();
   let changed = false;
-  for (const m of live) {
+  for (const m of candidates) {
     const hs = Number(m.home.score);
     const as = Number(m.away.score);
     if (!Number.isInteger(hs) || !Number.isInteger(as) || hs < 0 || as < 0) continue;
@@ -1141,6 +1175,18 @@ function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode): 
     if (adjusted.has(normTeam(home.name)) || adjusted.has(normTeam(away.name))) continue;
     const nums = (r: Row) => [r.p, r.w, r.d, r.l, r.gf, r.ga, r.pts].map(Number);
     if ([...nums(home), ...nums(away)].some((n) => !Number.isFinite(n))) continue;
+    if (m.state === "post") {
+      const hc = finishedCounts?.[normTeam(home.name)];
+      const ac = finishedCounts?.[normTeam(away.name)];
+      const countsUsable = hc && ac && hc.count >= Number(home.p) && ac.count >= Number(away.p);
+      if (countsUsable) {
+        const missing = hc.count === Number(home.p) + 1 && ac.count === Number(away.p) + 1
+          && hc.lastId === m.id && ac.lastId === m.id;
+        if (!missing) continue;
+      } else if (!(refPlayed > 0 && Number(home.p) < refPlayed && Number(away.p) < refPlayed)) {
+        continue;
+      }
+    }
     const apply = (r: Row, gf: number, ga: number) => {
       const p = Number(r.p) + 1;
       const w = Number(r.w) + (gf > ga ? 1 : 0);
@@ -1154,10 +1200,15 @@ function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode): 
       r.gd = gd > 0 ? `+${gd}` : String(gd);
       r.pts = String(Number(r.pts) + (gf > ga ? 3 : gf === ga ? 1 : 0));
       if (ga === 0 && Number.isFinite(Number(r.cleanSheets))) r.cleanSheets = String(Number(r.cleanSheets) + 1);
-      // Form is built from finished matches only, so the live result is
-      // appended (oldest badge drops off) and never double-counted.
-      if (r.form) r.form = `${r.form}${gf > ga ? "W" : gf < ga ? "L" : "D"}`.slice(-5);
-      r.live = true;
+      // Form is built from finished matches: a live result is appended
+      // (oldest badge drops). For a just-finished match the form feed
+      // may already include it (page loaded after FT), so only append
+      // when the last badge is not already this result.
+      const badge = gf > ga ? "W" : gf < ga ? "L" : "D";
+      if (r.form && (m.state === "in" || !r.form.endsWith(badge))) {
+        r.form = `${r.form}${badge}`.slice(-5);
+      }
+      if (m.state === "in") r.live = true;
       adjusted.add(normTeam(r.name));
     };
     apply(home, hs, as);
@@ -1172,6 +1223,68 @@ function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode): 
       Number(b.gf) - Number(a.gf) ||
       a.name.localeCompare(b.name))
     .map((r, i) => ({ ...r, pos: i + 1 }));
+}
+/* Season finished-match counts per team, for the FT double-count guard
+   above. Year scoreboards (same source as form), season segment found
+   by walking back from each team's latest finished match until a
+   >50-day gap (summer break). Cached 5 minutes per league. */
+const FINISHED_COUNTS_CACHE = new Map<string, { at: number; data: Record<string, FinishedCount> }>();
+async function fetchSeasonFinishedCounts(code: LeagueCode): Promise<Record<string, FinishedCount>> {
+  const hit = FINISHED_COUNTS_CACHE.get(code);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data;
+  const y = new Date().getFullYear();
+  const all = (await Promise.allSettled([
+    fetchScoreboardQuery(code, `?dates=${y}&limit=500`),
+    fetchScoreboardQuery(code, `?dates=${y - 1}&limit=500`),
+  ])).flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const finished = [...new Map(all.filter((m) => m.state === "post").map((m) => [m.id, m])).values()];
+  const perTeam = new Map<string, Match[]>();
+  for (const m of finished) {
+    for (const t of [m.home, m.away]) {
+      const key = normTeam(t.name);
+      perTeam.set(key, [...(perTeam.get(key) ?? []), m]);
+    }
+  }
+  const out: Record<string, FinishedCount> = {};
+  for (const [key, list] of perTeam) {
+    const sorted = list.sort((a, b) => b.date.localeCompare(a.date));
+    let count = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0) {
+        const gapDays = (new Date(sorted[i - 1].date).getTime() - new Date(sorted[i].date).getTime()) / 86400_000;
+        if (gapDays > 50) break;
+      }
+      count++;
+    }
+    if (sorted[0]) out[key] = { count, lastId: sorted[0].id };
+  }
+  FINISHED_COUNTS_CACHE.set(code, { at: Date.now(), data: out });
+  return out;
+}
+function useSeasonFinishedCounts(code: LeagueCode, enabled: boolean): Record<string, FinishedCount> | undefined {
+  const [data, setData] = useState<Record<string, FinishedCount> | undefined>(undefined);
+  useEffect(() => {
+    if (!enabled || !code) return;
+    let alive = true;
+    const load = () => {
+      fetchSeasonFinishedCounts(code)
+        .then((d) => { if (alive) setData(d); })
+        .catch(() => { /* played-count fallback covers meanwhile */ });
+    };
+    load();
+    const t = setInterval(load, 5 * 60_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [code, enabled]);
+  return data;
+}
+function hasRecentResult(matches: Match[]): boolean {
+  const now = Date.now();
+  return matches.some((m) => {
+    if (m.state === "in") return true;
+    if (m.state !== "post") return false;
+    const ko = new Date(m.date).getTime();
+    return Number.isFinite(ko) && ko <= now && now - ko <= 12 * 3600_000;
+  });
 }
 /* Readable short names for phone tables, where the full name was being
    squeezed to one letter by the stat + form columns. */
@@ -1196,11 +1309,12 @@ function shortTeamName(name: string): string {
   };
   return map[name] ?? name.replace(/\s+(Football Club|AFC|FC|CF|SC)$/i, "");
 }
-/* Keep the base standings fresh around live matches: re-fetch every 60s
-   while a match in this league is in play, and again shortly after the
-   last one finishes, so the official table replaces the provisional
-   live overlay instead of reverting to the pre-match table. Light: one
-   standings call a minute, only while live. */
+/* Keep the base standings fresh around live/recent matches: re-fetch
+   every 60s while a match in this league is in play or finished within
+   the last 12 hours (ESPN standings lag behind FT), and again shortly
+   after that window ends, so the official table replaces the
+   provisional overlay instead of reverting to the pre-match table.
+   Light: one standings call a minute, only around matchdays. */
 /* Live matches for a league the home scoreboard does not poll (non-top
    leagues): one scoreboard call every 10s while the view is open, so
    EVERY league's table moves live, not only the top leagues the parent
@@ -1292,34 +1406,37 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
   }
   return (
     <div className="overflow-x-auto">
-      {/* table-fixed + sized stat/form columns: on phones the team name
-          was squeezed to one letter and Form ran off the edge. Team gets
-          the remaining width, short names show below sm. */}
+      {/* table-fixed with an explicit wide team column. The full table
+          used to squeeze the team column to almost nothing on phones
+          (blank names, Team/PL headers overlapping) because every stat
+          + Form column took fixed width first. Now W/D/L (and xGA, +/-)
+          hide below sm, team keeps ~40% with readable short names, and
+          Form fits. No display:none <col> (that shifts columns). */}
       <table className="w-full table-fixed text-[13px] sm:text-sm">
         <colgroup>
-          <col className="w-7 sm:w-9" />
-          <col />
+          <col className="w-6 sm:w-9" />
+          <col className="w-[40%] sm:w-[34%]" />
           <col className="w-7 sm:w-9" />
           {xg ? <col className="w-11 sm:w-14" /> : null}
-          {xg ? <col className="w-11 sm:w-14" /> : null}
-          {!mini && !xg ? <col className="w-6 sm:w-9" /> : null}
-          {!mini && !xg ? <col className="w-6 sm:w-9" /> : null}
-          {!mini && !xg ? <col className="w-6 sm:w-9" /> : null}
-          {full && !xg ? <col className="hidden w-14 sm:table-column" /> : null}
+          {xg ? <col className="w-0 sm:w-14" /> : null}
+          {!mini && !xg ? <col className="w-0 sm:w-9" /> : null}
+          {!mini && !xg ? <col className="w-0 sm:w-9" /> : null}
+          {!mini && !xg ? <col className="w-0 sm:w-9" /> : null}
+          {full && !xg ? <col className="w-0 sm:w-14" /> : null}
           <col className={xg ? "w-12 sm:w-14" : "w-8 sm:w-10"} />
           <col className="w-9 sm:w-12" />
-          {full ? <col className="w-[92px] sm:w-[118px]" /> : null}
+          {full ? <col className="w-[88px] sm:w-[118px]" /> : null}
         </colgroup>
         <thead>
           <tr className="border-b border-zinc-100 text-left text-xs text-zinc-400">
             <th className="px-2 py-2 font-semibold">#</th>
-            <th className="px-1 py-2 font-semibold">Team</th>
+            <th className="overflow-hidden px-1 py-2 font-semibold whitespace-nowrap">Team</th>
             <th className="px-0.5 py-2 text-center font-semibold">{full ? "PL" : "P"}</th>
             {xg ? <th className="px-0.5 py-2 text-center font-semibold">xG</th> : null}
-            {xg ? <th className="px-0.5 py-2 text-center font-semibold">xGA</th> : null}
-            {!mini && !xg ? <th className="px-0.5 py-2 text-center font-semibold">W</th> : null}
-            {!mini && !xg ? <th className="px-0.5 py-2 text-center font-semibold">D</th> : null}
-            {!mini && !xg ? <th className="px-0.5 py-2 text-center font-semibold">L</th> : null}
+            {xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">xGA</th> : null}
+            {!mini && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">W</th> : null}
+            {!mini && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">D</th> : null}
+            {!mini && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">L</th> : null}
             {full && !xg ? <th className="hidden px-0.5 py-2 text-center font-semibold sm:table-cell">+/-</th> : null}
             <th className="px-0.5 py-2 text-center font-semibold">{xg ? "xGD" : "GD"}</th>
             <th className="px-1 py-2 text-center font-semibold">PTS</th>
@@ -1341,24 +1458,24 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
                 {zone ? <span aria-hidden className={`absolute top-0 bottom-0 left-0 w-1 ${zone.bar}`} title={zone.label} /> : null}
                 {r.pos}
               </td>
-              <td className="min-w-0 px-1 py-1.5">
-                <span className="flex min-w-0 items-center gap-1.5 font-medium text-zinc-800">
+              <td className="overflow-hidden px-1 py-1.5">
+                <span className="flex w-full min-w-0 items-center gap-1.5 font-medium text-zinc-800">
                   {r.logo ? (
                     <img src={r.logo} alt="" width={18} height={18} className="h-[18px] w-[18px] shrink-0 object-contain" loading="lazy" />
                   ) : null}
                   {r.live ? <span aria-hidden title="Playing now" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" /> : null}
-                  <button type="button" disabled={!onTeam} title={r.name} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`min-w-0 truncate text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>
-                    <span className={mini ? "" : "sm:hidden"}>{shortTeamName(r.name)}</span>
-                    {mini ? null : <span className="hidden sm:inline">{r.name}</span>}
+                  <button type="button" disabled={!onTeam} title={r.name} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`min-w-0 flex-1 truncate text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>
+                    <span className={mini ? "block truncate" : "block truncate sm:hidden"}>{shortTeamName(r.name)}</span>
+                    {mini ? null : <span className="hidden truncate sm:block">{r.name}</span>}
                   </button>
                 </span>
               </td>
               <td className="px-0.5 py-1.5 text-center tabular-nums">{r.p}</td>
               {xg ? <td className="px-0.5 py-1.5 text-center font-bold tabular-nums">{r.xg ?? "-"}</td> : null}
-              {xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.xga ?? "-"}</td> : null}
-              {!mini && !xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.w}</td> : null}
-              {!mini && !xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.d}</td> : null}
-              {!mini && !xg ? <td className="px-0.5 py-1.5 text-center tabular-nums">{r.l}</td> : null}
+              {xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.xga ?? "-"}</td> : null}
+              {!mini && !xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.w}</td> : null}
+              {!mini && !xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.d}</td> : null}
+              {!mini && !xg ? <td className="hidden px-0.5 py-1.5 text-center tabular-nums sm:table-cell">{r.l}</td> : null}
               {full && !xg ? (
                 <td className="hidden whitespace-nowrap px-0.5 py-1.5 text-center tabular-nums sm:table-cell">
                   {r.gf}-{r.ga}
@@ -1873,8 +1990,9 @@ function LeagueView({
   // only a fallback for leagues the parent does not poll.
   const polledLive = useLeagueLiveMatches(code, liveMatches.length === 0);
   const liveSource = liveMatches.length ? liveMatches : polledLive.length ? polledLive : fixtures;
-  const liveRowsWithForm: Row[] = liveTableRows(rowsWithForm, liveSource, code);
-  useStandingsRefresh(code, liveSource.some((m) => m.state === "in"), setRows);
+  const finishedCounts = useSeasonFinishedCounts(code, hasRecentResult(liveSource));
+  const liveRowsWithForm: Row[] = liveTableRows(rowsWithForm, liveSource, code, finishedCounts);
+  useStandingsRefresh(code, hasRecentResult(liveSource), setRows);
 
   const pickSeason = async (year: number) => {
     setSeason(year);
@@ -2811,8 +2929,9 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
   const results = matches.filter((m) => m?.state === "post").sort((a, b) => String(b?.date ?? "").localeCompare(String(a?.date ?? ""))).slice(0, 10);
   const polledLive = useLeagueLiveMatches(teamLeague, liveMatches.length === 0);
   const liveSource = liveMatches.length ? liveMatches : polledLive.length ? polledLive : matches;
-  const liveRows = liveTableRows(rows, liveSource, teamLeague);
-  useStandingsRefresh(teamLeague, liveSource.some((m) => m.state === "in"), setRows);
+  const finishedCounts = useSeasonFinishedCounts(teamLeague, hasRecentResult(liveSource));
+  const liveRows = liveTableRows(rows, liveSource, teamLeague, finishedCounts);
+  useStandingsRefresh(teamLeague, hasRecentResult(liveSource), setRows);
   const row = liveRows.find((r) => normTeam(r.name) === normTeam(teamName));
   const matchList = (title: string, list: Match[]) => (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -3670,12 +3789,13 @@ function MatchView({
     away: { ...match.away, score: liveScore?.away ?? match.away.score },
   };
   const polledLive = useLeagueLiveMatches(match.league, liveMatches.length === 0);
+  const finishedCounts = useSeasonFinishedCounts(match.league, hasRecentResult(liveMatches) || match.state !== "pre");
   const liveSource: Match[] = [
     currentForTable,
     ...(liveMatches.length ? liveMatches : polledLive.length ? polledLive : seasonMatches).filter((m) => m.id !== match.id),
   ];
-  const liveRowsBase = liveTableRows(rows, liveSource, match.league);
-  useStandingsRefresh(match.league, liveSource.some((m) => m.state === "in"), setRows);
+  const liveRowsBase = liveTableRows(rows, liveSource, match.league, finishedCounts);
+  useStandingsRefresh(match.league, hasRecentResult(liveSource), setRows);
   const rowOf = (team: string) => liveRowsBase.find((r) => normTeam(r.name) === normTeam(team));
   const homeRow = rowOf(match.home.name);
   const awayRow = rowOf(match.away.name);
@@ -3944,7 +4064,7 @@ function MatchView({
     return p > 0 && Number.isFinite(v) ? (v / p).toFixed(2) : "—";
   };
   const rowsWithForm: Row[] = rows.map((r) => r.form ? r : { ...r, form: formStr(lastFive(seasonMatches, r.name, match.date), r.name) });
-  const liveRowsWithForm: Row[] = liveTableRows(rowsWithForm, liveSource, match.league);
+  const liveRowsWithForm: Row[] = liveTableRows(rowsWithForm, liveSource, match.league, finishedCounts);
   const splitRows: Row[] = tableSplit === "overall" ? liveRowsWithForm : tableSplit === "xg" ? [...liveRowsWithForm]
     .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
     .map((r, i) => ({ ...r, pos: i + 1 }))
@@ -7800,9 +7920,10 @@ export function FootGoal() {
     [standings],
   );
 
-  useStandingsRefresh("eng.1", (byLeague["eng.1"] ?? []).some((m) => m.state === "in"), (rows) =>
+  useStandingsRefresh("eng.1", hasRecentResult(byLeague["eng.1"] ?? []), (rows) =>
     setStandings((prev) => ({ ...prev, "eng.1": rows })),
   );
+  const plFinishedCounts = useSeasonFinishedCounts("eng.1", hasRecentResult(byLeague["eng.1"] ?? []));
   useEffect(() => {
     void loadStandings("eng.1");
     fetchLeagueLeaders("eng.1")
@@ -8688,7 +8809,7 @@ export function FootGoal() {
                 🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League
                 <span className="font-semibold text-zinc-400"> · Table</span>
               </p>
-              <StandingsTable rows={liveTableRows(standings["eng.1"] ?? [], byLeague["eng.1"] ?? [], "eng.1")} mini leagueCode="eng.1" onTeam={openTeam} />
+              <StandingsTable rows={liveTableRows(standings["eng.1"] ?? [], byLeague["eng.1"] ?? [], "eng.1", plFinishedCounts)} mini leagueCode="eng.1" onTeam={openTeam} />
               <button
                 type="button"
                 onClick={() => {
