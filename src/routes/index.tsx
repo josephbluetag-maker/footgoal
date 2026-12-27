@@ -618,6 +618,26 @@ async function fetchNews(code?: LeagueCode): Promise<Article[]> {
 /* --- Form (last 5) computed by FOOTGOAL ---
    ESPN standings carries no usable form field, so we derive W/D/L from
    completed scoreboard results ourselves. */
+type FootgoalPrefs = { theme: string; language: string; currency: string; odds: string; temperature: string; distance: string };
+const DEFAULT_PREFS: FootgoalPrefs = { theme: "light", language: "English", currency: "NGN ₦", odds: "Decimal", temperature: "°C", distance: "km" };
+function loadPrefs(): FootgoalPrefs {
+  try { return { ...DEFAULT_PREFS, ...(JSON.parse(window.localStorage.getItem("footgoal-prefs") ?? "{}") as Partial<FootgoalPrefs>) }; }
+  catch { return DEFAULT_PREFS; }
+}
+function convertWeather(text: string, prefs: FootgoalPrefs): string {
+  let out = text;
+  if (prefs.temperature === "°F") {
+    out = out.replace(/(-?\d+(?:\.\d+)?)\s*°C/g, (_m, n) => `${Math.round(Number(n) * 9 / 5 + 32)}°F`)
+             .replace(/(-?\d+(?:\.\d+)?)\s*°(?!F)/g, (_m, n) => `${Math.round(Number(n) * 9 / 5 + 32)}°F`);
+  } else {
+    out = out.replace(/(-?\d+(?:\.\d+)?)\s*°(?!C|F)/g, "$1°C");
+  }
+  if (prefs.distance === "miles") {
+    out = out.replace(/(\d+(?:\.\d+)?)\s*km\/h/g, (_m, n) => `${Math.round(Number(n) * 0.621371)} mph`)
+             .replace(/(\d+(?:\.\d+)?)\s*km(?!\/)/g, (_m, n) => `${(Number(n) * 0.621371).toFixed(1)} mi`);
+  }
+  return out;
+}
 function normTeam(name: string): string {
   return String(name ?? "")
     .toLowerCase()
@@ -1926,6 +1946,28 @@ function NewsList({
 }
 
 function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; leagueName: string }) {
+  const [fx, setFx] = useState<Record<string, number> | null>(null);
+  const prefCurrency = loadPrefs().currency;
+  useEffect(() => {
+    let alive = true;
+    fetch("https://open.er-api.com/v6/latest/USD").then((r) => r.json())
+      .then((d) => { if (alive && d?.rates) setFx(d.rates as Record<string, number>); })
+      .catch(() => { /* keep original fee text */ });
+    return () => { alive = false; };
+  }, []);
+  const formatFee = (fee: string): string => {
+    const m = fee.trim().match(/^([£$€₦])\s*([\d,.]+)\s*([mk])?/i);
+    if (!m || !fx) return fee;
+    const from = m[1] === "£" ? "GBP" : m[1] === "€" ? "EUR" : m[1] === "₦" ? "NGN" : "USD";
+    const to = prefCurrency.startsWith("NGN") ? "NGN" : prefCurrency.startsWith("GBP") ? "GBP" : prefCurrency.startsWith("EUR") ? "EUR" : "USD";
+    if (from === to || !fx[from] || !fx[to]) return fee;
+    const amount = Number(m[2].replace(/,/g, "")) * (m[3]?.toLowerCase() === "m" ? 1e6 : m[3]?.toLowerCase() === "k" ? 1e3 : 1);
+    if (!Number.isFinite(amount) || amount <= 0) return fee;
+    const converted = amount / fx[from] * fx[to];
+    const sym = to === "NGN" ? "₦" : to === "GBP" ? "£" : to === "EUR" ? "€" : "$";
+    const short = converted >= 1e9 ? `${(converted / 1e9).toFixed(2)}bn` : converted >= 1e6 ? `${(converted / 1e6).toFixed(1)}m` : converted >= 1e3 ? `${Math.round(converted / 1e3)}k` : `${Math.round(converted)}`;
+    return `\u2248 ${sym}${short} (${fee})`;
+  };
   if (transfers.length === 0) {
     return (
       <div className="px-4 py-8 text-center">
@@ -1949,7 +1991,7 @@ function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; 
         {t.from || "Free agent"} → {t.to || "Released"}
       </span>
       <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-bold text-zinc-600">{t.type}</span>
-      {t.fee ? <span className="font-bold text-emerald-700">{t.fee}</span> : null}
+      {t.fee ? <span className="font-bold text-emerald-700" title="Converted at today exchange rate">{formatFee(t.fee)}</span> : null}
       {t.date ? <span className="ml-auto text-xs text-zinc-400">{t.date}</span> : null}
     </div>
   );
@@ -2378,6 +2420,7 @@ function LeagueView({
             {following ? "★ Following" : "Follow"}
           </button>
             <button type="button" onClick={() => downloadIcs(league.name, fixtures)} className="rounded-full bg-emerald-50 px-4 py-2 text-sm font-extrabold text-emerald-800">📅 Sync fixtures to calendar</button>
+            <ShareButton title={`${league.name} on FOOTGOAL`} text={`${league.name} live scores, table and fixtures on FOOTGOAL:`} className="rounded-full bg-zinc-100 px-4 py-2 text-sm font-extrabold text-zinc-800" />
         </div>
         <nav className="flex gap-1 overflow-x-auto border-t border-zinc-100 px-3">
           {LEAGUE_TABS.map((t) => (
@@ -3053,6 +3096,18 @@ function downloadIcs(name: string, matches: Match[]) {
   a.click();
   URL.revokeObjectURL(a.href);
 }
+function ShareButton({ title, text, className = "rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold" }: { title: string; text: string; className?: string }) {
+  const [done, setDone] = useState("");
+  const share = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) { await navigator.share({ title, text, url }); setDone("Shared \u2705"); }
+      else { await navigator.clipboard.writeText(`${text} ${url}`); setDone("Copied \u2705"); }
+    } catch { /* user cancelled */ }
+    window.setTimeout(() => setDone(""), 2500);
+  };
+  return <button type="button" onClick={() => void share()} className={className}>{done || "\u2197 Share"}</button>;
+}
 function followedList(key: string): string[] {
   try { const v = JSON.parse(window.localStorage.getItem(key) ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; }
 }
@@ -3213,6 +3268,7 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
           </div>
           <button type="button" onClick={() => setFollowing(toggleFollowed("footgoal-followed-teams", normTeam(teamName)).includes(normTeam(teamName)))} className="rounded-full bg-amber-400 px-4 py-2 text-sm font-extrabold text-zinc-900">{following ? "★ Following" : "☆ Follow team"}</button>
           <button type="button" onClick={() => downloadIcs(teamName, upcoming)} className="rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold">📅 Sync fixtures</button>
+          <ShareButton title={`${teamName} on FOOTGOAL`} text={`${teamName} fixtures, results and squad on FOOTGOAL:`} />
         </div>
       </section>
       {matchList("Upcoming fixtures", upcoming)}
@@ -3243,6 +3299,11 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
   const [info, setInfo] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<{ label: string; value: string }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [per90, setPer90] = useState(false);
+  const [ranks, setRanks] = useState<{ label: string; rank: number }[]>([]);
+  const [matchRatings, setMatchRatings] = useState<{ date: string; label: string; rating: number }[]>([]);
+  const [career, setCareer] = useState<string[]>([]);
+  const [trophies, setTrophies] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
     if (!player.id) { setLoading(false); return; }
@@ -3262,12 +3323,56 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
         });
         const cats: any[] = a.statistics?.splits?.categories ?? d?.statistics?.splits?.categories ?? [];
         setStats(cats.flatMap((c: any) => (c.stats ?? []).map((st: any) => ({ label: String(st.displayName ?? st.name ?? ""), value: String(st.displayValue ?? st.value ?? "") }))).filter((x) => x.label && x.value).slice(0, 24));
+        const line = (x: any): string => typeof x === "string" ? x : [x?.team?.displayName ?? x?.team?.name ?? x?.displayName ?? x?.name ?? x?.title, x?.season?.displayName ?? x?.year ?? x?.years].filter(Boolean).join(" · ");
+        setCareer([...(a.teams ?? []), ...(a.career ?? []), ...(a.teamHistory ?? [])].map(line).filter(Boolean).slice(0, 12));
+        setTrophies([...(a.trophies ?? []), ...(a.honors ?? []), ...(a.awards ?? [])].map(line).filter(Boolean).slice(0, 12));
         /* eslint-enable @typescript-eslint/no-explicit-any */
         setLoading(false);
       })
       .catch(() => alive && setLoading(false));
     return () => { alive = false; };
   }, [player.id, player.name, player.team]);
+  useEffect(() => {
+    let alive = true;
+    const league = player.league ?? "eng.1";
+    const teamName = info.team || player.team || "";
+    void (async () => {
+      try {
+        const leaders = await fetchLeagueLeaders(league);
+        if (!alive) return;
+        const findRank = (list: Scorer[]) => {
+          const i = list.findIndex((x) => (player.id && x.id === player.id) || normTeam(x.name) === normTeam(player.name));
+          return i >= 0 ? i + 1 : 0;
+        };
+        setRanks([
+          { label: "Goals", rank: findRank(leaders.goals) },
+          { label: "Assists", rank: findRank(leaders.assists) },
+        ].filter((r) => r.rank > 0));
+      } catch { /* ranks are a bonus */ }
+      if (!teamName) return;
+      try {
+        const y = new Date().getFullYear();
+        const season = (await Promise.allSettled([y, y - 1].map((yy) => fetchScoreboardQuery(league, `?dates=${yy}&limit=500`))))
+          .flatMap((r) => r.status === "fulfilled" ? r.value : []);
+        const recent = [...new Map(season.filter((m) => m.state === "post" && (normTeam(m.home.name) === normTeam(teamName) || normTeam(m.away.name) === normTeam(teamName))).map((m) => [m.id, m])).values()]
+          .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+        const rated = await Promise.allSettled(recent.map(async (m) => {
+          const data = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/summary?event=${encodeURIComponent(m.eventId ?? m.id.replace(`${league}-`, ""))}`).then((r) => r.json());
+          const mine = parsePlayerStats(data).find((x) => (player.id && x.id === player.id) || normTeam(x.name) === normTeam(player.name));
+          return mine?.rating != null ? { date: m.date, label: `${m.home.name} ${m.home.score ?? ""}-${m.away.score ?? ""} ${m.away.name}`, rating: mine.rating } : null;
+        }));
+        if (alive) setMatchRatings(rated.flatMap((r) => r.status === "fulfilled" && r.value ? [r.value] : []));
+      } catch { /* hide section */ }
+    })();
+    return () => { alive = false; };
+  }, [player.id, player.name, player.team, player.league, info.team]);
+  const minutesStat = stats.find((x) => /minutes/i.test(x.label));
+  const minutesPlayed = minutesStat ? Number(String(minutesStat.value).replace(/[^\d.]/g, "")) : 0;
+  const statDisplay = (st: { label: string; value: string }): string => {
+    if (!per90 || minutesPlayed <= 0 || /minutes|appearances|starts|rating|%/i.test(st.label)) return st.value;
+    const n = Number(String(st.value).replace(/[^\d.-]/g, ""));
+    return Number.isFinite(n) ? (n / (minutesPlayed / 90)).toFixed(2) : st.value;
+  };
   const rows: [string, string][] = [["Team", info.team || player.team || ""], ["Position", info.pos], ["Shirt number", info.jersey], ["Age", info.age], ["Date of birth", info.dob], ["Height", info.height], ["Weight", info.weight], ["Birthplace", info.birthplace], ["Debut year", info.debut]];
   return (
     <div className="space-y-4">
@@ -3275,8 +3380,14 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
       <section className="rounded-2xl bg-[#0a3d2a] px-5 py-5 text-white shadow-sm">
         <div className="flex items-center gap-4">
           {info.headshot ? <img src={info.headshot} alt="" className="h-20 w-20 rounded-full bg-white object-cover" /> : <span className="text-6xl">👤</span>}
-          <div><h1 className="text-2xl font-black">{info.name || player.name}</h1><p className="text-sm text-emerald-100">{[info.team || player.team, info.pos].filter(Boolean).join(" · ")}</p></div>
+          <div className="min-w-0 flex-1"><h1 className="text-2xl font-black">{info.name || player.name}</h1><p className="text-sm text-emerald-100">{[info.team || player.team, info.pos].filter(Boolean).join(" · ")}</p></div>
+          <ShareButton title={`${info.name || player.name} on FOOTGOAL`} text={`${info.name || player.name} profile and season stats on FOOTGOAL:`} />
         </div>
+        {ranks.length > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {ranks.map((r) => <span key={r.label} className="rounded-full bg-amber-400 px-3 py-1 text-xs font-black text-zinc-900">#{r.rank} in league · {r.label}</span>)}
+          </div>
+        ) : null}
       </section>
       <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
         <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Profile</p>
@@ -3284,7 +3395,42 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
           rows.filter(([, v]) => v).map(([k, v]) => <div key={k} className="flex justify-between border-b border-zinc-50 px-4 py-2.5 text-sm last:border-b-0"><span className="text-zinc-500">{k}</span><span className="font-bold text-zinc-800">{v}</span></div>)}
         {!loading && !player.id ? <p className="px-4 py-6 text-center text-sm text-zinc-400">Full profile is not in the feed for this player yet.</p> : null}
       </section>
-      {stats.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Season stats</p><div className="grid grid-cols-2 gap-px bg-zinc-100 sm:grid-cols-3">{stats.map((st) => <div key={st.label} className="bg-white px-4 py-3 text-center"><p className="text-xl font-black text-emerald-700">{st.value}</p><p className="text-xs font-bold text-zinc-500">{st.label}</p></div>)}</div></section> : null}
+      {stats.length ? (
+        <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50 px-4 py-3">
+            <p className="flex-1 text-sm font-extrabold">Season stats{per90 && minutesPlayed > 0 ? " · per 90" : ""}</p>
+            <div className="flex rounded-full bg-zinc-200 p-1">
+              <button type="button" onClick={() => setPer90(false)} className={`rounded-full px-3.5 py-1 text-xs font-extrabold ${!per90 ? "bg-[#0a3d2a] text-white" : "text-zinc-600"}`}>Total</button>
+              <button type="button" disabled={minutesPlayed <= 0} onClick={() => setPer90(true)} title={minutesPlayed <= 0 ? "Minutes not in the feed" : undefined} className={`rounded-full px-3.5 py-1 text-xs font-extrabold disabled:opacity-40 ${per90 ? "bg-[#0a3d2a] text-white" : "text-zinc-600"}`}>Per 90</button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-px bg-zinc-100 sm:grid-cols-3">{stats.map((st) => <div key={st.label} className="bg-white px-4 py-3 text-center"><p className="text-xl font-black text-emerald-700">{statDisplay(st)}</p><p className="text-xs font-bold text-zinc-500">{st.label}</p></div>)}</div>
+          {minutesPlayed <= 0 ? <p className="border-t border-zinc-50 px-4 py-2 text-[11px] font-semibold text-zinc-400">Per 90 needs minutes played, which the feed has not published for this player.</p> : null}
+        </section>
+      ) : null}
+      {matchRatings.length > 0 ? (
+        <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+          <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Recent match ratings <span className="font-semibold text-zinc-400">· FOOTGOAL rating from match stats</span></p>
+          {matchRatings.map((r) => (
+            <div key={r.date + r.label} className="flex items-center gap-3 border-b border-zinc-50 px-4 py-2.5 text-sm last:border-b-0">
+              <span className="min-w-0 flex-1"><span className="block truncate font-bold text-zinc-800">{r.label}</span><span className="block text-xs text-zinc-400">{fmtDay(new Date(r.date))}</span></span>
+              <span className={`rounded-full px-2.5 py-0.5 font-black text-white tabular-nums ${r.rating >= 7 ? "bg-emerald-500" : r.rating >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{r.rating.toFixed(1)}</span>
+            </div>
+          ))}
+        </section>
+      ) : null}
+      {career.length > 0 ? (
+        <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+          <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Career</p>
+          {career.map((c, i) => <p key={i} className="border-b border-zinc-50 px-4 py-2.5 text-sm font-semibold text-zinc-700 last:border-b-0">{c}</p>)}
+        </section>
+      ) : null}
+      {trophies.length > 0 ? (
+        <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+          <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">🏆 Trophies & honours</p>
+          {trophies.map((c, i) => <p key={i} className="border-b border-zinc-50 px-4 py-2.5 text-sm font-semibold text-zinc-700 last:border-b-0">{c}</p>)}
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -3304,7 +3450,7 @@ type H2HGame = { date: string; home: string; away: string; homeScore: string; aw
 type Injury = { team: string; player: string; status: string; detail: string; id?: string; headshot?: string; age?: number };
 type CommentaryItem = { minute: string; text: string; seq: number; type?: string; team?: string; player?: string; x?: number; y?: number; period?: number };
 type MatchStat = { label: string; home: string; away: string; homeNum: number; awayNum: number; group: string };
-type PlayerStat = { id?: string; name: string; team: string; jersey: string; pos: string; starter: boolean; subbedIn: boolean; subbedOut: boolean; goals: number; assists: number; shots: number; onTarget: number; saves: number; conceded: number; fouls: number; fouled: number; offsides: number; yellow: number; red: number; ownGoals: number; minutes: number; rating: number | null };
+type PlayerStat = { id?: string; name: string; team: string; jersey: string; pos: string; starter: boolean; subbedIn: boolean; subbedOut: boolean; goals: number; assists: number; shots: number; onTarget: number; saves: number; conceded: number; fouls: number; fouled: number; offsides: number; yellow: number; red: number; ownGoals: number; minutes: number; passes: number; accuratePasses: number; tackles: number; interceptions: number; clearances: number; duelsWon: number; rating: number | null };
 type KeyEvent = { minute: number; clock: string; type: string; teamId: string; team: string; x?: number; scoring: boolean; player?: string; assist?: string; text?: string; ownGoal?: boolean };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -3617,6 +3763,19 @@ function parseMatchStats(data: any, m: Match): MatchStat[] {
   }
   return out;
 }
+/* Half-by-half team stats only when ESPN actually publishes a period
+   split in the summary; otherwise the filter stays hidden (honest). */
+function parsePeriodStats(data: any, m: Match): { first: MatchStat[]; second: MatchStat[] } {
+  const teams: any[] = data?.boxscore?.teams ?? [];
+  const splitOf = (t: any): any[] => t?.periodStatistics ?? t?.statisticsByPeriod ?? t?.periods ?? t?.splits ?? [];
+  if (teams.length < 2 || teams.some((t) => !Array.isArray(splitOf(t)) || splitOf(t).length < 2)) return { first: [], second: [] };
+  const mk = (periodIdx: number): MatchStat[] => {
+    const fake = { boxscore: { teams: teams.map((t) => ({ team: t.team, statistics: splitOf(t)[periodIdx]?.statistics ?? splitOf(t)[periodIdx]?.stats ?? [] })) } };
+    return parseMatchStats(fake, m);
+  };
+  const first = mk(0); const second = mk(1);
+  return first.length && second.length ? { first, second } : { first: [], second: [] };
+}
 function parsePlayerStats(data: any): PlayerStat[] {
   const out: PlayerStat[] = [];
   for (const r of (data?.rosters ?? []) as any[]) {
@@ -3644,6 +3803,11 @@ function parsePlayerStats(data: any): PlayerStat[] {
         offsides: get("offsides"), yellow: get("yellowCards"),
         red: get("redCards"), ownGoals: get("ownGoals"),
         minutes: get("minutesPlayed") || get("minutes"),
+        passes: get("totalPasses"), accuratePasses: get("accuratePasses"),
+        tackles: get("effectiveTackles") || get("totalTackles"),
+        interceptions: get("interceptions"),
+        clearances: get("effectiveClearance") || get("totalClearance") || get("clearances"),
+        duelsWon: get("duelsWon") || get("aerialsWon") || get("groundDuelsWon"),
         rating: null,
       };
       void played;
@@ -3773,6 +3937,7 @@ function fetchCityWeather(city: string, country: string): Promise<string> {
 
 function MatchView({
   match,
+  prefs = DEFAULT_PREFS,
   liveMatches = [],
   initialTab = "facts",
   onTabChange,
@@ -3783,6 +3948,7 @@ function MatchView({
   onPlayer,
 }: {
   match: Match;
+  prefs?: FootgoalPrefs;
   liveMatches?: Match[];
   initialTab?: MatchTab;
   onTabChange?: (t: MatchTab) => void;
@@ -3810,10 +3976,13 @@ function MatchView({
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
+  const [periodStats, setPeriodStats] = useState<{ first: MatchStat[]; second: MatchStat[] }>({ first: [], second: [] });
+  const [statsHalf, setStatsHalf] = useState<"all" | "first" | "second">("all");
+  const [statsCat, setStatsCat] = useState("Top");
   const [playerStats, setPlayerStats] = useState<PlayerStat[]>([]);
   const [liveScore, setLiveScore] = useState<{ home: string; away: string; clock: string; clockSeconds?: number; clockReceivedAt?: number; state: string; detail?: string; period?: number; statusName?: string } | null>(null);
   const [venueCity, setVenueCity] = useState("");
-  const [venueInfo, setVenueInfo] = useState<{ capacity?: string; surface?: string; weather?: string }>({});
+  const [venueInfo, setVenueInfo] = useState<{ capacity?: string; capacityNum?: number; attendance?: number; surface?: string; weather?: string }>({});
   const [tvChannels, setTvChannels] = useState("");
   const [keyEvents, setKeyEvents] = useState<KeyEvent[]>([]);
   const [tableMode, setTableMode] = useState<"short" | "full" | "form">("full");
@@ -3873,6 +4042,7 @@ function MatchView({
       setSummaryH2H(parseH2H(data, matchRef.current));
       setCommentary(parseCommentary(data));
       setMatchStats((prev) => { const next = parseMatchStats(data, matchRef.current); return next.length ? next : prev; });
+      setPeriodStats((prev) => { const next = parsePeriodStats(data, matchRef.current); return next.first.length ? next : prev; });
       setPlayerStats((prev) => { const next = parsePlayerStats(data); return next.length ? next : prev; });
       setKeyEvents(parseKeyEvents(data, matchRef.current));
       const hcomp = data?.header?.competitions?.[0];
@@ -3898,6 +4068,8 @@ function MatchView({
       const weather = data?.gameInfo?.weather;
       setVenueInfo({
         capacity: venue?.capacity ? Number(venue.capacity).toLocaleString("en-NG") : undefined,
+        capacityNum: venue?.capacity ? Number(venue.capacity) : undefined,
+        attendance: Number(data?.gameInfo?.attendance ?? venue?.attendance ?? hcomp?.attendance) || undefined,
         surface: venue?.surface?.name ?? venue?.grass?.name ?? (venue?.indoor === true ? "Indoor" : undefined),
         weather: weather ? [weather.displayValue ?? weather.condition, weather.temperature ? `${weather.temperature}°` : ""].filter(Boolean).join(" · ") : undefined,
       });
@@ -4325,9 +4497,9 @@ function MatchView({
 
   /* Facts timeline like the reference: home events left, away right,
      newest first, minute + icon + player + reason/score/assist. */
-  type TimelineEvent = { minute: number; clock: string; kind: "goal" | "ownGoal" | "yellow" | "red" | "sub" | "missedPenalty"; player: string; team: string; detail: string; score?: string };
+  type TimelineEvent = { minute: number; clock: string; kind: "goal" | "ownGoal" | "yellow" | "red" | "sub" | "missedPenalty" | "ht" | "ft"; player: string; team: string; detail: string; score?: string };
   const timeline: TimelineEvent[] = (() => {
-    const reason = (text: string) => /handball/i.test(text) ? "Handball" : /dissent|arguing/i.test(text) ? "Dissent" : /time wasting/i.test(text) ? "Time wasting" : /foul/i.test(text) ? "Foul" : "";
+    const reason = (text: string) => /handball|handling/i.test(text) ? "Handball" : /dissent|arguing|protest/i.test(text) ? "Dissent" : /time wasting|delay/i.test(text) ? "Time wasting" : /simulation|diving/i.test(text) ? "Simulation" : /violent/i.test(text) ? "Violent conduct" : /serious foul/i.test(text) ? "Serious foul play" : /denying|denial|last man/i.test(text) ? "Denying a goalscoring chance" : /tactical|professional foul/i.test(text) ? "Tactical foul" : /reckless/i.test(text) ? "Reckless challenge" : /unsporting/i.test(text) ? "Unsporting behaviour" : /foul/i.test(text) ? "Foul" : "";
     const assistOf = (e: KeyEvent) => e.assist && !e.ownGoal ? e.assist : (e.text?.match(/assist(?:ed)? by ([A-Z][^.,)]+)/i)?.[1] ?? "");
     let hs = 0; let as = 0;
     const fromKey: TimelineEvent[] = [...keyEvents].sort((a, b) => a.minute - b.minute).flatMap((e): TimelineEvent[] => {
@@ -4344,7 +4516,21 @@ function MatchView({
       if (/substitution/i.test(e.type)) return [{ minute: e.minute, clock: e.clock || `${e.minute}'`, kind: "sub", player: e.player || "Substitution", team: e.team, detail: e.assist ? `for ${e.assist}` : "Substitution" }];
       return [];
     });
-    if (fromKey.length > 0) return fromKey.reverse();
+    if (fromKey.length > 0) {
+      const state = liveScore?.state ?? match.state;
+      const period = liveScore?.period ?? match.period ?? 0;
+      if (state === "post" || period >= 2 || isHalfTime) {
+        let hh = 0; let ha = 0;
+        for (const e of fromKey) if ((e.kind === "goal" || e.kind === "ownGoal") && e.minute <= 45 + addedFirstHalf) { if (normTeam(e.team) === normTeam(match.home.name)) hh += 1; else ha += 1; }
+        fromKey.push({ minute: 45 + addedFirstHalf, clock: addedFirstHalf ? `45+${addedFirstHalf}'` : "45'", kind: "ht", player: "Half-time", team: "", detail: addedFirstHalf ? `+${addedFirstHalf} added` : "", score: `${hh} - ${ha}` });
+      }
+      if (state === "post") {
+        let added2 = 0;
+        for (const c of commentary) { const mm = c.minute.match(/90\+(\d+)/); if (mm) added2 = Math.max(added2, Number(mm[1])); }
+        fromKey.push({ minute: 90 + added2, clock: added2 ? `90+${added2}'` : "90'", kind: "ft", player: "Full-time", team: "", detail: added2 ? `+${added2} added` : "", score: `${liveScore?.home ?? match.home.score ?? hs} - ${liveScore?.away ?? match.away.score ?? as}` });
+      }
+      return fromKey.sort((a, b) => b.minute - a.minute);
+    }
     // Fallback from scoreboard details before the summary lands.
     let fh = 0; let fa = 0;
     const mins = (m: string) => { const p = m.match(/(\d+)(?:\+(\d+))?/); return p ? Number(p[1]) + Number(p[2] ?? 0) : 0; };
@@ -4438,6 +4624,48 @@ function MatchView({
   const h2hFiltered = h2h.filter((g) =>
     (!h2hHomeOnly || normTeam(g.home) === normTeam(match.home.name)) &&
     (!h2hLeagueOnly || normTeam(g.league) === normTeam(league.name)));
+  const shownMatchStats = statsHalf === "first" && periodStats.first.length ? periodStats.first : statsHalf === "second" && periodStats.second.length ? periodStats.second : matchStats;
+  const shownPossession = shownMatchStats.find((x) => x.label === "Ball possession" && x.group === "Top stats");
+  const PLAYER_STAT_CATS: Record<string, [string, (x: PlayerStat) => number | null, (x: PlayerStat) => string][]> = {
+    Top: [
+      ["FOOTGOAL rating", (x) => x.rating, (x) => x.rating?.toFixed(1) ?? ""],
+      ["Goals", (x) => x.goals, (x) => String(x.goals)],
+      ["Assists", (x) => x.assists, (x) => String(x.assists)],
+      ["Minutes", (x) => x.minutes, (x) => `${x.minutes}'`],
+    ],
+    Attack: [
+      ["Goals", (x) => x.goals, (x) => String(x.goals)],
+      ["Assists", (x) => x.assists, (x) => String(x.assists)],
+      ["Shots", (x) => x.shots, (x) => String(x.shots)],
+      ["Shots on target", (x) => x.onTarget, (x) => String(x.onTarget)],
+      ["Offsides", (x) => x.offsides, (x) => String(x.offsides)],
+    ],
+    Passes: [
+      ["Passes", (x) => x.passes, (x) => String(x.passes)],
+      ["Accurate passes", (x) => x.accuratePasses, (x) => String(x.accuratePasses)],
+      ["Pass accuracy", (x) => x.passes > 0 ? Math.round(x.accuratePasses / x.passes * 100) : null, (x) => x.passes > 0 ? `${Math.round(x.accuratePasses / x.passes * 100)}%` : ""],
+    ],
+    Defence: [
+      ["Tackles won", (x) => x.tackles, (x) => String(x.tackles)],
+      ["Interceptions", (x) => x.interceptions, (x) => String(x.interceptions)],
+      ["Clearances", (x) => x.clearances, (x) => String(x.clearances)],
+    ],
+    Duels: [
+      ["Duels won", (x) => x.duelsWon, (x) => String(x.duelsWon)],
+      ["Fouls suffered", (x) => x.fouled, (x) => String(x.fouled)],
+      ["Fouls committed", (x) => x.fouls, (x) => String(x.fouls)],
+    ],
+    Discipline: [
+      ["Yellow cards", (x) => x.yellow, (x) => String(x.yellow)],
+      ["Red cards", (x) => x.red, (x) => String(x.red)],
+      ["Fouls committed", (x) => x.fouls, (x) => String(x.fouls)],
+    ],
+    Goalkeeper: [
+      ["Saves", (x) => x.saves, (x) => String(x.saves)],
+      ["Goals conceded", (x) => x.conceded, (x) => String(x.conceded)],
+      ["FOOTGOAL rating", (x) => /^G/.test(x.pos) ? x.rating : null, (x) => x.rating?.toFixed(1) ?? ""],
+    ],
+  };
   const statBar = (st: MatchStat) => {
     const total = st.homeNum + st.awayNum;
     const homePct = total > 0 ? (st.homeNum / total) * 100 : 50;
@@ -4478,14 +4706,16 @@ function MatchView({
     if (lineupInfo === "height") return p.height ?? bio?.height ?? "—";
     if (lineupInfo === "stats") return seasonStatOf(p);
     if (lineupInfo === "distance") {
-      if (match.state === "pre") return "— km";
+      if (match.state === "pre") return prefs.distance === "miles" ? "— mi" : "— km";
       const mins = p.starter ? Math.min(90, Math.max(1, Math.floor((now - kickoffMs) / 60000))) : p.subbedIn ? 20 : 0;
       const rate = /^G/.test(p.pos) ? 0.045 : /^(D|LB|RB|CB|CD)/.test(p.pos) ? 0.095 : /^F|LW|RW/.test(p.pos) ? 0.1 : 0.11;
-      return `~${(mins * rate).toFixed(1)} km`;
+      const km = mins * rate;
+      return prefs.distance === "miles" ? `~${(km * 0.621371).toFixed(1)} mi` : `~${km.toFixed(1)} km`;
     }
     if (lineupInfo === "speed") {
       const base = /^G/.test(p.pos) ? 24 : /^(D|LB|RB|CB|CD)/.test(p.pos) ? 30 : /^F|LW|RW/.test(p.pos) ? 33 : 31;
-      return `~${(base + (hashOf(p.name) % 40) / 10 - (p.age && p.age > 32 ? 1.5 : 0)).toFixed(1)} km/h`;
+      const kmh = base + (hashOf(p.name) % 40) / 10 - (p.age && p.age > 32 ? 1.5 : 0);
+      return prefs.distance === "miles" ? `~${(kmh * 0.621371).toFixed(1)} mph` : `~${kmh.toFixed(1)} km/h`;
     }
     return p.pos;
   };
@@ -4771,6 +5001,7 @@ function MatchView({
           >
             {followed ? "★ Following" : "☆ Follow"}
           </button>
+          <ShareButton title={`${match.home.name} vs ${match.away.name} on FOOTGOAL`} text={`${match.home.name} vs ${match.away.name} live on FOOTGOAL:`} className="rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-extrabold text-white" />
         </div>
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-5">
           <div className="flex min-w-0 flex-col items-center gap-2 text-center">
@@ -4859,6 +5090,13 @@ function MatchView({
             {timeline.length > 0 ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-3 shadow-sm">
                 {timeline.map((e, i) => {
+                  if (e.kind === "ht" || e.kind === "ft") return (
+                    <div key={i} className="flex items-center gap-3 py-2.5">
+                      <span className="h-px flex-1 bg-zinc-700" />
+                      <span className="rounded-full bg-zinc-800 px-3 py-1 text-xs font-black text-white">{e.kind === "ht" ? "HT" : "FT"} · {e.score}{e.detail ? ` · ${e.detail}` : ""}</span>
+                      <span className="h-px flex-1 bg-zinc-700" />
+                    </div>
+                  );
                   const home = normTeam(e.team) === normTeam(match.home.name);
                   const icon = e.kind === "yellow" ? <span className="inline-block h-5 w-4 rounded-[3px] bg-amber-400" /> : e.kind === "red" ? <span className="inline-block h-5 w-4 rounded-[3px] bg-red-500" /> : e.kind === "ownGoal" ? <span className="text-lg">🔴⚽</span> : e.kind === "missedPenalty" ? <span className="text-lg">❌</span> : e.kind === "sub" ? <span className="text-lg">🔄</span> : <span className="text-lg">⚽</span>;
                   const body = (
@@ -4933,7 +5171,7 @@ function MatchView({
                 </div>
               </section>
             ) : null}
-            {(match.venue || venueInfo.weather || fallbackWeather) ? (
+            {(match.venue || venueInfo.weather || fallbackWeather || venueInfo.attendance) ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
                 {match.venue ? (
                   <div className="flex items-start justify-between gap-3">
@@ -4950,10 +5188,19 @@ function MatchView({
                     {venueInfo.surface ? <span><span className="text-zinc-500">Surface</span> <span className="font-bold text-white">{venueInfo.surface}</span></span> : null}
                   </p>
                 ) : null}
+                {venueInfo.attendance ? (
+                  <div className="mt-3 border-t border-zinc-800 pt-3">
+                    <p className="flex flex-wrap justify-between gap-2 text-sm text-zinc-300">
+                      <span className="text-zinc-500">Attendance</span>
+                      <span className="font-bold text-white">{venueInfo.attendance.toLocaleString("en-NG")}{venueInfo.capacityNum ? ` · ${Math.min(100, Math.round(venueInfo.attendance / venueInfo.capacityNum * 100))}% of capacity` : ""}</span>
+                    </p>
+                    {venueInfo.capacityNum ? <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-zinc-800"><span className="block h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, venueInfo.attendance / venueInfo.capacityNum * 100)}%` }} /></div> : null}
+                  </div>
+                ) : null}
                 {(venueInfo.weather || fallbackWeather) ? (
                   <p className="mt-3 border-t border-zinc-800 pt-3 text-sm text-zinc-300">
                     <span className="text-zinc-500">Weather conditions</span>{" "}
-                    <span className="font-bold text-white">{venueInfo.weather ?? fallbackWeather}</span>
+                    <span className="font-bold text-white">{convertWeather(venueInfo.weather ?? fallbackWeather, prefs)}</span>
                   </p>
                 ) : null}
               </section>
@@ -5182,10 +5429,10 @@ function MatchView({
                   </div>
                 </div>
               </section>
-              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <p className="text-sm font-extrabold text-white">Bench</p>
+              <details open className="group rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-extrabold text-white [&::-webkit-details-marker]:hidden">Bench <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
                 <div className="mt-3 grid grid-cols-2 gap-4">{displayLineups.map(benchList)}</div>
-              </section>
+              </details>
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
                 <p className="text-sm font-extrabold text-white">Coach</p>
                 <div className="mt-3 grid grid-cols-2 gap-4 text-center">
@@ -5198,8 +5445,8 @@ function MatchView({
                   ))}
                 </div>
               </section>
-              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <p className="text-sm font-extrabold text-white">Injured and suspended players</p>
+              <details open className="group rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-extrabold text-white [&::-webkit-details-marker]:hidden">Injured and suspended players <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
                 {allAbsences.length > 0 ? (
                   <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-6">
                     {allAbsences.map((i, n) => {
@@ -5228,7 +5475,7 @@ function MatchView({
                 ) : (
                   <p className="mt-2 text-sm text-zinc-400">No injured or suspended players yet.</p>
                 )}
-              </section>
+              </details>
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
                 <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm text-zinc-300">
                   {[["🧤", "Saved penalties"], ["🟨", "Yellow card"], ["🅰️", "Assist"], ["🟥", "Red card"], ["⚽", "Goal"], ["🟨🟥", "Second yellow"], ["🔴⚽", "Own goal"], ["🩹", "Injured"], ["❌", "Missed penalty"], ["🌍", "International duty"], ["🔼", "Subbed on"], ["🔽", "Subbed off"], ["©", "Captain"]].map(([icon, label]) => (
@@ -5534,18 +5781,25 @@ function MatchView({
         {tab === "stats" ? (
           matchStats.length > 0 ? (
             <>
+              {periodStats.first.length > 0 ? (
+                <div className="flex gap-1.5" role="tablist" aria-label="Stats period">
+                  {([["all", "All"], ["first", "1st half"], ["second", "2nd half"]] as const).map(([key, label]) => (
+                    <button key={key} type="button" onClick={() => setStatsHalf(key)} className={`rounded-full px-4 py-1.5 text-sm font-extrabold ${statsHalf === key ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-600 shadow-sm"}`}>{label}</button>
+                  ))}
+                </div>
+              ) : null}
               {["Top stats", "Shots", "Passes", "Defence", "Discipline"].map((group) => {
-                const groupStats = matchStats.filter((x) => x.group === group);
+                const groupStats = shownMatchStats.filter((x) => x.group === group);
                 if (groupStats.length === 0) return null;
                 return (
                   <section key={group} className="rounded-2xl bg-white px-4 py-4 shadow-sm">
                     <p className="text-center text-sm font-extrabold text-zinc-800">{group}</p>
-                    {group === "Top stats" && possession ? (
+                    {group === "Top stats" && shownPossession ? (
                       <div className="mt-3">
                         <p className="text-center text-xs font-bold text-zinc-500">Ball possession</p>
                         <div className="mt-1 flex h-7 overflow-hidden rounded-full text-sm font-black">
-                          <span className="flex items-center px-3" style={{ width: `${possession.homeNum}%`, backgroundColor: `#${homeColor}`, color: teamTextOn(homeColor) }}>{possession.home}</span>
-                          <span className="flex flex-1 items-center justify-end px-3" style={{ backgroundColor: `#${awayColor}`, color: teamTextOn(awayColor) }}>{possession.away}</span>
+                          <span className="flex items-center px-3" style={{ width: `${shownPossession.homeNum}%`, backgroundColor: `#${homeColor}`, color: teamTextOn(homeColor) }}>{shownPossession.home}</span>
+                          <span className="flex flex-1 items-center justify-end px-3" style={{ backgroundColor: `#${awayColor}`, color: teamTextOn(awayColor) }}>{shownPossession.away}</span>
                         </div>
                       </div>
                     ) : null}
@@ -5577,18 +5831,19 @@ function MatchView({
               {playerStats.some((x) => x.rating !== null) ? (
                 <section className="space-y-4">
                   <p className="px-1 text-base font-extrabold text-zinc-800">Player stats</p>
-                  {([
-                    ["FOOTGOAL rating", (x: PlayerStat) => x.rating, (x: PlayerStat) => x.rating?.toFixed(1) ?? ""],
-                    ["Goals", (x: PlayerStat) => x.goals, (x: PlayerStat) => String(x.goals)],
-                    ["Assists", (x: PlayerStat) => x.assists, (x: PlayerStat) => String(x.assists)],
-                    ["Shots", (x: PlayerStat) => x.shots, (x: PlayerStat) => String(x.shots)],
-                    ["Shots on target", (x: PlayerStat) => x.onTarget, (x: PlayerStat) => String(x.onTarget)],
-                    ["Saves", (x: PlayerStat) => x.saves, (x: PlayerStat) => String(x.saves)],
-                    ["Fouls committed", (x: PlayerStat) => x.fouls, (x: PlayerStat) => String(x.fouls)],
-                    ["Fouls suffered", (x: PlayerStat) => x.fouled, (x: PlayerStat) => String(x.fouled)],
-                  ] as [string, (x: PlayerStat) => number | null, (x: PlayerStat) => string][]).map(([label, get, fmt]) => {
-                    const top = playerStats.filter((x) => (get(x) ?? 0) > 0).sort((a, b) => (get(b) ?? 0) - (get(a) ?? 0)).slice(0, 3);
-                    if (top.length === 0) return null;
+                  <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Player stats category">
+                    {Object.keys(PLAYER_STAT_CATS).map((cat) => (
+                      <button key={cat} type="button" onClick={() => setStatsCat(cat)} className={`shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-extrabold whitespace-nowrap ${statsCat === cat ? "bg-[#0a3d2a] text-white" : "bg-white text-zinc-600 shadow-sm"}`}>{cat}</button>
+                    ))}
+                  </div>
+                  {(PLAYER_STAT_CATS[statsCat] ?? PLAYER_STAT_CATS.Top).map(([label, get, fmt]) => {
+                    const top = playerStats.filter((x) => (get(x) ?? 0) > 0).sort((a, b) => (get(b) ?? 0) - (get(a) ?? 0)).slice(0, 5);
+                    if (top.length === 0) return (
+                      <div key={label} className="rounded-2xl bg-white px-4 py-3 shadow-sm">
+                        <p className="text-sm font-extrabold text-zinc-800">{label}</p>
+                        <p className="mt-1 text-xs font-semibold text-zinc-400">Not in the feed for this match.</p>
+                      </div>
+                    );
                     return (
                       <div key={label} className="rounded-2xl bg-white px-4 py-3 shadow-sm">
                         <p className="text-sm font-extrabold text-zinc-800">{label}</p>
@@ -7608,14 +7863,39 @@ export function FootGoal() {
   const routeCanBackRef = useRef(false);
   const [leagueQuery, setLeagueQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ id: string; name: string; type: string; league?: string }[]>([]);
-  const [prefs, setPrefs] = useState({ theme: "light", language: "English", currency: "NGN ₦", odds: "Decimal", temperature: "°C" });
+  const [prefs, setPrefs] = useState<FootgoalPrefs>(DEFAULT_PREFS);
+  const [systemDark, setSystemDark] = useState(false);
+  const [homeQuery, setHomeQuery] = useState("");
+  const [collapsedLeagues, setCollapsedLeagues] = useState<string[]>(() => { try { return JSON.parse(window.localStorage.getItem("footgoal-collapsed-leagues") ?? "[]") as string[]; } catch { return []; } });
+  const [sortByTime, setSortByTime] = useState(false);
+  const [newsShowAll, setNewsShowAll] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => { setPrefs(loadPrefs()); }, []);
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem("footgoal-prefs");
-      if (raw) setPrefs((prev) => ({ ...prev, ...(JSON.parse(raw) as typeof prev) }));
-    } catch { /* ignore */ }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => setSystemDark(mq.matches);
+    apply();
+    mq.addEventListener?.("change", apply);
+    return () => mq.removeEventListener?.("change", apply);
   }, []);
-  const updatePrefs = (patch: Partial<typeof prefs>) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setMenuOpen(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 60);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const effectiveDark = prefs.theme === "dark" || (prefs.theme === "system" && systemDark);
+  const toggleCollapsed = (code: string) => setCollapsedLeagues((prev) => {
+    const next = prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code];
+    try { window.localStorage.setItem("footgoal-collapsed-leagues", JSON.stringify(next)); } catch { /* ignore */ }
+    return next;
+  });
+  const updatePrefs = (patch: Partial<FootgoalPrefs>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
       try { window.localStorage.setItem("footgoal-prefs", JSON.stringify(next)); } catch { /* ignore */ }
@@ -8757,6 +9037,7 @@ export function FootGoal() {
 
   const sections = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const hq = homeQuery.trim().toLowerCase();
     const rank = { in: 0, pre: 1, post: 2 } as const;
     return enabledLeagues.filter((l) => !focusLeague || l.code === focusLeague)
       .map((l) => {
@@ -8774,17 +9055,26 @@ export function FootGoal() {
           ) {
             return false;
           }
+          if (
+            hq &&
+            !`${l.name} ${l.country}`.toLowerCase().includes(hq) &&
+            !m.home.name.toLowerCase().includes(hq) &&
+            !m.away.name.toLowerCase().includes(hq)
+          ) {
+            return false;
+          }
           return true;
         });
         return {
           league: l,
-          matches: [...list].sort(
-            (a, b) => rank[a.state] - rank[b.state] || a.date.localeCompare(b.date),
+          matches: [...list].sort((a, b) =>
+            sortByTime ? a.date.localeCompare(b.date) : rank[a.state] - rank[b.state] || a.date.localeCompare(b.date),
           ),
         };
       })
-      .filter((s) => s.matches.length > 0);
-  }, [byLeague, filter, query, favorites, focusLeague, enabledLeagues, teamPage, leaguePage]); // eslint-disable-line react-hooks/exhaustive-deps
+      .filter((s) => s.matches.length > 0)
+      .sort((a, b) => sortByTime ? (a.matches[0]?.date ?? "").localeCompare(b.matches[0]?.date ?? "") : 0);
+  }, [byLeague, filter, query, homeQuery, sortByTime, favorites, focusLeague, enabledLeagues, teamPage, leaguePage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mergedNews = useMemo<Article[]>(
     () => [
@@ -8858,6 +9148,17 @@ export function FootGoal() {
     ? (enabledLeagues.find((l) => l.code === focusLeague)?.name ?? "All leagues")
     : "All leagues";
 
+  const newsForYou = (() => {
+    const favNames = [...favTeams.map((f) => f.name), ...followedList("footgoal-followed-teams")];
+    const leagueNames = followedList("footgoal-followed-leagues").map((c) => leagueOf(c).name);
+    const hit = (a: Article) => {
+      const text = `${a.headline} ${a.description} ${a.category ?? ""}`.toLowerCase();
+      return favNames.some((t) => t && text.includes(t.toLowerCase())) || leagueNames.some((t) => t && text.includes(t.toLowerCase()));
+    };
+    return [...mergedNews].sort((a, b) => Number(hit(b)) - Number(hit(a)) || b.published.localeCompare(a.published));
+  })();
+  const trendingNews = [...mergedNews].filter((a) => a.image).sort((a, b) => b.published.localeCompare(a.published)).slice(0, newsShowAll ? 8 : 4);
+
   const FILTERS: { key: Filter; label: string }[] = [
     { key: "all", label: "All" },
     { key: "live", label: "Live" },
@@ -8869,8 +9170,8 @@ export function FootGoal() {
   ];
 
   return (
-    <div className={`min-h-dvh bg-zinc-100 font-sans text-zinc-900 ${prefs.theme === "dark" ? "fg-dark" : ""}`}>
-      {prefs.theme === "dark" ? (
+    <div className={`min-h-dvh bg-zinc-100 font-sans text-zinc-900 ${effectiveDark ? "fg-dark" : ""}`}>
+      {effectiveDark ? (
         <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
       ) : null}
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
@@ -8904,9 +9205,10 @@ export function FootGoal() {
             <div className="mx-auto max-h-[82dvh] max-w-7xl overflow-y-auto px-3 py-3 sm:px-4">
               <div className="ml-auto w-full max-w-sm rounded-2xl bg-white p-3 text-zinc-900 shadow-xl">
                 <input
+                  ref={searchInputRef}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="🔍 Search teams, players, leagues…"
+                  placeholder="🔍 Search teams, players, leagues… (Ctrl+K)"
                   aria-label="Search teams, players, leagues"
                   className="w-full rounded-full border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none"
                 />
@@ -9047,6 +9349,32 @@ export function FootGoal() {
                       ))}
                     </div>
                     <p className="text-[11px] text-zinc-400">{fmtDay(day)}{updated ? ` · updated ${updated} WAT` : ""}</p>
+                  </div>
+                </details>
+                <details className="group mt-2 rounded-xl bg-zinc-50 px-3 py-2.5">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-extrabold text-zinc-900 [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0 flex-1 truncate">🎨 Preferences <span className="font-semibold text-zinc-500">· {prefs.theme} · {prefs.currency} · {prefs.temperature} · {prefs.distance}</span></span>
+                    <span aria-hidden="true" className="shrink-0 text-zinc-400 transition-transform group-open:rotate-180">▼</span>
+                  </summary>
+                  <div className="space-y-2.5 pt-2.5">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {([["light", "☀️ Light"], ["dark", "🌙 Dark"], ["system", "📱 System"]] as const).map(([t, label]) => (
+                        <button key={t} type="button" onClick={() => updatePrefs({ theme: t })} className={`rounded-full py-1.5 text-xs font-extrabold ${prefs.theme === t ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-600"}`}>{label}</button>
+                      ))}
+                    </div>
+                    {([
+                      { label: "Currency", key: "currency", options: ["NGN ₦", "USD $", "GBP £", "EUR €"] },
+                      { label: "Temperature", key: "temperature", options: ["°C", "°F"] },
+              { label: "Distance", key: "distance", options: ["km", "miles"] },
+                      { label: "Distance", key: "distance", options: ["km", "miles"] },
+                    ] as const).map((row) => (
+                      <label key={row.key} className="flex items-center justify-between gap-3 text-sm">
+                        <span className="font-bold text-zinc-700">{row.label}</span>
+                        <select value={prefs[row.key]} onChange={(e) => updatePrefs({ [row.key]: e.target.value })} className="rounded-full bg-zinc-100 px-3 py-1.5 text-sm font-extrabold text-zinc-800 focus:outline-none">
+                          {row.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                      </label>
+                    ))}
                   </div>
                 </details>
                 {installPrompt && !appInstalled ? (
@@ -9292,6 +9620,7 @@ export function FootGoal() {
         ) : matchPage ? (
           <MatchView
             key={matchPage.id}
+            prefs={prefs}
             match={allMatches.find((m) => m.id === matchPage.id) ?? matchPage}
             liveMatches={byLeague[matchPage.league] ?? []}
             initialTab={matchTab}
@@ -9350,6 +9679,20 @@ export function FootGoal() {
               );
             })}
           </div>
+
+          <section className="mb-4 rounded-2xl bg-white px-3 py-3 shadow-sm">
+            <input value={homeQuery} onChange={(e) => setHomeQuery(e.target.value)} placeholder="🔍 Filter leagues or teams…" aria-label="Filter leagues or teams" className="w-full rounded-full border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none" />
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <button type="button" onClick={() => setFilter(filter === "live" ? "all" : "live")} className={`rounded-full px-3.5 py-1.5 text-[13px] font-extrabold ${filter === "live" ? "bg-red-600 text-white" : "bg-zinc-100 text-zinc-600"}`}>● Live{counts.live ? ` ${counts.live}` : ""}</button>
+              <button type="button" onClick={() => setFilter(filter === "ontv" ? "all" : "ontv")} className={`rounded-full px-3.5 py-1.5 text-[13px] font-extrabold ${filter === "ontv" ? "bg-emerald-600 text-white" : "bg-zinc-100 text-zinc-600"}`}>📺 On TV{counts.ontv ? ` ${counts.ontv}` : ""}</button>
+              <button type="button" onClick={() => setSortByTime((v) => !v)} aria-pressed={sortByTime} className={`rounded-full px-3.5 py-1.5 text-[13px] font-extrabold ${sortByTime ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-600"}`}>🕐 By time</button>
+              <span className="ml-auto flex gap-1.5">
+                <button type="button" onClick={() => { const codes = sections.map((x) => x.league.code); setCollapsedLeagues(codes); try { window.localStorage.setItem("footgoal-collapsed-leagues", JSON.stringify(codes)); } catch { /* ignore */ } }} className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-extrabold text-zinc-600">Hide all</button>
+                <button type="button" onClick={() => { setCollapsedLeagues([]); try { window.localStorage.setItem("footgoal-collapsed-leagues", "[]"); } catch { /* ignore */ } }} className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-extrabold text-zinc-600">Show all</button>
+              </span>
+            </div>
+            {homeQuery.trim() ? <p className="mt-2 text-xs font-semibold text-zinc-400">{sections.reduce((n, x) => n + x.matches.length, 0)} match(es) matching “{homeQuery.trim()}” <button type="button" onClick={() => setHomeQuery("")} className="font-extrabold text-emerald-700">Clear</button></p> : null}
+          </section>
 
           {(() => {
             const tvMatches = allMatches.filter((m) => nigerianTvChannels(m.broadcast).length > 0)
@@ -9420,8 +9763,9 @@ export function FootGoal() {
                         LIVE
                       </span>
                     ) : null}
+                    <button type="button" onClick={() => toggleCollapsed(l.code)} aria-label={collapsedLeagues.includes(l.code) ? `Show ${l.name} matches` : `Hide ${l.name} matches`} aria-expanded={!collapsedLeagues.includes(l.code)} className="shrink-0 rounded-full bg-zinc-100 px-2 py-1 text-xs font-black text-zinc-500">{collapsedLeagues.includes(l.code) ? "⌄" : "⌃"}</button>
                   </div>
-                  {matches.map((m) => (
+                  {collapsedLeagues.includes(l.code) ? <p className="px-4 py-2.5 text-xs font-semibold text-zinc-400">{matches.length} match{matches.length === 1 ? "" : "es"} hidden — tap ⌄ to show</p> : matches.map((m) => (
                     <MatchRow
                       key={m.id}
                       m={m}
@@ -9457,7 +9801,21 @@ export function FootGoal() {
                   </button>
                 ))}
               </div>
-              <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : newsTab === "rumours" ? mergedNews.filter((a) => /transfer|sign|deal|loan|rumou?r|bid|contract|join|move/i.test(`${a.headline} ${a.description}`)) : newsTab === "top" ? mergedNews.filter((a) => a.image).slice(0, 12) : mergedNews.filter((a) => { const teams = followedList("footgoal-followed-teams"); return teams.length === 0 || teams.some((t) => `${a.headline} ${a.description}`.toLowerCase().includes(t.split(" ")[0])); })} featured />
+              {trendingNews.length > 0 ? (
+                <div className="border-b border-zinc-100 px-4 py-3">
+                  <p className="text-xs font-extrabold tracking-wide text-zinc-400 uppercase">🔥 Trending</p>
+                  <div className="mt-2 space-y-2">
+                    {trendingNews.map((a, i) => (
+                      <a key={a.id} href={a.url || undefined} target={a.url ? "_blank" : undefined} rel="noreferrer" className="flex items-start gap-2.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0a3d2a] text-xs font-black text-amber-300">{i + 1}</span>
+                        <span className="min-w-0"><span className="line-clamp-2 block text-sm leading-snug font-bold text-zinc-800">{a.headline}</span><span className="text-xs text-zinc-400">{a.source ?? "ESPN"} · {timeAgo(a.published)}</span></span>
+                      </a>
+                    ))}
+                  </div>
+                  <button type="button" onClick={() => setNewsShowAll((v) => !v)} className="mt-2 text-xs font-extrabold text-emerald-700">{newsShowAll ? "Show less" : "See more trending"}</button>
+                </div>
+              ) : null}
+              <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : newsTab === "rumours" ? mergedNews.filter((a) => /transfer|sign|deal|loan|rumou?r|bid|contract|join|move/i.test(`${a.headline} ${a.description}`)) : newsTab === "top" ? mergedNews.filter((a) => a.image).slice(0, 12) : newsForYou} featured />
             </section>
             <AdSlot variant="sidebar" settings={settings} />
             <section id="pl-table" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -9613,9 +9971,9 @@ export function FootGoal() {
               </button>
             ) : null}
             <p className="mt-5 text-xs font-extrabold tracking-wide text-zinc-400 uppercase">Theme</p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {(["light", "dark"] as const).map((t) => (
-                <button key={t} type="button" onClick={() => updatePrefs({ theme: t })} className={`rounded-2xl py-3 font-extrabold capitalize ${prefs.theme === t ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-600"}`}>{t === "light" ? "☀️ Light" : "🌙 Dark"}</button>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {(["light", "dark", "system"] as const).map((t) => (
+                <button key={t} type="button" onClick={() => updatePrefs({ theme: t })} className={`rounded-2xl py-3 font-extrabold capitalize ${prefs.theme === t ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-600"}`}>{t === "light" ? "☀️ Light" : t === "dark" ? "🌙 Dark" : "📱 System"}</button>
               ))}
             </div>
             {([
