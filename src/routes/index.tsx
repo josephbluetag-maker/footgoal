@@ -10611,7 +10611,7 @@ export function FootGoal() {
               <button type="button" className="font-extrabold text-emerald-700 hover:text-emerald-800" onClick={() => void installApp()}>📲 Install App</button>
             ) : null}
           </nav>
-          <p className="mx-auto mt-5 w-fit max-w-full rounded-full bg-emerald-50 px-5 py-2.5 text-sm font-extrabold leading-snug text-[#042f24] ring-2 ring-[#042f24] sm:text-base">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
+          <p className="mx-auto mt-5 w-fit max-w-full rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-extrabold leading-snug text-[#042f24] ring-2 ring-[#042f24] sm:text-sm">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
         </div>
       </footer>
 
