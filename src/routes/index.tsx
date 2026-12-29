@@ -8271,6 +8271,7 @@ export function FootGoal() {
   const [leagueQuery, setLeagueQuery] = useState("");
   const [topLeaguesOpen, setTopLeaguesOpen] = useState(true);
   const [mobileLeaguesOpen, setMobileLeaguesOpen] = useState(true);
+  const [newsOpen, setNewsOpen] = useState(true);
   const [searchResults, setSearchResults] = useState<{ id: string; name: string; type: string; league?: string }[]>([]);
   const [searchPics, setSearchPics] = useState<Record<string, string>>({});
   useEffect(() => { const names = searchResults.filter((r) => r.type === "athlete").map((r) => r.name); if (names.length) void fetchWikiPics(names).then((f) => setSearchPics((prev) => ({ ...prev, ...f }))).catch(() => {}); }, [searchResults]);
@@ -10227,15 +10228,20 @@ export function FootGoal() {
         <aside className={`min-w-0 ${mobileView !== "news" ? "max-lg:hidden" : ""}`}>
           <div className="space-y-4 lg:sticky lg:top-24">
             <section id="news" className="fg-card-in scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
-              <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
-                📰 News
-              </p>
+              <button type="button" aria-expanded={newsOpen} aria-controls="news-categories" onClick={() => setNewsOpen((v) => !v)} className="flex w-full items-center justify-between border-b border-zinc-100 bg-emerald-50 px-4 py-3 text-left text-sm font-extrabold text-emerald-900 hover:bg-emerald-100">
+                <span>📰 News</span>
+                <span aria-hidden="true" className="fg-chevron text-lg leading-none" style={{ transform: newsOpen ? "rotate(180deg)" : "none" }}>⌄</span>
+              </button>
+              <div id="news-categories" className="fg-dropdown" style={{ gridTemplateRows: newsOpen ? "1fr" : "0fr", opacity: newsOpen ? 1 : 0 }} aria-hidden={!newsOpen}>
+              <div>
               <div className="flex flex-wrap gap-2 border-b border-zinc-100 px-4 py-2.5">
                 {(["foryou", "latest", "top", "rumours"] as const).map((t) => (
                   <button key={t} type="button" onClick={() => setNewsTab(t)} className={`rounded-full px-4 py-1.5 text-sm font-extrabold ${newsTab === t ? "bg-[#0a3d2a] text-white" : "bg-zinc-100 text-zinc-600"}`}>
                     {t === "foryou" ? "For you" : t === "latest" ? "Latest" : t === "top" ? "Top stories" : "Transfer rumours"}
                   </button>
                 ))}
+              </div>
+              </div>
               </div>
               {trendingNews.length > 0 ? (
                 <div className="border-b border-zinc-100 px-4 py-3">
