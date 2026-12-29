@@ -8269,6 +8269,8 @@ export function FootGoal() {
   const routeLastRef = useRef("");
   const routeCanBackRef = useRef(false);
   const [leagueQuery, setLeagueQuery] = useState("");
+  const [topLeaguesOpen, setTopLeaguesOpen] = useState(true);
+  const [mobileLeaguesOpen, setMobileLeaguesOpen] = useState(true);
   const [searchResults, setSearchResults] = useState<{ id: string; name: string; type: string; league?: string }[]>([]);
   const [searchPics, setSearchPics] = useState<Record<string, string>>({});
   useEffect(() => { const names = searchResults.filter((r) => r.type === "athlete").map((r) => r.name); if (names.length) void fetchWikiPics(names).then((f) => setSearchPics((prev) => ({ ...prev, ...f }))).catch(() => {}); }, [searchResults]);
@@ -9612,13 +9614,16 @@ export function FootGoal() {
         .fg-icon{transition:transform .22s ease,box-shadow .22s ease,filter .22s ease}
         .fg-icon:hover,.fg-icon:focus-visible{transform:translateY(-3px) scale(1.07);box-shadow:0 8px 18px rgba(10,61,42,.28);filter:brightness(1.05)}
         .fg-news-item{transition:background-color .25s ease,transform .25s ease}
+        .fg-dropdown{display:grid;transition:grid-template-rows .35s ease,opacity .3s ease}
+        .fg-dropdown>div{overflow:hidden;min-height:0}
+        .fg-chevron{transition:transform .3s ease}
         @media(hover:hover){.fg-news-item:hover{background-color:#f0fdf4;transform:translateX(2px)}}
         .fg-ticker-wrap{overflow:hidden}
         .fg-ticker{display:inline-flex;gap:3rem;white-space:nowrap;animation:fg-ticker 22s linear infinite;will-change:transform}
         .fg-ticker-wrap:hover .fg-ticker{animation-play-state:paused}
         @media (prefers-reduced-motion: reduce){
           .fg-card-in,.fg-kinetic>span,.fg-shine,.fg-live-badge,.fg-flash,.fg-ticker{animation:none!important}
-          .fg-match-row,.fg-icon,.fg-news-item{transition:none!important}
+          .fg-match-row,.fg-icon,.fg-news-item,.fg-dropdown,.fg-chevron{transition:none!important}
           .fg-match-row:hover,.fg-icon:hover,.fg-news-item:hover{transform:none!important}
         }
       `}</style>
@@ -9983,9 +9988,12 @@ export function FootGoal() {
         {/* Left sidebar — popular leagues */}
         <aside id="leagues" className="hidden scroll-mt-24 lg:block">
           <div className="sticky top-24 overflow-hidden rounded-2xl bg-white shadow-sm">
-            <p className="border-b border-zinc-100 px-4 py-3 text-xs font-extrabold tracking-wide text-zinc-400 uppercase">
-              Top leagues
-            </p>
+            <button type="button" aria-expanded={topLeaguesOpen} aria-controls="top-leagues-list" onClick={() => setTopLeaguesOpen((v) => !v)} className="flex w-full items-center justify-between border-b border-zinc-100 bg-emerald-50 px-4 py-3 text-left text-xs font-extrabold tracking-wide text-emerald-800 uppercase hover:bg-emerald-100">
+              <span>Top leagues</span>
+              <span aria-hidden="true" className="fg-chevron text-base leading-none" style={{ transform: topLeaguesOpen ? "rotate(180deg)" : "none" }}>⌄</span>
+            </button>
+            <div id="top-leagues-list" className="fg-dropdown" style={{ gridTemplateRows: topLeaguesOpen ? "1fr" : "0fr", opacity: topLeaguesOpen ? 1 : 0 }} aria-hidden={!topLeaguesOpen}>
+            <div>
             <button
               type="button"
               onClick={() => pickLeague(null)}
@@ -9993,7 +10001,7 @@ export function FootGoal() {
                 leaguePage === null ? "bg-emerald-50 text-emerald-800" : "text-zinc-700"
               }`}
             >
-              🌍 All leagues
+              🌍 All leagues{leaguePage === null ? <span className="ml-auto font-extrabold text-emerald-700">✓</span> : null}
             </button>
             {enabledLeagues.map((l) => (
               <button
@@ -10013,6 +10021,8 @@ export function FootGoal() {
                 </span>
                 {(byLeague[l.code] ?? []).some((m) => m.state === "in") ? (
                   <span className="ml-auto h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-600" />
+                ) : leaguePage?.code === l.code ? (
+                  <span className="ml-auto font-extrabold text-emerald-700">✓</span>
                 ) : null}
               </button>
             ))}
@@ -10026,15 +10036,19 @@ export function FootGoal() {
                 })}
               </div>
             </div>
+            </div>
+            </div>
           </div>
         </aside>
 
         {/* Mobile leagues view */}
         {mobileView === "leagues" ? (
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm lg:hidden">
-            <p className="border-b border-zinc-100 px-4 py-3 text-base font-extrabold text-zinc-800">🏆 Leagues</p>
+            <button type="button" aria-expanded={mobileLeaguesOpen} aria-controls="mobile-leagues-list" onClick={() => setMobileLeaguesOpen((v) => !v)} className="flex w-full items-center justify-between border-b border-zinc-100 bg-emerald-50 px-4 py-3 text-left text-base font-extrabold text-emerald-800 uppercase hover:bg-emerald-100"><span>🏆 Top leagues</span><span aria-hidden="true" className="fg-chevron text-xl leading-none" style={{ transform: mobileLeaguesOpen ? "rotate(180deg)" : "none" }}>⌄</span></button>
+            <div id="mobile-leagues-list" className="fg-dropdown" style={{ gridTemplateRows: mobileLeaguesOpen ? "1fr" : "0fr", opacity: mobileLeaguesOpen ? 1 : 0 }} aria-hidden={!mobileLeaguesOpen}>
+            <div>
             <div className="border-b border-zinc-100 px-4 py-3"><input value={leagueQuery} onChange={(e) => setLeagueQuery(e.target.value)} placeholder="🔍 Search leagues…" className="w-full rounded-full bg-zinc-100 px-4 py-2.5 text-sm focus:outline-none" /></div>
-            <button type="button" onClick={() => { pickLeague(null); setMobileView("matches"); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-3.5 text-left font-semibold text-zinc-700">🌍 All top leagues</button>
+            <button type="button" onClick={() => { pickLeague(null); setMobileView("matches"); }} className="flex w-full items-center gap-3 border-b border-zinc-50 px-4 py-3.5 text-left font-semibold text-zinc-700">🌍 All leagues{leaguePage === null ? <span className="ml-auto font-extrabold text-emerald-700">✓</span> : null}</button>
             {[...new Set(LEAGUES.map((l) => l.country))].sort().map((country) => {
               const list = LEAGUES.filter((l) => l.country === country && `${l.name} ${l.country}`.toLowerCase().includes(leagueQuery.trim().toLowerCase()));
               if (!list.length) return null;
@@ -10051,6 +10065,8 @@ export function FootGoal() {
                 </div>
               );
             })}
+            </div>
+            </div>
           </section>
         ) : null}
         {/* Main column */}
