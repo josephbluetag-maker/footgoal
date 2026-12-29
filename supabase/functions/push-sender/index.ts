@@ -7,6 +7,8 @@
 // SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are provided automatically.
 // Deploy: supabase functions deploy push-sender --no-verify-jwt
 // Cron: every minute via pg_cron + pg_net (SQL in Admin > Push).
+// Each run loops checks every ~12s for ~50s, so closed-phone alerts
+// are not delayed up to a full minute by the cron cadence alone.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -121,15 +123,7 @@ async function claimEvent(key: string, data: unknown): Promise<boolean> {
 
 type Ev = { key: string; type: string; title: string; body: string; url: string; league: string; teams: string[]; news?: boolean };
 
-Deno.serve(async (req) => {
-  const secret = req.headers.get("x-push-secret") ?? "";
-  const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!CRON_SECRET || (secret !== CRON_SECRET && bearer !== SERVICE_KEY)) {
-    return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
-  }
-  if (!VAPID_PUBLIC || !VAPID_PRIVATE) {
-    return new Response(JSON.stringify({ error: "VAPID secrets not set" }), { status: 500 });
-  }
+async function runOnce() {
   const subs: Sub[] = await sbGet("push_subscriptions?select=endpoint,data&limit=5000");
   const active = subs.filter((s) => s.data?.prefs?.enabled !== false && s.data?.keys?.p256dh);
   const existing: unknown[] = await sbGet("push_events?select=id&limit=1");
@@ -140,7 +134,7 @@ Deno.serve(async (req) => {
 
   await Promise.all(LEAGUES.map(async ([code, leagueName]) => {
     try {
-      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard`, { cache: "no-store" });
+      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
       if (!res.ok) return;
       const data = await res.json();
       for (const e of data.events ?? []) {
@@ -194,7 +188,7 @@ Deno.serve(async (req) => {
   ).slice(0, 24);
   await Promise.all(watched.map(async (m) => {
     try {
-      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${m.id}`, { cache: "no-store" });
+      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${m.id}`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
       if (!res.ok) return;
       const data = await res.json();
       const base = { league: m.league, teams: [m.home, m.away], url: `/#/match/${m.league}/${m.id}/facts` };
@@ -222,7 +216,7 @@ Deno.serve(async (req) => {
 
   // Breaking news (recent, clearly major headlines only).
   try {
-    const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/news?limit=20", { cache: "no-store" });
+    const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/news?limit=20", { cache: "no-store", signal: AbortSignal.timeout(5000) });
     if (res.ok) {
       const data = await res.json();
       for (const a of data.articles ?? []) {
@@ -260,6 +254,30 @@ Deno.serve(async (req) => {
       } catch { /* one bad subscription never blocks the rest */ }
     }));
   }
-  return new Response(JSON.stringify({ ok: true, seeding, subscribers: active.length, events: events.length, claimed, sent }),
+  return { ok: true, seeding, subscribers: active.length, events: events.length, claimed, sent };
+}
+
+Deno.serve(async (req) => {
+  const secret = req.headers.get("x-push-secret") ?? "";
+  const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!CRON_SECRET || (secret !== CRON_SECRET && bearer !== SERVICE_KEY)) {
+    return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+  }
+  if (!VAPID_PUBLIC || !VAPID_PRIVATE) {
+    return new Response(JSON.stringify({ error: "VAPID secrets not set" }), { status: 500 });
+  }
+  // Loop inside the minute: check at ~0/12/24/36/48s. Event claiming
+  // dedupes across checks, so no duplicate alerts. Stop before the
+  // next cron minute to avoid overlapping runs.
+  const deadline = Date.now() + 50_000;
+  let checks = 0, sent = 0, claimed = 0, last: Awaited<ReturnType<typeof runOnce>> | null = null;
+  for (;;) {
+    last = await runOnce();
+    checks++; sent += last.sent; claimed += last.claimed;
+    const wait = 12_000;
+    if (Date.now() + wait > deadline) break;
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  return new Response(JSON.stringify({ ...last, checks, claimed, sent }),
     { headers: { "Content-Type": "application/json" } });
 });

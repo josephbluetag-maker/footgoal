@@ -8848,7 +8848,7 @@ export function FootGoal() {
     new Map(),
   );
   const prevDayRef = useRef<string>("");
-  const loadInFlightRef = useRef(false);
+  const loadInFlightRef = useRef<Set<string>>(new Set());
   const byLeagueRef = useRef<Partial<Record<LeagueCode, Match[]>>>({});
   byLeagueRef.current = byLeague;
   const loadFailuresRef = useRef(0);
@@ -9331,20 +9331,24 @@ export function FootGoal() {
     });
   }, []);
 
-  const load = useCallback(async (onlyCodes?: string[]) => {
-    if (loadInFlightRef.current) return; // never stack score fetches
+  const load = useCallback(async (onlyCodes?: string[], sweep = false) => {
     if (Date.now() < loadBackoffUntilRef.current) return; // error/429 backoff
-    const leagues = onlyCodes ? enabledLeagues.filter((l) => onlyCodes.includes(l.code)) : enabledLeagues;
+    // Per-league in-flight guard: a slow 30s sweep of other leagues can
+    // never block hot live leagues, and no league is fetched twice at once.
+    const leagues = (onlyCodes ? enabledLeagues.filter((l) => onlyCodes.includes(l.code)) : enabledLeagues)
+      .filter((l) => !loadInFlightRef.current.has(l.code));
     if (leagues.length === 0) return;
-    if (!onlyCodes) lastFullLoadRef.current = Date.now();
-    loadInFlightRef.current = true;
+    if (!onlyCodes || sweep) lastFullLoadRef.current = Date.now();
+    for (const l of leagues) loadInFlightRef.current.add(l.code);
     try {
     const results = await Promise.allSettled(
       leagues.map(async (l) => {
+        const ctrl = new AbortController();
+        const killer = setTimeout(() => ctrl.abort(), 4500);
         const res = await fetch(
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${l.code}/scoreboard?dates=${ymd(day)}`,
-          { cache: "no-store" },
-        );
+          { cache: "no-store", signal: ctrl.signal },
+        ).finally(() => clearTimeout(killer));
         if (!res.ok) throw new Error(String(res.status));
         const data = await res.json();
         const matches = parseMatches(data, l.code, Date.now());
@@ -9367,10 +9371,11 @@ export function FootGoal() {
     if (ok === 0) {
       loadFailuresRef.current += 1;
       loadBackoffUntilRef.current = Date.now() + (rateLimited ? 15_000 : Math.min(30_000, 1000 * 2 ** Math.min(loadFailuresRef.current, 5)));
-      if (!onlyCodes) setError("Could not load scores. Check your connection and try again.");
+      if (!onlyCodes || sweep) setError("Could not load scores. Check your connection and try again.");
     } else {
       if (rateLimited) {
-        loadBackoffUntilRef.current = Date.now() + 15_000;
+        // Partial success: short pause only, hot leagues resume quickly.
+        loadBackoffUntilRef.current = Date.now() + 5_000;
       } else if (ok === leagues.length) {
         loadFailuresRef.current = 0;
       }
@@ -9464,7 +9469,7 @@ export function FootGoal() {
     }
     setLoading(false);
     } finally {
-      loadInFlightRef.current = false;
+      for (const l of leagues) loadInFlightRef.current.delete(l.code);
     }
   }, [day, pushAlert, enabledLeagues]);
 
@@ -9478,7 +9483,7 @@ export function FootGoal() {
        15 minutes, so kickoff is caught sharp), and sweep all top leagues
        every 30s so a new live match elsewhere is picked up. load() has
        an in-flight guard, no-store fetches and exponential backoff. */
-    const tick = () => {
+    const tick = (force = false) => {
       const now = Date.now();
       const hotCodes = enabledLeagues
         .filter((l) => (byLeagueRef.current[l.code] ?? []).some((m) => {
@@ -9488,11 +9493,28 @@ export function FootGoal() {
           return ko >= now - 5 * 60_000 && ko <= now + 15 * 60_000;
         }))
         .map((l) => l.code);
-      if (now - lastFullLoadRef.current >= 30_000) void load();
-      else if (hotCodes.length > 0) void load(hotCodes);
+      if (force || now - lastFullLoadRef.current >= 30_000) {
+        // Split sweep: hot leagues fetch in parallel, never queued
+        // behind the other leagues' 30s sweep.
+        const rest = enabledLeagues.map((l) => l.code).filter((c) => !hotCodes.includes(c));
+        if (hotCodes.length > 0) void load(hotCodes);
+        if (rest.length > 0) void load(rest, true);
+        else lastFullLoadRef.current = now;
+      } else if (hotCodes.length > 0) void load(hotCodes);
     };
-    const t = setInterval(tick, Math.max(1, settings.liveRefreshSeconds ?? 1) * 1000);
-    return () => clearInterval(t);
+    // Minimum 2s hot poll: still sharp after ESPN publishes, far less
+    // 429/backoff risk than hammering every second from every phone.
+    const t = setInterval(() => tick(), Math.max(2, settings.liveRefreshSeconds ?? 1) * 1000);
+    const onWake = () => { if (document.visibilityState === "visible") tick(true); };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
+    };
   }, [load, enabledLeagues, settings.liveRefreshSeconds]);
 
   const loadStandings = useCallback(
