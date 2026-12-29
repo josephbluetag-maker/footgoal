@@ -10611,7 +10611,7 @@ export function FootGoal() {
               <button type="button" className="font-extrabold text-emerald-700 hover:text-emerald-800" onClick={() => void installApp()}>📲 Install App</button>
             ) : null}
           </nav>
-          <p className="fg-powered mx-auto mt-5 w-fit max-w-full rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-extrabold leading-snug text-[#042f24] ring-2 ring-[#042f24] sm:text-xs">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
+          <a href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat." target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp Business" className="fg-powered fg-icon mx-auto mt-5 block w-fit max-w-full rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-extrabold leading-snug text-[#042f24] ring-2 ring-[#042f24] transition hover:-translate-y-0.5 sm:text-xs">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</a>
         </div>
       </footer>
 
