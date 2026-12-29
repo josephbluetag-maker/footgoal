@@ -10265,58 +10265,43 @@ export function FootGoal() {
             <AdSlot variant="footer" settings={settings} />
           </div>
         ) : null}
-        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 text-sm text-zinc-500 md:grid-cols-[minmax(0,1fr)_220px]">
-          <div>
-            <p className="text-2xl font-extrabold text-zinc-800">
-              <span className="text-emerald-600">FOOT</span>GOAL ⚽ <span className="text-xs font-normal text-zinc-500">Powered by JOETECH SOLUTIONS</span>
-            </p>
-            <p className="mt-3 max-w-md text-base text-zinc-600">
-              FOOTGOAL is the essential football site — live scores, fixtures, results, tables,
-              player stats, transfers and news, all in Nigeria time.
-            </p>
-            <p className="mt-3">
-              Live clock ticks every second; live scores refresh every {Math.max(1, settings.liveRefreshSeconds ?? 1)} second{(settings.liveRefreshSeconds ?? 1) === 1 ? "" : "s"} — goal alerts enter sharp sharp ⚽
-            </p>
-            <p className="mt-3 font-semibold text-zinc-600">
-              Contact:{" "}
-              <a href="tel:+2348105787940" className="font-extrabold text-emerald-700 hover:underline">
-                📞 +234 810 578 7940
-              </a>{" "}
-              ·{" "}
-              <a
-                href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat."
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-extrabold text-emerald-700 hover:underline"
-              >
-                💬 WhatsApp Business
-              </a>{" "}
-              ·{" "}
-              <a href="mailto:josephbluetag@gmail.com" className="font-extrabold text-emerald-700 hover:underline">
-                josephbluetag@gmail.com
-              </a>
-            </p>
+        <div className="mx-auto max-w-5xl px-4 py-8 text-center text-sm text-zinc-500">
+          <p className="text-2xl font-extrabold text-zinc-800">
+            <span className="text-emerald-600">FOOT</span>GOAL ⚽
+          </p>
+          <p className="mx-auto mt-2 max-w-md text-zinc-600">
+            Live scores, fixtures, results, tables, player stats, transfers and news — all in Nigeria time.
+          </p>
+          <div className="mt-4 flex items-center justify-center gap-3" aria-label="Contact FOOTGOAL">
+            <a href="tel:+2348105787940" aria-label="Call FOOTGOAL" title="Call" className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800">
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden="true"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg>
+            </a>
+            <a href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat." target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp Business" title="WhatsApp Business" className="flex h-11 w-11 items-center justify-center rounded-full bg-[#25D366] text-white shadow-sm transition hover:brightness-95">
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm5.2 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.4-.7-2.9-1.2-4.7-4.1-4.9-4.3-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.9 2.1c.1.2.1.4 0 .6l-.4.6-.4.5c-.1.1-.3.3-.1.6.2.3.8 1.4 1.8 2.2 1.2 1.1 2.3 1.5 2.6 1.6.3.1.5.1.7-.1l1-1.2c.2-.3.4-.2.7-.1l2.1 1c.3.2.5.3.6.4 0 .1 0 .7-.2 1.2Z"/></svg>
+            </a>
+            <a href="mailto:josephbluetag@gmail.com" aria-label="Email FOOTGOAL" title="Email" className="flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-zinc-200 transition hover:bg-zinc-50">
+              <svg viewBox="0 0 24 24" className="h-6 w-6" aria-hidden="true"><path fill="#EA4335" d="M3 5h3v14H3z"/><path fill="#FBBC04" d="M21 5h-3v14h3z"/><path fill="#34A853" d="M18 19h-3v-6.5l3-2.3z"/><path fill="#4285F4" d="M6 19h3v-6.5L6 10.2z"/><path fill="#C5221F" d="m12 13.2-6-4.5V5l6 4.5L18 5v3.7z"/></svg>
+            </a>
           </div>
-          <nav className="grid content-start gap-2 font-semibold text-zinc-700">
-            <button type="button" className="text-left hover:text-emerald-700" onClick={goHome}>Matches</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }}>News</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Transfer Center</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Rumors</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("tv")}>TV schedules</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("about")}>About</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("contact")}>Contact</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("privacy")}>Privacy Policy</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => openPage("terms")}>Terms</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("faq")}>FAQ</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
-            <button type="button" className="text-left hover:text-emerald-700" onClick={() => setInfo("newsletter")}>Newsletter</button>
+          <nav aria-label="Footer" className="mx-auto mt-5 flex max-w-3xl flex-wrap items-center justify-center gap-x-4 gap-y-2 font-semibold text-zinc-700">
+            <button type="button" className="hover:text-emerald-700" onClick={goHome}>Matches</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }}>News</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Transfer Center</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Rumors</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("tv")}>TV schedules</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => openPage("about")}>About</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => openPage("contact")}>Contact</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => openPage("privacy")}>Privacy Policy</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => openPage("terms")}>Terms</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("faq")}>FAQ</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("newsletter")}>Newsletter</button>
             {installPrompt && !appInstalled ? (
-              <button type="button" className="text-left font-extrabold text-emerald-700 hover:text-emerald-800" onClick={() => void installApp()}>📲 Install FOOTGOAL App</button>
-            ) : !appInstalled ? (
-              <span className="text-xs font-normal text-zinc-500">📲 Install FOOTGOAL: Chrome menu ⋮ → Install app / Add to Home screen</span>
+              <button type="button" className="font-extrabold text-emerald-700 hover:text-emerald-800" onClick={() => void installApp()}>📲 Install App</button>
             ) : null}
           </nav>
+          <p className="mt-5 text-xs text-zinc-400">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
         </div>
       </footer>
 
