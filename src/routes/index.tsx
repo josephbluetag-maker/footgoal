@@ -9859,7 +9859,7 @@ export function FootGoal() {
         </div>
       ) : null}
       {effectiveDark ? (
-        <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
+        <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark .fg-powered{background:#ffffff!important;color:#042f24!important;box-shadow:0 0 0 2px #34d399!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
       ) : null}
       <style>{`
         @keyframes fg-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
@@ -10611,7 +10611,7 @@ export function FootGoal() {
               <button type="button" className="font-extrabold text-emerald-700 hover:text-emerald-800" onClick={() => void installApp()}>📲 Install App</button>
             ) : null}
           </nav>
-          <p className="mx-auto mt-5 w-fit max-w-full rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-extrabold leading-snug text-[#042f24] ring-2 ring-[#042f24] sm:text-xs">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
+          <p className="fg-powered mx-auto mt-5 w-fit max-w-full rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-extrabold leading-snug text-[#042f24] ring-2 ring-[#042f24] sm:text-xs">FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS</p>
         </div>
       </footer>
 
