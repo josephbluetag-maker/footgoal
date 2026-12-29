@@ -10228,11 +10228,11 @@ export function FootGoal() {
         <aside className={`min-w-0 ${mobileView !== "news" ? "max-lg:hidden" : ""}`}>
           <div className="space-y-4 lg:sticky lg:top-24">
             <section id="news" className="fg-card-in scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
-              <button type="button" aria-expanded={newsOpen} aria-controls="news-categories" onClick={() => setNewsOpen((v) => !v)} className="flex w-full items-center justify-between border-b border-zinc-100 bg-emerald-50 px-4 py-3 text-left text-sm font-extrabold text-emerald-900 hover:bg-emerald-100">
+              <button type="button" aria-expanded={newsOpen} aria-controls="news-body" onClick={() => setNewsOpen((v) => !v)} className="flex w-full items-center justify-between border-b border-zinc-100 bg-emerald-50 px-4 py-3 text-left text-sm font-extrabold text-emerald-900 hover:bg-emerald-100">
                 <span>📰 News</span>
                 <span aria-hidden="true" className="fg-chevron text-lg leading-none" style={{ transform: newsOpen ? "rotate(180deg)" : "none" }}>⌄</span>
               </button>
-              <div id="news-categories" className="fg-dropdown" style={{ gridTemplateRows: newsOpen ? "1fr" : "0fr", opacity: newsOpen ? 1 : 0 }} aria-hidden={!newsOpen}>
+              <div id="news-body" className="fg-dropdown" style={{ gridTemplateRows: newsOpen ? "1fr" : "0fr", opacity: newsOpen ? 1 : 0 }} aria-hidden={!newsOpen}>
               <div>
               <div className="flex flex-wrap gap-2 border-b border-zinc-100 px-4 py-2.5">
                 {(["foryou", "latest", "top", "rumours"] as const).map((t) => (
@@ -10240,8 +10240,6 @@ export function FootGoal() {
                     {t === "foryou" ? "For you" : t === "latest" ? "Latest" : t === "top" ? "Top stories" : "Transfer rumours"}
                   </button>
                 ))}
-              </div>
-              </div>
               </div>
               {trendingNews.length > 0 ? (
                 <div className="border-b border-zinc-100 px-4 py-3">
@@ -10258,6 +10256,8 @@ export function FootGoal() {
                 </div>
               ) : null}
               <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : newsTab === "rumours" ? mergedNews.filter((a) => /transfer|sign|deal|loan|rumou?r|bid|contract|join|move/i.test(`${a.headline} ${a.description}`)) : newsTab === "top" ? mergedNews.filter((a) => a.image).slice(0, 12) : newsForYou} featured />
+              </div>
+              </div>
             </section>
             <AdSlot variant="sidebar" settings={settings} />
             <section id="pl-table" className="fg-card-in scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm" style={{ animationDelay: "90ms" }}>
