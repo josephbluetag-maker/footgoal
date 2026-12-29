@@ -1356,8 +1356,8 @@ function MatchRow({
   const done = m.state === "post";
   return (
     <div
-      className={`border-b border-zinc-100 transition-colors duration-1000 last:border-b-0 ${
-        flash ? "bg-emerald-200" : live ? "bg-red-50/60" : ""
+      className={`fg-match-row border-b border-zinc-100 last:border-b-0 ${
+        flash ? "fg-flash bg-emerald-200" : live ? "bg-red-50/60" : ""
       }`}
     >
       <div className="flex items-center gap-1 px-2 py-2.5 sm:gap-2 sm:px-3">
@@ -2185,7 +2185,7 @@ function NewsList({
       href={a.url || undefined}
       target={a.url ? "_blank" : undefined}
       rel="noreferrer"
-      className="block overflow-hidden rounded-2xl bg-white shadow-sm transition hover:shadow-md"
+      className="fg-card-in block overflow-hidden rounded-2xl bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
     >
       <NewsImage article={a} className="aspect-[16/9] w-full" variant="card" />
       <span className="block px-4 py-3">
@@ -2237,7 +2237,7 @@ function NewsList({
             href={a.url || undefined}
             target={a.url ? "_blank" : undefined}
             rel="noreferrer"
-            className="flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
+            className="fg-news-item flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
           >
             <NewsImage
               article={a}
@@ -9593,17 +9593,44 @@ export function FootGoal() {
       {effectiveDark ? (
         <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
       ) : null}
+      <style>{`
+        @keyframes fg-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+        @keyframes fg-kinetic{from{opacity:0;transform:translateY(.55em) rotate(2deg)}to{opacity:1;transform:none}}
+        @keyframes fg-live-ring{0%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}70%{box-shadow:0 0 0 7px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+        @keyframes fg-flash{0%{background-color:#a7f3d0}100%{background-color:transparent}}
+        @keyframes fg-ticker{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+        @keyframes fg-shine{from{background-position:200% center}to{background-position:-200% center}}
+        .fg-card-in{animation:fg-rise .55s cubic-bezier(.22,.8,.32,1) both}
+        .fg-kinetic{display:inline-block;overflow:hidden;vertical-align:bottom}
+        .fg-kinetic>span{display:inline-block;animation:fg-kinetic .6s cubic-bezier(.22,.8,.32,1) both}
+        .fg-kinetic>span:nth-child(2){animation-delay:.09s}
+        .fg-shine{background:linear-gradient(100deg,#6ee7b7 20%,#fde68a 40%,#6ee7b7 60%);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:fg-shine 3.2s linear infinite}
+        .fg-live-badge{animation:fg-live-ring 1.8s ease-out infinite}
+        .fg-match-row{transition:background-color .25s ease,transform .25s ease}
+        @media(hover:hover){.fg-match-row:hover{background-color:#ecfdf5;transform:translateX(2px)}}
+        .fg-flash{animation:fg-flash 1.4s ease-out both}
+        .fg-icon{transition:transform .22s ease,box-shadow .22s ease,filter .22s ease}
+        .fg-icon:hover,.fg-icon:focus-visible{transform:translateY(-3px) scale(1.07);box-shadow:0 8px 18px rgba(10,61,42,.28);filter:brightness(1.05)}
+        .fg-news-item{transition:background-color .25s ease,transform .25s ease}
+        @media(hover:hover){.fg-news-item:hover{background-color:#f0fdf4;transform:translateX(2px)}}
+        .fg-ticker-wrap{overflow:hidden}
+        .fg-ticker{display:inline-flex;gap:3rem;white-space:nowrap;animation:fg-ticker 22s linear infinite;will-change:transform}
+        .fg-ticker-wrap:hover .fg-ticker{animation-play-state:paused}
+        @media (prefers-reduced-motion: reduce){
+          .fg-card-in,.fg-kinetic>span,.fg-shine,.fg-live-badge,.fg-flash,.fg-ticker{animation:none!important}
+          .fg-match-row,.fg-icon,.fg-news-item{transition:none!important}
+          .fg-match-row:hover,.fg-icon:hover,.fg-news-item:hover{transform:none!important}
+        }
+      `}</style>
       <header className="sticky top-0 z-20 bg-[#0a3d2a] text-white shadow-md">
         <div className="mx-auto flex max-w-7xl flex-nowrap items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
           <button type="button" onClick={goHome} className="flex shrink-0 items-center gap-1.5 text-xl font-extrabold tracking-tight sm:gap-2 sm:text-2xl">
             <img src="/logo.svg?v=2" alt="FOOTGOAL logo" className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-amber-300/70 sm:h-10 sm:w-10" />
-            <span>
-              <span className="text-emerald-300">FOOT</span>GOAL
-            </span>
+            <span className="fg-kinetic" aria-label="FOOTGOAL"><span className="fg-shine">FOOT</span><span>GOAL</span></span>
           </button>
           <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
             {liveCount > 0 ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2 py-1 text-[10px] font-bold sm:gap-1.5 sm:px-3 sm:text-xs">
+              <span className="fg-live-badge inline-flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2 py-1 text-[10px] font-bold sm:gap-1.5 sm:px-3 sm:text-xs">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
                 {liveCount} LIVE
               </span>
@@ -9891,11 +9918,8 @@ export function FootGoal() {
       ) : null}
 
       {announcement.on && announcement.text.trim() ? (
-        <div
-          className="px-4 py-2.5 text-center text-sm font-extrabold text-white"
-          style={{ backgroundColor: announcement.color }}
-        >
-          {announcement.text}
+        <div className="fg-ticker-wrap px-4 py-2.5 text-sm font-extrabold text-white" style={{ backgroundColor: announcement.color }}>
+          <div className="fg-ticker"><span>{announcement.text}</span><span aria-hidden="true">{announcement.text}</span></div>
         </div>
       ) : null}
 
@@ -10145,7 +10169,8 @@ export function FootGoal() {
                 <Fragment key={l.code}>
                 <section
                   id={`league-${l.code}`}
-                  className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm"
+                  className="fg-card-in scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm"
+                  style={{ animationDelay: `${Math.min(sectionIdx, 6) * 70}ms` }}
                 >
                   <div className="flex items-center gap-2.5 border-b border-zinc-100 bg-zinc-50 px-4 py-2.5">
                     <span className="text-base">{l.flag}</span>
@@ -10185,7 +10210,7 @@ export function FootGoal() {
         {/* Right sidebar — News, PL table + scorers */}
         <aside className={`min-w-0 ${mobileView !== "news" ? "max-lg:hidden" : ""}`}>
           <div className="space-y-4 lg:sticky lg:top-24">
-            <section id="news" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
+            <section id="news" className="fg-card-in scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                 📰 News
               </p>
@@ -10213,7 +10238,7 @@ export function FootGoal() {
               <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : newsTab === "rumours" ? mergedNews.filter((a) => /transfer|sign|deal|loan|rumou?r|bid|contract|join|move/i.test(`${a.headline} ${a.description}`)) : newsTab === "top" ? mergedNews.filter((a) => a.image).slice(0, 12) : newsForYou} featured />
             </section>
             <AdSlot variant="sidebar" settings={settings} />
-            <section id="pl-table" className="scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm">
+            <section id="pl-table" className="fg-card-in scroll-mt-24 overflow-hidden rounded-2xl bg-white shadow-sm" style={{ animationDelay: "90ms" }}>
               <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                 🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League
                 <span className="font-semibold text-zinc-400"> · Table</span>
@@ -10232,7 +10257,7 @@ export function FootGoal() {
             </section>
 
             {homeScorers.length > 0 ? (
-              <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+              <section className="fg-card-in overflow-hidden rounded-2xl bg-white shadow-sm" style={{ animationDelay: "160ms" }}>
                 <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
                   👟 Top scorers {currentSeasonLabel()}
                   <span className="font-semibold text-zinc-400"> · Premier League</span>
@@ -10266,20 +10291,18 @@ export function FootGoal() {
           </div>
         ) : null}
         <div className="mx-auto max-w-5xl px-4 py-8 text-center text-sm text-zinc-500">
-          <p className="text-2xl font-extrabold text-zinc-800">
-            <span className="text-emerald-600">FOOT</span>GOAL ⚽
-          </p>
+          <p className="text-2xl font-extrabold text-zinc-800"><span className="fg-kinetic"><span className="text-emerald-600">FOOT</span><span>GOAL</span></span> ⚽</p>
           <p className="mx-auto mt-2 max-w-md text-zinc-600">
             Live scores, fixtures, results, tables, player stats, transfers and news — all in Nigeria time.
           </p>
           <div className="mt-4 flex items-center justify-center gap-3" aria-label="Contact FOOTGOAL">
-            <a href="tel:+2348105787940" aria-label="Call FOOTGOAL" title="Call" className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800">
+            <a href="tel:+2348105787940" aria-label="Call FOOTGOAL" title="Call" className="fg-icon flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden="true"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg>
             </a>
-            <a href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat." target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp Business" title="WhatsApp Business" className="flex h-11 w-11 items-center justify-center rounded-full bg-[#25D366] text-white shadow-sm transition hover:brightness-95">
+            <a href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat." target="_blank" rel="noopener noreferrer" aria-label="Chat on WhatsApp Business" title="WhatsApp Business" className="fg-icon flex h-11 w-11 items-center justify-center rounded-full bg-[#25D366] text-white shadow-sm transition hover:brightness-95">
               <svg viewBox="0 0 24 24" className="h-6 w-6" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm5.2 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.4-.7-2.9-1.2-4.7-4.1-4.9-4.3-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.9 2.1c.1.2.1.4 0 .6l-.4.6-.4.5c-.1.1-.3.3-.1.6.2.3.8 1.4 1.8 2.2 1.2 1.1 2.3 1.5 2.6 1.6.3.1.5.1.7-.1l1-1.2c.2-.3.4-.2.7-.1l2.1 1c.3.2.5.3.6.4 0 .1 0 .7-.2 1.2Z"/></svg>
             </a>
-            <a href="mailto:josephbluetag@gmail.com" aria-label="Email FOOTGOAL" title="Email" className="flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-zinc-200 transition hover:bg-zinc-50">
+            <a href="mailto:josephbluetag@gmail.com" aria-label="Email FOOTGOAL" title="Email" className="fg-icon flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-zinc-200 transition hover:bg-zinc-50">
               <svg viewBox="0 0 24 24" className="h-6 w-6" aria-hidden="true"><path fill="#EA4335" d="M3 5h3v14H3z"/><path fill="#FBBC04" d="M21 5h-3v14h3z"/><path fill="#34A853" d="M18 19h-3v-6.5l3-2.3z"/><path fill="#4285F4" d="M6 19h3v-6.5L6 10.2z"/><path fill="#C5221F" d="m12 13.2-6-4.5V5l6 4.5L18 5v3.7z"/></svg>
             </a>
           </div>
