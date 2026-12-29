@@ -463,24 +463,34 @@ function splitTableRows(rows: Row[], matches: Match[], split: "home" | "away"): 
     .map((r, i) => ({ ...r, pos: i + 1 }));
 }
 function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
-  const cats: any[] = Array.isArray(data?.categories)
-    ? data.categories
-    : Array.isArray(data?.leaders)
-      ? data.leaders
-      : Array.isArray(data)
-        ? data
-        : [];
+  // ESPN nests leader categories differently per endpoint
+  // (categories / leaders.categories / bare array, category names
+  // goals, goalAssists, assists...). Collect every labelled
+  // category object anywhere in the payload.
+  const cats: any[] = [];
+  const walk = (node: any, depth: number) => {
+    if (!node || typeof node !== "object" || depth > 5) return;
+    if (Array.isArray(node)) { for (const x of node) walk(x, depth + 1); return; }
+    const label = String(node.name ?? node.displayName ?? node.abbreviation ?? "");
+    const rows = node.leaders ?? node.entries ?? node.athletes;
+    if (label && Array.isArray(rows) && rows.length > 0) cats.push(node);
+    for (const v of Object.values(node)) walk(v, depth + 1);
+  };
+  walk(data, 0);
   const pick = (re: RegExp, exclude?: RegExp): Scorer[] => {
     const cat = cats.find((c) => {
-      const label = String(c?.name ?? c?.displayName ?? c?.abbreviation ?? "");
+      const label = String(c?.name ?? c?.displayName ?? c?.abbreviation ?? c?.shortDisplayName ?? "");
       return re.test(label) && !(exclude && exclude.test(label));
     });
     const leaders: any[] = cat?.leaders ?? cat?.entries ?? cat?.athletes ?? [];
     return leaders
       .map((l) => {
         const athlete = l.athlete ?? l.player ?? {};
+        const statRows: any[] = [...(l.statistics ?? []), ...(l.stats ?? [])];
+        const statHit = statRows.find((x: any) => /assist|goal/i.test(String(x?.name ?? x?.displayName ?? "")));
         const value =
-          l.displayValue ?? l.value ?? l.statistics?.[0]?.displayValue ?? l.stats?.[0]?.displayValue ?? "";
+          l.displayValue ?? l.value ?? statHit?.displayValue ?? statHit?.value ??
+          l.statistics?.[0]?.displayValue ?? l.stats?.[0]?.displayValue ?? "";
         return {
           name: String(athlete.displayName ?? athlete.shortName ?? l.displayName ?? l.name ?? ""),
           team: String(
@@ -488,7 +498,7 @@ function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
           ),
           goals: String(value).replace(/[^0-9.]/g, "") || String(value),
           headshot: athlete.headshot?.href ?? athlete.headshot,
-          id: athlete.id ? String(athlete.id) : undefined,
+          id: athlete.id ? String(athlete.id) : (typeof athlete.$ref === "string" ? athlete.$ref.match(/athletes\/(\d+)/)?.[1] : undefined),
           ref: typeof athlete.$ref === "string" ? athlete.$ref : undefined,
         };
       })
@@ -497,7 +507,7 @@ function parseLeaders(data: any): { goals: Scorer[]; assists: Scorer[] } {
       .slice(0, 25);
   };
   return {
-    goals: pick(/goal/i, /against|conceded|difference/i),
+    goals: pick(/goal/i, /assist|against|conceded|difference/i),
     assists: pick(/assist/i),
   };
 }
@@ -613,6 +623,51 @@ async function fetchNews(code?: LeagueCode): Promise<Article[]> {
     }
   }
   return out.sort((a, b) => b.published.localeCompare(a.published));
+}
+/* Automatic confirmed transfers (user 2026-12-29: ALL automatic,
+   no manual Admin entry). League-only ESPN news (fetchNews mixes
+   in eng.1, which would leak Premier League deals into other
+   leagues), classified CONFIRMED only on strong official language
+   in the headline. Rumours/linked/talks/personal-terms/contract
+   extensions never count as confirmed transfers. */
+async function fetchLeagueNewsOnly(code: LeagueCode): Promise<Article[]> {
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/news?limit=50`, { cache: "no-store" });
+  if (!r.ok) throw new Error(String(r.status));
+  return parseNews(await r.json()).sort((a, b) => b.published.localeCompare(a.published));
+}
+function isConfirmedTransferArticle(a: Article): boolean {
+  const head = ` ${a.headline.toLowerCase()} `;
+  const text = `${a.headline} ${a.description}`.toLowerCase();
+  if (/rumou?r|linked|interested|in talks|talks over|bid rejected|rejected bid|personal terms|set to sign|set to join|close to (signing|joining|a move)|nearing|expected to sign|target|eyeing|considering|contract extension|new contract|new deal|signs new|signed a new|extends? (his |her )?contract|manager|head coach|sacked|appointed/.test(head)) return false;
+  if (/\b(could|may|might)\b/.test(head)) return false;
+  const strong =
+    /\bconfirmed\b[^.]*\b(signing|transfer|deal|move|join)/.test(head) ||
+    /\b(transfer|signing|deal|move)\b[^.]*\bconfirmed\b/.test(head) ||
+    /\bconfirm(s|ed)?\b[^.]*\b(signing|transfer|deal|move)/.test(head) ||
+    /\bofficial(ly)?\b[^.]*\b(sign|join|complete|announce)/.test(head) ||
+    /\bannounce[sd]? signing\b/.test(head) ||
+    /\bsigning of\b/.test(head) ||
+    /\b(signs|signed)\b/.test(head) ||
+    /\b(joins|joined)\b/.test(head) ||
+    /\bcompletes? (move|transfer|switch|loan)\b/.test(head) ||
+    /\bseals? (move|transfer|switch)\b/.test(head) ||
+    /\bdeal done\b/.test(head);
+  if (!strong) return false;
+  // Headline must be about a player move, not a match/result story.
+  return /sign|join|transfer|move|switch|loan|deal/.test(text);
+}
+function autoConfirmedTransfers(articles: Article[]): Article[] {
+  const seen = new Set<string>();
+  const out: Article[] = [];
+  for (const a of [...articles].sort((x, y) => y.published.localeCompare(x.published))) {
+    if (!isConfirmedTransferArticle(a)) continue;
+    const key = a.headline.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(a);
+    if (out.length >= 20) break;
+  }
+  return out;
 }
 
 /* --- Form (last 5) computed by FOOTGOAL ---
@@ -1021,6 +1076,148 @@ async function resolveAthleteRefs(rows: Scorer[]): Promise<Scorer[]> {
   ).then((list) => list.filter((r) => r.name));
 }
 
+
+/* REAL assists (user 2026-12-29): scoreboard details carry only the
+   scorer, so assists are computed from each match summary --
+   roster goalAssists stat, topped up by keyEvents participants[1]
+   (the assist provider), per match max so never double-counted.
+   Finished matches are cached (memory + localStorage) because they
+   never change; live matches refetch on every 30s leaders refresh,
+   so assists and Goals+Assists move after every match/goal with no
+   manual reload and no Admin entry. */
+type AssistEntry = { name: string; team: string; id?: string; headshot?: string; count: number };
+const ASSIST_EVENT_CACHE = new Map<string, AssistEntry[]>();
+function assistStoreKey(code: LeagueCode): string {
+  return `footgoal-assists-${code}-${currentSeasonStartYear()}`;
+}
+function loadAssistStore(code: LeagueCode): Record<string, AssistEntry[]> {
+  try {
+    if (typeof window === "undefined") return {};
+    const raw = window.localStorage.getItem(assistStoreKey(code));
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch { return {}; }
+}
+function saveAssistStore(code: LeagueCode, store: Record<string, AssistEntry[]>) {
+  try {
+    if (typeof window !== "undefined") window.localStorage.setItem(assistStoreKey(code), JSON.stringify(store));
+  } catch { /* quota: memory cache still serves this session */ }
+}
+function parseSummaryAssists(data: any, event: any): AssistEntry[] {
+  const byPlayer = new Map<string, AssistEntry>();
+  const put = (name: string, team: string, id: string | undefined, headshot: string | undefined, count: number) => {
+    if (!name || count <= 0) return;
+    const key = id ? `id:${id}` : normTeam(name);
+    const cur = byPlayer.get(key);
+    if (!cur) byPlayer.set(key, { name, team, id, headshot, count });
+    else {
+      cur.count = Math.max(cur.count, count);
+      cur.team = cur.team || team;
+      cur.headshot = cur.headshot ?? headshot;
+    }
+  };
+  for (const r of (data?.rosters ?? []) as any[]) {
+    const team = String(r?.team?.displayName ?? r?.team?.name ?? "");
+    for (const pl of (r?.roster ?? []) as any[]) {
+      const st = (pl?.stats ?? []).find((x: any) => /^(goal)?assists?$/i.test(String(x?.name ?? "")));
+      const count = st ? Number(st.displayValue ?? st.value) || 0 : 0;
+      put(String(pl?.athlete?.displayName ?? ""), team,
+        pl?.athlete?.id ? String(pl.athlete.id) : undefined,
+        pl?.athlete?.headshot?.href, count);
+    }
+  }
+  const comp = event?.competitions?.[0] ?? data?.header?.competitions?.[0] ?? {};
+  const cs: any[] = comp.competitors ?? [];
+  const teamName = (id: any, fallback: any) =>
+    String(cs.find((c) => String(c.team?.id) === String(id))?.team?.displayName ?? fallback ?? "");
+  const evCounts = new Map<string, AssistEntry>();
+  for (const e of (data?.keyEvents ?? []) as any[]) {
+    if (e?.scoringPlay !== true) continue;
+    if (e?.ownGoal === true || /own goal/i.test(String(e?.type?.text ?? ""))) continue;
+    const a = e?.participants?.[1]?.athlete;
+    if (!a?.displayName) continue;
+    const id = a.id ? String(a.id) : undefined;
+    const key = id ? `id:${id}` : normTeam(String(a.displayName));
+    const cur = evCounts.get(key) ?? {
+      name: String(a.displayName), team: teamName(e?.team?.id, e?.team?.displayName),
+      id, headshot: a.headshot?.href, count: 0,
+    };
+    cur.count += 1;
+    evCounts.set(key, cur);
+  }
+  for (const e of evCounts.values()) put(e.name, e.team, e.id, e.headshot, e.count);
+  return [...byPlayer.values()];
+}
+async function computedAssistsFromSummaries(code: LeagueCode, events: any[]): Promise<Scorer[]> {
+  const now = Date.now();
+  const goalEvents = events.filter((e) => {
+    const state = String(e?.status?.type?.state ?? (e?.status?.type?.completed ? "post" : ""));
+    if (state !== "post" && state !== "in") return false;
+    if (new Date(String(e?.date ?? "")).getTime() > now + 3600000) return false;
+    const cs: any[] = e?.competitions?.[0]?.competitors ?? [];
+    return cs.reduce((sum, c) => sum + (Number(c?.score) || 0), 0) > 0;
+  });
+  if (goalEvents.length === 0) return [];
+  const store = loadAssistStore(code);
+  let storeDirty = false;
+  const perEvent = new Map<string, AssistEntry[]>();
+  const missing: any[] = [];
+  for (const e of goalEvents) {
+    const id = String(e.id ?? "");
+    if (!id) continue;
+    const state = String(e?.status?.type?.state ?? "");
+    const cached = ASSIST_EVENT_CACHE.get(`${code}:${id}`) ?? (state === "post" ? store[id] : undefined);
+    if (cached) perEvent.set(id, cached);
+    else missing.push(e);
+  }
+  // Batched summary fetch (concurrency 8); failures stay uncached
+  // and retry on the next 30s refresh.
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(8, missing.length) }, async () => {
+    while (cursor < missing.length) {
+      const e = missing[cursor++];
+      const id = String(e.id ?? "");
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 8000);
+        const res = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/summary?event=${encodeURIComponent(id)}`,
+          { signal: ctrl.signal, cache: "no-store" },
+        ).finally(() => clearTimeout(t));
+        if (!res.ok) continue;
+        const entries = parseSummaryAssists(await res.json(), e);
+        perEvent.set(id, entries);
+        if (String(e?.status?.type?.state ?? "") === "post") {
+          ASSIST_EVENT_CACHE.set(`${code}:${id}`, entries);
+          store[id] = entries;
+          storeDirty = true;
+        }
+      } catch { /* retry next refresh */ }
+    }
+  });
+  await Promise.allSettled(workers);
+  if (storeDirty) saveAssistStore(code, store);
+  // Never publish a partial undercount as truth: need near-full
+  // coverage of goal matches, else caller shows "Updating assists".
+  if (perEvent.size < goalEvents.length * 0.9) return [];
+  const totals = new Map<string, Scorer & { total: number }>();
+  for (const entries of perEvent.values()) {
+    for (const a of entries) {
+      const key = a.id ? `id:${a.id}` : normTeam(a.name);
+      const cur = totals.get(key) ?? { id: a.id, name: a.name, team: a.team, goals: "0", headshot: a.headshot, total: 0 };
+      cur.total += a.count;
+      cur.goals = String(cur.total);
+      cur.team = cur.team || a.team;
+      cur.headshot = cur.headshot ?? a.headshot;
+      totals.set(key, cur);
+    }
+  }
+  return [...totals.values()]
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+    .slice(0, 25)
+    .map((x) => ({ id: x.id, name: x.name, team: x.team, goals: x.goals, headshot: x.headshot }));
+}
+
 async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; assists: Scorer[] }> {
   // Whole-year scoreboards for the two calendar years this season
   // spans carry match details (scorers); every event is then kept
@@ -1047,12 +1244,14 @@ async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; ass
   const goalMap = new Map<string, Scorer & { total: number }>();
   const assistMap = new Map<string, Scorer & { total: number }>();
   const seenEvents = new Set<string>();
-  const bump = (map: Map<string, Scorer & { total: number }>, name: string, team: string, id?: string) => {
+  const bump = (map: Map<string, Scorer & { total: number }>, name: string, team: string, id?: string, n = 1, headshot?: string) => {
     if (!name) return;
-    const key = `${name.toLowerCase()}|${team.toLowerCase()}`;
-    const cur = map.get(key) ?? { name, team, goals: "0", total: 0, id: undefined as string | undefined };
+    const key = id ? `id:${id}` : `${name.toLowerCase()}|${team.toLowerCase()}`;
+    const cur = map.get(key) ?? { name, team, goals: "0", total: 0, id: undefined as string | undefined, headshot: undefined as string | undefined };
     if (id && !cur.id) cur.id = id;
-    cur.total += 1;
+    if (headshot && !cur.headshot) cur.headshot = headshot;
+    if (team && !cur.team) cur.team = team;
+    cur.total += n;
     cur.goals = String(cur.total);
     map.set(key, cur);
   };
@@ -1092,7 +1291,26 @@ async function computedLeaders(code: LeagueCode): Promise<{ goals: Scorer[]; ass
     [...map.values()]
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
       .slice(0, 25)
-      .map((x) => ({ id: x.id, name: x.name, team: x.team, goals: x.goals }));
+      .map((x) => ({ id: x.id, name: x.name, team: x.team, goals: x.goals, headshot: x.headshot }));
+  // Real assists from match summaries (cached finished matches,
+  // live refetched): merge by max per player vs scoreboard assists.
+  try {
+    const summaryAssists = await computedAssistsFromSummaries(code, dayEvents);
+    for (const a of summaryAssists) {
+      const existing = [...assistMap.values()].find(
+        (x) => (a.id && x.id === a.id) || normTeam(x.name) === normTeam(a.name),
+      );
+      const target = Number(a.goals || 0);
+      if (!existing) bump(assistMap, a.name, a.team, a.id, target, a.headshot);
+      else if (target > existing.total) {
+        existing.total = target;
+        existing.goals = String(target);
+        existing.team = existing.team || a.team;
+        existing.headshot = existing.headshot ?? a.headshot;
+        if (a.id && !existing.id) existing.id = a.id;
+      }
+    }
+  } catch { /* scoreboard assists / updating state */ }
   return { goals: top(goalMap), assists: top(assistMap) };
 }
 
@@ -1200,7 +1418,7 @@ async function fetchLeagueLeadersFresh(code: LeagueCode): Promise<LeagueLeaders>
   if (assists.length === 0 && goals.length > 0) {
     note =
       (note ? `${note} ` : "") +
-      "Assists are not in the data feed, so Goals + Assists counts goals only for now.";
+      "Assists updating after matches — Goals + Assists counts goals only until real assists load.";
   }
   const out: LeagueLeaders = { goals, assists, note };
   if (goals.length > 0) LEADERS_CACHE.set(leadersCacheKey(code), { at: Date.now(), data: out });
@@ -2265,7 +2483,7 @@ function NewsList({
   );
 }
 
-function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; leagueName: string }) {
+function ConfirmedTransfers({ transfers, articles = [], leagueName }: { transfers: Transfer[]; articles?: Article[]; leagueName: string }) {
   const [fx, setFx] = useState<Record<string, number> | null>(null);
   const prefCurrency = loadPrefs().currency;
   useEffect(() => {
@@ -2288,14 +2506,14 @@ function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; 
     const short = converted >= 1e9 ? `${(converted / 1e9).toFixed(2)}bn` : converted >= 1e6 ? `${(converted / 1e6).toFixed(1)}m` : converted >= 1e3 ? `${Math.round(converted / 1e3)}k` : `${Math.round(converted)}`;
     return `\u2248 ${sym}${short} (${fee})`;
   };
-  if (transfers.length === 0) {
+  if (transfers.length === 0 && articles.length === 0) {
     return (
       <div className="px-4 py-8 text-center">
         <p className="text-3xl">🔁</p>
-        <p className="mt-2 font-bold text-zinc-700">No confirmed transfers added yet</p>
+        <p className="mt-2 font-bold text-zinc-700">No confirmed transfers yet this window</p>
         <p className="mt-1 text-sm text-zinc-400">
-          Add confirmed {leagueName} deals in Admin → Transfer manager, and they will show here
-          grouped by club. Rumours and transfer news are below.
+          Confirmed {leagueName} deals will appear here automatically as clubs announce them.
+          Rumours are below.
         </p>
       </div>
     );
@@ -2317,6 +2535,26 @@ function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; 
   );
   return (
     <div>
+      {articles.length > 0 ? (
+        <div className="border-b border-zinc-100">
+          <p className="bg-emerald-50/70 px-4 py-2 text-sm font-extrabold text-zinc-800">
+            Confirmed automatically · {leagueName}
+          </p>
+          {articles.map((a) => (
+            <a
+              key={a.id}
+              href={a.url || undefined}
+              target={a.url ? "_blank" : undefined}
+              rel="noreferrer"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-50 px-4 py-2.5 text-sm last:border-b-0 hover:bg-emerald-50/60"
+            >
+              <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">DONE DEAL</span>
+              <span className="min-w-0 flex-1 font-bold text-zinc-900">{a.headline}</span>
+              <span className="text-xs text-zinc-400">{a.source ?? "ESPN"} · {timeAgo(a.published)}</span>
+            </a>
+          ))}
+        </div>
+      ) : null}
       {clubs.map((club) => {
         const ins = transfers.filter((t) => t.to === club);
         const outs = transfers.filter((t) => t.from === club);
@@ -2332,7 +2570,7 @@ function ConfirmedTransfers({ transfers, leagueName }: { transfers: Transfer[]; 
   );
 }
 
-function LeaderCard({ title, rows, unit, note, loading = false, onPlayer, league }: { title: string; rows: Scorer[]; unit: string; note?: string; loading?: boolean; onPlayer?: (p: PlayerRef) => void; league?: LeagueCode }) {
+function LeaderCard({ title, rows, unit, note, loading = false, emptyText, onPlayer, league }: { title: string; rows: Scorer[]; unit: string; note?: string; loading?: boolean; emptyText?: string; onPlayer?: (p: PlayerRef) => void; league?: LeagueCode }) {
   const shown = useScorerTeams(withTiedCutoff(rows, 5));
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   const picKey = shown.map((r) => r.name).join("|");
@@ -2349,7 +2587,7 @@ function LeaderCard({ title, rows, unit, note, loading = false, onPlayer, league
       <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">{title}</p>
       {rows.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-zinc-400">
-          {loading ? "⚽ Loading player stats…" : "No player stats in the feed for this league yet."}
+          {loading ? "⚽ Loading player stats…" : emptyText ?? "No player stats in the feed for this league yet."}
         </p>
       ) : (
         shown.map((s, i) => (
@@ -2452,6 +2690,7 @@ function LeagueView({
   const [leadersLoading, setLeadersLoading] = useState(!LEADERS_CACHE.has(leadersCacheKey(code)));
   const [news, setNews] = useState<Article[]>([]);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [autoTransferNews, setAutoTransferNews] = useState<Article[]>([]);
   const [split, setSplit] = useState<"all" | "home" | "away" | "xg" | "last5">("all");
   const [seasonResults, setSeasonResults] = useState<Match[]>([]);
   const [following, setFollowing] = useState(false);
@@ -2492,6 +2731,21 @@ function LeagueView({
       live = false;
     };
   }, [code]);
+
+  // Confirmed transfers update AUTOMATICALLY: league news fetched
+  // when the Transfers tab opens and every 5 minutes while viewing.
+  useEffect(() => {
+    if (tab !== "transfers") return;
+    let alive = true;
+    const load = () => {
+      fetchLeagueNewsOnly(code)
+        .then((list) => { if (alive) setAutoTransferNews(list); })
+        .catch(() => { /* keep last good list; next tick retries */ });
+    };
+    load();
+    const t = setInterval(load, 5 * 60 * 1000);
+    return () => { alive = false; clearInterval(t); };
+  }, [code, tab]);
 
   useEffect(() => {
     let alive = true;
@@ -2656,19 +2910,29 @@ function LeagueView({
   const goalsPlusAssists: Scorer[] = (() => {
     const map = new Map<string, Scorer & { total: number }>();
     for (const s of [...leaders.goals, ...leaders.assists]) {
-      const cur = map.get(s.name) ?? { ...s, total: 0 };
+      const key = s.id ? `id:${s.id}` : normTeam(s.name);
+      const cur = [...map.values()].find(
+        (x) => (s.id && x.id === s.id) || normTeam(x.name) === normTeam(s.name),
+      ) ?? { ...s, total: 0 };
       cur.total += Number(s.goals || 0);
-      map.set(s.name, cur);
+      cur.team = cur.team || s.team;
+      cur.headshot = cur.headshot ?? s.headshot;
+      if (s.id && !cur.id) cur.id = s.id;
+      map.set(key, cur);
     }
     return [...map.values()]
-      .sort((a, b) => b.total - a.total)
+      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
       .map((s) => ({ ...s, goals: String(s.total) }));
   })();
   const leagueTransfers = transfers
     .filter((t) => !t.league || t.league === "all" || t.league === code)
     .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const confirmedArticles = autoConfirmedTransfers(autoTransferNews);
+  const confirmedHeadlines = new Set(confirmedArticles.map((a) => a.headline.toLowerCase()));
   const transferNews = news.filter((a) =>
-    /transfer|sign|deal|loan|rumou?r|bid|contract|move|join/i.test(`${a.headline} ${a.description}`),
+    /transfer|sign|deal|loan|rumou?r|bid|contract|move|join/i.test(`${a.headline} ${a.description}`) &&
+    !confirmedHeadlines.has(a.headline.toLowerCase()) &&
+    !isConfirmedTransferArticle(a),
   );
   const fixtureDays = [...new Set(fixtures.map((m) => fmtDay(new Date(m.date))))];
   // Knockout cups have no league table in the feed (FA Cup / World Cup
@@ -2841,20 +3105,21 @@ function LeagueView({
             <LeaderCard title={`👟 Top scorers ${currentSeasonLabel()}`} rows={leaders.goals} unit="Goals" loading={leadersLoading} onPlayer={onPlayer} league={code} />
             <LeaderCard
               title={`Assists ${currentSeasonLabel()}`}
-              rows={leaders.assists.length > 0 ? leaders.assists : leaders.goals}
-              unit={leaders.assists.length > 0 ? "Assists" : "Goals"}
+              rows={leaders.assists}
+              unit="Assists"
               note={
                 leaders.assists.length > 0
-                  ? undefined
-                  : "Assists not in the feed yet — showing top scorers meanwhile."
+                  ? "Real assists, updated automatically after every match."
+                  : "Updating assists…"
               }
+              emptyText="Updating assists… real assists will appear here after matches."
               loading={leadersLoading} onPlayer={onPlayer} league={code}
             />
             <LeaderCard
               title={`Goals + Assists ${currentSeasonLabel()}`}
               rows={goalsPlusAssists}
               unit="Goal involvements"
-              note={leaders.note || undefined}
+              note={leaders.assists.length > 0 ? "True goals + true assists, updated automatically after every match." : leaders.note || "Assists updating — counts goals only until real assists load."}
               loading={leadersLoading} onPlayer={onPlayer} league={code}
             />
           </div>
@@ -2909,7 +3174,7 @@ function LeagueView({
               <p className="border-b border-zinc-100 bg-[#0a3d2a] px-4 py-3 text-sm font-extrabold text-white">
                 ✅ Confirmed transfers · {league.name}
               </p>
-              <ConfirmedTransfers transfers={leagueTransfers} leagueName={league.name} />
+              <ConfirmedTransfers transfers={leagueTransfers} articles={confirmedArticles} leagueName={league.name} />
             </section>
             <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-amber-50 px-4 py-3 text-sm font-extrabold text-amber-900">
@@ -2917,7 +3182,7 @@ function LeagueView({
               </p>
               <p className="px-4 pt-3 text-xs text-zinc-400">
                 {transferNews.length > 0
-                  ? "Transfer stories from the ESPN news feed — treat these as rumours until a club confirms."
+                  ? "Rumours only — confirmed deals are above, updated automatically."
                   : "Latest football news from ESPN while transfer stories load."}
               </p>
               <NewsList articles={transferNews.length > 0 ? transferNews : mergeSeedNews(news, league.name)} />
