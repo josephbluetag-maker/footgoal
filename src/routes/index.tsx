@@ -4063,7 +4063,7 @@ function AdSlot({
           href={affiliateLink}
           target="_blank"
           rel="sponsored noopener noreferrer"
-          className="mt-2 block overflow-hidden rounded-xl bg-[#0a3d2a] text-base font-extrabold text-white hover:bg-emerald-800"
+          className="fg-ad-anim fg-ad-shinebar mt-2 block overflow-hidden rounded-xl bg-[#0a3d2a] text-base font-extrabold text-white hover:bg-emerald-800"
         >
           {affiliateImage ? (
             <img
@@ -4091,11 +4091,11 @@ function AdSlot({
           target="_blank"
           rel="noopener noreferrer"
           aria-label="FOOTGOAL on WhatsApp Business. Chat with us"
-          className="mt-2 block overflow-hidden rounded-xl bg-gradient-to-br from-[#075e54] to-[#128c7e] px-4 py-5 text-center text-white"
+          className="fg-ad-anim fg-ad-shinebar mt-2 block overflow-hidden rounded-xl bg-gradient-to-br from-[#075e54] to-[#128c7e] px-4 py-5 text-center text-white"
         >
           <span className="block text-xl font-extrabold">FOOTGOAL</span>
           <span className="mt-1 block text-sm font-semibold text-emerald-50">on WhatsApp Business</span>
-          <span className="mx-auto mt-3 block w-fit rounded-full bg-white px-4 py-2 text-sm font-extrabold text-[#075e54]">Chat with us &gt;</span>
+          <span className="fg-ad-cta mx-auto mt-3 block w-fit rounded-full bg-white px-4 py-2 text-sm font-extrabold text-[#075e54]">Chat with us &gt;</span>
         </a>
       ) : (
         <a
@@ -4103,15 +4103,15 @@ function AdSlot({
           target="_blank"
           rel="sponsored noopener noreferrer"
           aria-label="1xBet - Football, Live odds. Join with promo code 1x_6586706"
-          className="mt-2 block overflow-hidden rounded-xl text-left text-white"
+          className="fg-ad-anim mt-2 block overflow-hidden rounded-xl text-left text-white"
         >
-          <span className={`relative flex items-center overflow-hidden bg-gradient-to-r from-[#075a9c] via-[#0b7a7a] to-[#159a5c] px-4 ${variant === "footer" ? "min-h-[96px] py-3" : "min-h-[150px] py-5"}`}>
+          <span className={`fg-ad-shinebar relative flex items-center overflow-hidden bg-gradient-to-r from-[#075a9c] via-[#0b7a7a] to-[#159a5c] px-4 ${variant === "footer" ? "min-h-[96px] py-3" : "min-h-[150px] py-5"}`}>
             <span className="relative z-10 min-w-0">
-              <img src={ONE_XBET_LOGO} alt="1XBET" width={191} height={63} className={`block w-auto max-w-[70%] rounded-md object-contain ${variant === "footer" ? "h-10" : "h-14 sm:h-16"}`} />
+              <img src={ONE_XBET_LOGO} alt="1XBET" width={191} height={63} className={`fg-ad-logo block w-auto max-w-[70%] rounded-md object-contain ${variant === "footer" ? "h-10" : "h-14 sm:h-16"}`} />
               <span className="mt-2 block text-sm font-bold text-blue-100 sm:text-base">Football &bull; Live odds</span>
               <span className="mt-1 block text-sm font-extrabold">Promo code: 1x_6586706</span>
             </span>
-            <span className="absolute right-4 bottom-4 z-10 rounded-xl bg-blue-600 px-4 py-2 text-sm font-extrabold text-white">Join &gt;</span>
+            <span className="fg-ad-cta absolute right-4 bottom-4 z-10 rounded-xl bg-blue-600 px-4 py-2 text-sm font-extrabold text-white">Join &gt;</span>
           </span>
           <span className="block bg-white px-1 pt-2 text-[12px] font-semibold text-zinc-500">AD &nbsp;•&nbsp; 18+ &nbsp;•&nbsp; Play responsibly &nbsp;•&nbsp; No winning promise</span>
         </a>
@@ -4129,7 +4129,7 @@ function BettingPartnersCard() {
   return (
     <section
       aria-label="Advertisement: 1xBet"
-      className="fg-card-in overflow-hidden rounded-2xl border-2 border-emerald-600 bg-white p-4 shadow-sm"
+      className="fg-ad-anim overflow-hidden rounded-2xl border-2 border-emerald-600 bg-white p-4 shadow-sm"
     >
       <a
         href="https://reffpa.com/L?tag=d_6558980m_97c_&site=6558980&ad=97"
@@ -4138,7 +4138,7 @@ function BettingPartnersCard() {
         aria-label="1xBet - Football, Live odds, FOOTGOAL partner. Join"
         className="block"
       >
-        <span className="relative flex min-h-[150px] items-center overflow-hidden bg-gradient-to-r from-[#075a9c] via-[#0b7a7a] to-[#159a5c] px-5 py-5 text-white">
+        <span className="fg-ad-shinebar relative flex min-h-[150px] items-center overflow-hidden bg-gradient-to-r from-[#075a9c] via-[#0b7a7a] to-[#159a5c] px-5 py-5 text-white">
           <span className="absolute top-3 left-3 z-20 rounded-md bg-amber-100 px-2 py-1 text-[11px] font-extrabold tracking-wide text-amber-800">
             AD
           </span>
@@ -4148,7 +4148,7 @@ function BettingPartnersCard() {
               alt="1XBET"
               width={191}
               height={63}
-              className="block h-14 w-auto max-w-[62%] rounded-md object-contain sm:h-16"
+              className="fg-ad-logo block h-14 w-auto max-w-[62%] rounded-md object-contain sm:h-16"
             />
             <span className="mt-2 block text-base font-bold text-blue-100 sm:text-lg">
               Football &bull; Live odds
@@ -4159,7 +4159,7 @@ function BettingPartnersCard() {
           </span>
           <span
             aria-hidden="true"
-            className="absolute top-1/2 -right-4 flex h-36 w-36 -translate-y-1/2 items-center justify-center rounded-full border-4 border-white/90 bg-emerald-600/40 sm:right-4 sm:h-40 sm:w-40"
+            className="fg-ad-ball absolute top-1/2 -right-4 flex h-36 w-36 -translate-y-1/2 items-center justify-center rounded-full border-4 border-white/90 bg-emerald-600/40 sm:right-4 sm:h-40 sm:w-40"
           >
             <svg viewBox="0 0 100 100" className="h-20 w-20 sm:h-24 sm:w-24" role="img" aria-label="">
               <circle cx="50" cy="50" r="42" fill="#fff" stroke="#111827" strokeWidth="4" />
@@ -4172,7 +4172,7 @@ function BettingPartnersCard() {
             </svg>
           </span>
         </span>
-        <span className="mt-3 block rounded-xl bg-blue-600 px-4 py-3 text-center text-lg font-extrabold text-white transition hover:bg-blue-700">
+        <span className="fg-ad-cta mt-3 block rounded-xl bg-blue-600 px-4 py-3 text-center text-lg font-extrabold text-white transition hover:bg-blue-700">
           1xBet&nbsp;&nbsp;Join&nbsp;&nbsp;&gt;
         </span>
       </a>
@@ -9399,6 +9399,8 @@ export function FootGoal() {
   const [today] = useState<Date>(() => new Date());
   const [day, setDay] = useState<Date>(() => new Date());
   const [dateWindow, setDateWindow] = useState(0);
+  const [calOpen, setCalOpen] = useState(false);
+  const [calMonth, setCalMonth] = useState<Date>(() => { const n=new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); });
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [focusLeague, setFocusLeague] = useState<LeagueCode | null>(null);
@@ -10860,8 +10862,19 @@ export function FootGoal() {
         .fg-ticker-wrap{overflow:hidden}
         .fg-ticker{display:inline-flex;gap:3rem;white-space:nowrap;animation:fg-ticker 22s linear infinite;will-change:transform}
         .fg-ticker-wrap:hover .fg-ticker{animation-play-state:paused}
+        @keyframes fg-ad-breathe{0%,100%{transform:scale(1);box-shadow:0 2px 10px rgba(10,61,42,.14)}50%{transform:scale(1.012) translateY(-1px);box-shadow:0 8px 24px rgba(10,61,42,.28)}}
+        @keyframes fg-ad-shine-sweep{0%{transform:translateX(-160%) skewX(-18deg)}55%,100%{transform:translateX(260%) skewX(-18deg)}}
+        @keyframes fg-ad-cta{0%,88%,100%{transform:scale(1) rotate(0deg)}91%{transform:scale(1.06) rotate(-1.2deg)}94%{transform:scale(1.06) rotate(1.2deg)}97%{transform:scale(1.03) rotate(0deg)}}
+        @keyframes fg-ad-ball{0%,100%{transform:translateY(-50%) rotate(0deg)}50%{transform:translateY(calc(-50% - 7px)) rotate(9deg)}}
+        @keyframes fg-ad-logo{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+        .fg-ad-anim{animation:fg-ad-breathe 3.6s ease-in-out infinite;will-change:transform}
+        .fg-ad-shinebar{position:relative;overflow:hidden}
+        .fg-ad-shinebar::after{content:"";position:absolute;top:0;bottom:0;left:0;width:38%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.34),transparent);transform:translateX(-160%) skewX(-18deg);animation:fg-ad-shine-sweep 3.6s ease-in-out infinite;pointer-events:none;z-index:15}
+        .fg-ad-cta{animation:fg-ad-cta 3.6s ease-in-out infinite;will-change:transform}
+        .fg-ad-ball{animation:fg-ad-ball 3.6s ease-in-out infinite;will-change:transform}
+        .fg-ad-logo{animation:fg-ad-logo 3.6s ease-in-out infinite;will-change:transform}
         @media (prefers-reduced-motion: reduce){
-          .fg-card-in,.fg-kinetic>span,.fg-shine,.fg-live-badge,.fg-flash,.fg-ticker{animation:none!important}
+          .fg-card-in,.fg-kinetic>span,.fg-shine,.fg-live-badge,.fg-flash,.fg-ticker,.fg-ad-anim,.fg-ad-cta,.fg-ad-ball,.fg-ad-logo,.fg-ad-shinebar::after{animation:none!important}
           .fg-match-row,.fg-icon,.fg-news-item,.fg-dropdown,.fg-chevron{transition:none!important}
           .fg-match-row:hover,.fg-icon:hover,.fg-news-item:hover{transform:none!important}
         }
@@ -11378,7 +11391,8 @@ export function FootGoal() {
                   key={offset}
                   type="button"
                   aria-current={isToday ? "date" : undefined}
-                  onClick={() => setDay(d)}
+                  onClick={() => { if (selected) { setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); setCalOpen(true); } else setDay(d); }}
+                  title={selected ? "Tap again to open calendar" : undefined}
                   className={`min-w-0 px-0.5 py-2 text-center sm:px-1 sm:py-2.5 ${
                     selected
                       ? "bg-[#0a3d2a] text-white"
@@ -11414,6 +11428,33 @@ export function FootGoal() {
               ›
             </button>
           </div>
+
+          {calOpen ? (() => {
+            const y = calMonth.getFullYear(), mo = calMonth.getMonth();
+            const first = new Date(y, mo, 1);
+            const start = addDays(first, -first.getDay());
+            const cells = Array.from({length:42}, (_,i)=>addDays(start,i));
+            const pick = (d: Date) => { setDay(d); const diff = Math.round((new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime() - new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime())/86400000); setDateWindow(diff); setCalOpen(false); };
+            return (
+            <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Choose date" onClick={()=>setCalOpen(false)}>
+              <div className="w-full max-w-sm rounded-3xl bg-white p-4 shadow-2xl" onClick={(e)=>e.stopPropagation()}>
+                <div className="mb-3 flex items-center justify-between">
+                  <button type="button" aria-label="Previous month" onClick={()=>setCalMonth(new Date(y,mo-1,1))} className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-xl font-extrabold text-zinc-700 hover:bg-emerald-100">‹</button>
+                  <p className="text-lg font-extrabold text-zinc-900">{calMonth.toLocaleDateString("en-NG",{month:"long",year:"numeric"})}</p>
+                  <button type="button" aria-label="Next month" onClick={()=>setCalMonth(new Date(y,mo+1,1))} className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-100 text-xl font-extrabold text-zinc-700 hover:bg-emerald-100">›</button>
+                </div>
+                <div className="grid grid-cols-7 text-center text-xs font-bold text-zinc-500">{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d=><span key={d} className="py-1.5">{d}</span>)}</div>
+                <div className="grid grid-cols-7 text-center">
+                  {cells.map(d=>{ const inM=d.getMonth()===mo; const isT=ymd(d)===ymd(today); const sel=ymd(d)===ymd(day); return (
+                    <button key={ymd(d)} type="button" onClick={()=>pick(d)} aria-current={isT?"date":undefined} className={`mx-auto my-0.5 flex h-10 w-10 items-center justify-center rounded-full text-[15px] tabular-nums ${sel?"bg-[#0a3d2a] font-extrabold text-white":isT?"bg-emerald-100 font-extrabold text-[#0a3d2a] ring-2 ring-emerald-500 hover:bg-emerald-200":inM?"font-semibold text-zinc-800 hover:bg-emerald-50":"text-zinc-300 hover:bg-zinc-50"}`}>{d.getDate()}</button>);})}
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" onClick={()=>pick(today)} className="flex-1 rounded-full bg-emerald-600 py-2.5 font-extrabold text-white">Today</button>
+                  <button type="button" onClick={()=>setCalOpen(false)} className="flex-1 rounded-full bg-zinc-100 py-2.5 font-extrabold text-zinc-700">Close</button>
+                </div>
+              </div>
+            </div>); })() : null}
+          <p className="mb-2.5 text-center text-xs font-semibold text-zinc-400">Tap the selected date again to open calendar 📅</p>
 
           <section className="mb-4 rounded-2xl bg-white px-3 py-3 shadow-sm">
             <input value={homeQuery} onChange={(e) => setHomeQuery(e.target.value)} placeholder="🔍 Filter leagues or teams…" aria-label="Filter leagues or teams" className="w-full rounded-full border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none" />
