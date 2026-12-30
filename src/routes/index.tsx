@@ -4128,23 +4128,20 @@ const ONE_XBET_LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAL8AAAA/CAI
 function BettingPartnersCard() {
   return (
     <section
-      aria-label="Advertisement: Betting partners"
+      aria-label="Advertisement: 1xBet"
       className="fg-card-in overflow-hidden rounded-2xl border-2 border-emerald-600 bg-white p-4 shadow-sm"
     >
-      <div className="flex items-center gap-2.5">
-        <span className="rounded-md bg-amber-100 px-2 py-1 text-[11px] font-extrabold tracking-wide text-amber-800">
-          AD
-        </span>
-        <h2 className="text-lg font-extrabold text-zinc-900">Betting partners</h2>
-      </div>
       <a
         href="https://reffpa.com/L?tag=d_6558980m_97c_&site=6558980&ad=97"
         target="_blank"
         rel="sponsored noopener noreferrer"
         aria-label="1xBet - Football, Live odds, FOOTGOAL partner. Join"
-        className="mt-3 block"
+        className="block"
       >
         <span className="relative flex min-h-[150px] items-center overflow-hidden bg-gradient-to-r from-[#075a9c] via-[#0b7a7a] to-[#159a5c] px-5 py-5 text-white">
+          <span className="absolute top-3 left-3 z-20 rounded-md bg-amber-100 px-2 py-1 text-[11px] font-extrabold tracking-wide text-amber-800">
+            AD
+          </span>
           <span className="relative z-10 min-w-0">
             <img
               src={ONE_XBET_LOGO}
