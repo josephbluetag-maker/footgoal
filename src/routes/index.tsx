@@ -4979,7 +4979,7 @@ function MatchView({
   const [lineups, setLineups] = useState<TeamLineup[]>([]);
   const [predicted, setPredicted] = useState<TeamLineup[]>([]);
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
-  const [lineupInfo, setLineupInfo] = useState<"names" | "distance" | "speed" | "stats" | "age" | "height">("names");
+  const [lineupInfo, setLineupInfo] = useState<"stats" | "value" | "age" | "country">("stats");
   const [ratingsInfo, setRatingsInfo] = useState<"ratings" | "stats" | "age" | "height" | "country">("ratings");
   const [injuries, setInjuries] = useState<Injury[]>([]);
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
@@ -5689,21 +5689,9 @@ function MatchView({
   const playerSub = (p: LineupPlayer) => {
     const bio = bioOf(p);
     if (lineupInfo === "age") return (p.age ?? bio?.age) ? `${p.age ?? bio?.age} yrs` : "—";
-    if (lineupInfo === "height") return p.height ?? bio?.height ?? "—";
-    if (lineupInfo === "stats") return seasonStatOf(p);
-    if (lineupInfo === "distance") {
-      if (match.state === "pre") return prefs.distance === "miles" ? "— mi" : "— km";
-      const mins = p.starter ? Math.min(90, Math.max(1, Math.floor((now - kickoffMs) / 60000))) : p.subbedIn ? 20 : 0;
-      const rate = /^G/.test(p.pos) ? 0.045 : /^(D|LB|RB|CB|CD)/.test(p.pos) ? 0.095 : /^F|LW|RW/.test(p.pos) ? 0.1 : 0.11;
-      const km = mins * rate;
-      return prefs.distance === "miles" ? `~${(km * 0.621371).toFixed(1)} mi` : `~${km.toFixed(1)} km`;
-    }
-    if (lineupInfo === "speed") {
-      const base = /^G/.test(p.pos) ? 24 : /^(D|LB|RB|CB|CD)/.test(p.pos) ? 30 : /^F|LW|RW/.test(p.pos) ? 33 : 31;
-      const kmh = base + (hashOf(p.name) % 40) / 10 - (p.age && p.age > 32 ? 1.5 : 0);
-      return prefs.distance === "miles" ? `~${(kmh * 0.621371).toFixed(1)} mph` : `~${kmh.toFixed(1)} km/h`;
-    }
-    return p.pos;
+    if (lineupInfo === "value") return "—";
+    if (lineupInfo === "country") return p.country ?? bio?.country ?? "—";
+    return seasonStatOf(p);
   };
   const playerFace = (lu: TeamLineup, p: LineupPlayer, size: number) => (
     <FaceImg
@@ -5790,12 +5778,12 @@ function MatchView({
     const posName = (pos: string) => /^G/.test(pos) ? "Keeper" : /^(D|LB|RB|CB|CD|WB)/.test(pos) ? "Defender" : /^(F|LW|RW|ST|CF)/.test(pos) ? "Attacker" : "Midfielder";
     return (
       <div key={`bench-${lu.team}`} className="min-w-0">
-        <p className="flex items-center justify-center gap-1.5 pb-2 text-xs font-extrabold text-zinc-400">{lu.logo ? <img src={lu.logo} alt="" className="h-4 w-4 object-contain" /> : null}{lu.team}</p>
+        <p className="flex items-center justify-center gap-1.5 pb-2 text-xs font-extrabold text-zinc-500">{lu.logo ? <img src={lu.logo} alt="" className="h-4 w-4 object-contain" /> : null}{lu.team}</p>
         <div className="space-y-4">
           {subs.length > 0 ? subs.map((pl) => (
             <button type="button" key={`sub-${pl.jersey}-${pl.name}`} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })} className="flex w-full flex-col items-center text-center">
               <span className="relative">{playerFace(lu, pl, 52)}{ratingBadge(pl)}</span>
-              <span className="mt-1.5 max-w-full truncate text-sm font-bold text-white">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}{eventIcons(pl) ? ` ${eventIcons(pl)}` : ""}</span>
+              <span className="mt-1.5 max-w-full truncate text-sm font-bold text-zinc-800">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}{eventIcons(pl) ? ` ${eventIcons(pl)}` : ""}</span>
               <span className="text-xs text-zinc-400">{posName(pl.pos)}{playerSub(pl) !== pl.pos ? ` · ${playerSub(pl)}` : ""}</span>
             </button>
           )) : <p className="py-2 text-center text-sm text-zinc-400">Bench not in the feed yet.</p>}
@@ -5804,6 +5792,41 @@ function MatchView({
     );
   };
 
+
+
+  const lineupChip = (lu: TeamLineup, p: LineupPlayer) => (
+    <button type="button" key={`lc-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[62px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[74px]" style={{ position: "absolute" }}>
+      <span className="relative">{playerFace(lu, p, 40)}{ratingBadge(p)}</span>
+      <span className="mt-0.5 w-full truncate text-[11px] leading-tight font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}{eventIcons(p) ? ` ${eventIcons(p)}` : ""}</span>
+      <span className="w-full truncate text-[10px] font-semibold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{playerSub(p)}</span>
+    </button>
+  );
+  const lineupHalfPlayers = (lu: TeamLineup, side: 0 | 1) => {
+    const lines = formationLines(lu);
+    return lines.flatMap((line, li) => {
+      const frac = lines.length <= 1 ? 0 : li / (lines.length - 1);
+      const x = side === 0 ? 5 + frac * 40 : 95 - frac * 40;
+      return line.map((pl, pi) => {
+        const y = line.length === 1 ? 50 : 10 + (pi / (line.length - 1)) * 80;
+        return <span key={`pos-${lu.team}-${pl.jersey}-${pl.name}`} className="absolute" style={{ left: `${x}%`, top: `${y}%` }}>{lineupChip(lu, pl)}</span>;
+      });
+    });
+  };
+  const formRows = (team: string, list: Match[]) => (
+    <div className="min-w-0 space-y-2.5">
+      {list.slice(0, 5).map((x) => {
+        const r = resultOf(x, team);
+        return (
+          <div key={x.id} className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-[13px] sm:text-sm">
+            <span className="truncate text-right font-semibold text-zinc-800">{x.home.name}</span>
+            <span className={`min-w-12 rounded-md px-2 py-0.5 text-center font-black tabular-nums text-white ${r === "W" ? "bg-emerald-600" : r === "L" ? "bg-red-600" : "bg-zinc-500"}`}>{x.home.score ?? "-"} - {x.away.score ?? "-"}</span>
+            <span className="truncate font-semibold text-zinc-800">{x.away.name}</span>
+          </div>
+        );
+      })}
+      {list.length === 0 ? <p className="text-center text-sm text-zinc-400">—</p> : null}
+    </div>
+  );
 
   /* Ratings pitch (reference-style): starters on a green pitch with
      FOOTGOAL rating badges; horizontal on md+, vertical on phone so
@@ -6386,89 +6409,101 @@ function MatchView({
         {tab === "lineup" ? (
           displayLineups.length > 0 ? (
             <>
-              <section className="overflow-hidden rounded-2xl bg-zinc-900 shadow-sm">
-                <div className="px-4 pt-4 pb-1 text-center">
-                  <p className="text-lg font-extrabold text-white">
-                    {allConfirmed ? (match.state === "in" ? "Live Lineup" : "Confirmed Lineup") : anyPredicted ? "Predicted Lineup" : "Lineup"}
-                  </p>
-                  <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
-                    {([["names", "Names"], ["stats", "Season stats"], ["age", "Age"], ["height", "Height"], ["distance", "Distance"], ["speed", "Top speed"]] as const).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setLineupInfo(key)}
-                        className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-extrabold whitespace-nowrap ${lineupInfo === key ? "bg-zinc-600 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+              <section className="overflow-hidden rounded-2xl bg-[#079455] shadow-sm">
+                <div className="flex items-center gap-2 border-b border-white/25 px-3 py-3 text-white sm:px-4">
+                  <span className="flex min-w-0 flex-1 items-center gap-2">{displayLineups[0]?.logo ? <img src={displayLineups[0].logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}<span className="truncate font-extrabold">{displayLineups[0]?.team ?? match.home.name}</span><span className="shrink-0 font-bold text-emerald-100">{displayLineups[0]?.formation}</span></span>
+                  <span className="flex min-w-0 flex-1 items-center justify-end gap-2"><span className="shrink-0 font-bold text-emerald-100">{displayLineups[1]?.formation}</span><span className="truncate font-extrabold">{displayLineups[1]?.team ?? match.away.name}</span>{displayLineups[1]?.logo ? <img src={displayLineups[1].logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}</span>
                 </div>
-                <div className="relative mx-2 mb-3 overflow-hidden rounded-xl bg-zinc-950">
-                  <div className="pointer-events-none absolute inset-x-6 top-0 h-14 rounded-b-lg border-2 border-t-0 border-white/15" />
-                  <div className="pointer-events-none absolute inset-x-6 bottom-0 h-14 rounded-t-lg border-2 border-b-0 border-white/15" />
-                  <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/15" />
-                  <div className="relative">
-                    {displayLineups[0] ? pitchHalf(displayLineups[0], false) : null}
-                    <div className="mx-3 border-t border-white/20" />
-                    {displayLineups[1] ? pitchHalf(displayLineups[1], true) : null}
-                  </div>
-                </div>
-              </section>
-              <details open className="group rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-extrabold text-white [&::-webkit-details-marker]:hidden">Bench <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
-                <div className="mt-3 grid grid-cols-2 gap-4">{displayLineups.map(benchList)}</div>
-              </details>
-              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <p className="text-sm font-extrabold text-white">Coach</p>
-                <div className="mt-3 grid grid-cols-2 gap-4 text-center">
-                  {displayLineups.map((lu) => (
-                    <div key={`coach-${lu.team}`} className="flex flex-col items-center">
-                      {lu.coach ? <FaceImg key={`${lu.coach}-${wikiPics[normTeam(lu.coach)] ?? ""}`} srcs={[wikiPics[normTeam(lu.coach)]]} name={lu.coach} jersey="🧑‍🏫" size={64} ring={lu.color ?? "52525b"} /> : lu.logo ? <img src={lu.logo} alt="" className="h-16 w-16 object-contain" /> : null}
-                      <p className="mt-2 font-bold text-white">{lu.coach || "—"}</p>
-                      <p className="text-xs text-zinc-400">{lu.team}</p>
-                    </div>
+                <div className="flex gap-2 overflow-x-auto px-3 pt-3 pb-1 sm:px-4">
+                  {([["stats", "Season stats"], ["value", "Transfer value"], ["age", "Age"], ["country", "Country"]] as const).map(([key, label]) => (
+                    <button key={key} type="button" onClick={() => setLineupInfo(key)} className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-extrabold whitespace-nowrap ${lineupInfo === key ? "bg-white text-emerald-900" : "bg-emerald-800/70 text-white hover:bg-emerald-800"}`}>{label}</button>
                   ))}
                 </div>
+                <div className="relative h-[540px] sm:h-[580px]">
+                  <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+                    <g fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="2.5">
+                      <rect x="18" y="18" width="964" height="564" />
+                      <line x1="500" y1="18" x2="500" y2="582" />
+                      <circle cx="500" cy="300" r="82" />
+                      <rect x="18" y="132" width="148" height="336" />
+                      <rect x="834" y="132" width="148" height="336" />
+                      <rect x="18" y="218" width="58" height="164" />
+                      <rect x="924" y="218" width="58" height="164" />
+                      <path d="M166 238 A82 82 0 0 1 166 362" />
+                      <path d="M834 238 A82 82 0 0 0 834 362" />
+                      <path d="M18 42 A24 24 0 0 0 42 18" /><path d="M958 18 A24 24 0 0 0 982 42" />
+                      <path d="M982 558 A24 24 0 0 0 958 582" /><path d="M42 582 A24 24 0 0 0 18 558" />
+                    </g>
+                    <circle cx="500" cy="300" r="4" fill="rgba(255,255,255,0.85)" />
+                    <circle cx="116" cy="300" r="3.5" fill="rgba(255,255,255,0.85)" />
+                    <circle cx="884" cy="300" r="3.5" fill="rgba(255,255,255,0.85)" />
+                  </svg>
+                  {displayLineups[0] ? lineupHalfPlayers(displayLineups[0], 0) : null}
+                  {displayLineups[1] ? lineupHalfPlayers(displayLineups[1], 1) : null}
+                </div>
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 bg-white px-3 py-3 sm:px-4">
+                  {[0, 1].map((side) => {
+                    const lu = displayLineups[side];
+                    const team = side === 0 ? match.home : match.away;
+                    return side === 0 ? (
+                      <span key="coach-home" className="flex min-w-0 items-center gap-2.5">
+                        {lu?.coach ? <FaceImg key={`${lu.coach}-${wikiPics[normTeam(lu.coach)] ?? ""}`} srcs={[wikiPics[normTeam(lu.coach)]]} name={lu.coach} jersey="🧑‍🏫" size={40} ring={lu.color ?? "52525b"} /> : team.logo ? <img src={team.logo} alt="" className="h-10 w-10 object-contain" /> : null}
+                        <span className="truncate font-bold text-zinc-800">{lu?.coach || "—"}</span>
+                      </span>
+                    ) : (
+                      <span key="coach-away" className="flex min-w-0 items-center justify-end gap-2.5">
+                        <span className="truncate text-right font-bold text-zinc-800">{lu?.coach || "—"}</span>
+                        {lu?.coach ? <FaceImg key={`${lu.coach}-${wikiPics[normTeam(lu.coach)] ?? ""}`} srcs={[wikiPics[normTeam(lu.coach)]]} name={lu.coach} jersey="🧑‍🏫" size={40} ring={lu.color ?? "52525b"} /> : team.logo ? <img src={team.logo} alt="" className="h-10 w-10 object-contain" /> : null}
+                      </span>
+                    );
+                  }).reduce<ReactNode[]>((acc, el, i) => i === 0 ? [el, <span key="coach-label" className="font-extrabold text-zinc-800">Coach</span>] : [...acc, el], [])}
+                </div>
               </section>
-              <details open className="group rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-extrabold text-white [&::-webkit-details-marker]:hidden">Injured and suspended players <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
+              <details className="group rounded-2xl bg-white px-4 py-3.5 shadow-sm">
+                <summary className="flex cursor-pointer list-none items-center justify-center gap-2 text-sm font-extrabold text-zinc-800 [&::-webkit-details-marker]:hidden">Bench / Injured and suspended players <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
+                <div className="mt-4 grid grid-cols-2 gap-4">{displayLineups.map(benchList)}</div>
                 {allAbsences.length > 0 ? (
-                  <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-6">
+                  <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6 border-t border-zinc-100 pt-5">
                     {allAbsences.map((i, n) => {
                       const lu = displayLineups.find((t) => normTeam(t.team) === normTeam(i.team)) ?? displayLineups[0];
                       const suspended = /suspend|red card|ban/i.test(`${i.status} ${i.detail}`);
                       return (
-                        <button
-                          type="button"
-                          key={n}
-                          onClick={() => onPlayer?.({ id: i.id, name: i.player, team: i.team, league: match.league })}
-                          className="flex flex-col items-center text-center"
-                        >
-                          <span className="relative shrink-0">
-                            {playerFace(lu, { name: i.player, jersey: "", pos: "", starter: false, headshot: i.headshot }, 64)}
-                            <span className="absolute -right-1 -bottom-1 rounded-full bg-white px-0.5 text-[11px] shadow">{suspended ? "🟥" : "🩹"}</span>
-                          </span>
-                          <span className="min-w-0">
-                            <span className="mt-1.5 block max-w-full truncate text-sm font-bold text-white">{i.player}</span>
-                            <span className="block truncate text-xs text-zinc-400">{i.team}{i.age ? ` · ${i.age} yrs` : ""}</span>
-                            <span className="block text-xs text-zinc-400">{[i.status, i.detail].filter(Boolean).join(" · ") || (suspended ? "Suspended" : "Injured")}</span>
-                          </span>
+                        <button type="button" key={n} onClick={() => onPlayer?.({ id: i.id, name: i.player, team: i.team, league: match.league })} className="flex flex-col items-center text-center">
+                          <span className="relative shrink-0">{playerFace(lu, { name: i.player, jersey: "", pos: "", starter: false, headshot: i.headshot }, 56)}<span className="absolute -right-1 -bottom-1 rounded-full bg-white px-0.5 text-[11px] shadow">{suspended ? "🟥" : "🩹"}</span></span>
+                          <span className="mt-1.5 block max-w-full truncate text-sm font-bold text-zinc-800">{i.player}</span>
+                          <span className="block truncate text-xs text-zinc-500">{i.team}{i.age ? ` · ${i.age} yrs` : ""}</span>
+                          <span className="block text-xs text-zinc-500">{[i.status, i.detail].filter(Boolean).join(" · ") || (suspended ? "Suspended" : "Injured")}</span>
                         </button>
                       );
                     })}
                   </div>
-                ) : (
-                  <p className="mt-2 text-sm text-zinc-400">No injured or suspended players yet.</p>
-                )}
+                ) : null}
               </details>
-              <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm text-zinc-300">
-                  {[["🧤", "Saved penalties"], ["🟨", "Yellow card"], ["🅰️", "Assist"], ["🟥", "Red card"], ["⚽", "Goal"], ["🟨🟥", "Second yellow"], ["🔴⚽", "Own goal"], ["🩹", "Injured"], ["❌", "Missed penalty"], ["🌍", "International duty"], ["🔼", "Subbed on"], ["🔽", "Subbed off"], ["©", "Captain"]].map(([icon, label]) => (
-                    <p key={label} className="flex items-center gap-2.5"><span className="w-8 shrink-0 text-center">{icon}</span>{label}</p>
-                  ))}
-                </div>
-              </section>
+              {(homeForm.length > 0 || awayForm.length > 0) ? (
+                <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
+                  <p className="text-center font-extrabold text-zinc-800">Team form</p>
+                  <div className="mt-4 grid grid-cols-2 gap-4 sm:gap-8">
+                    {formRows(match.home.name, homeForm)}
+                    {formRows(match.away.name, awayForm)}
+                  </div>
+                </section>
+              ) : null}
+              {shownNews.length > 0 ? (
+                <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
+                  <p className="text-center font-extrabold text-zinc-800">News</p>
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                    {shownNews.slice(0, 4).map((a) => (
+                      <button type="button" key={a.id} onClick={() => onOpenArticle?.(a, shownNews)} className="flex items-center gap-3 text-left">
+                        <span className="min-w-0 flex-1">
+                          <span className="line-clamp-3 block text-sm leading-snug font-bold text-zinc-800">{articleHeadline(a)}</span>
+                          <span className="mt-1 block text-xs text-zinc-500">FOOTGOAL NEWS · {timeAgo(a.published)}</span>
+                        </span>
+                        <NewsImage article={a} className="h-20 w-28 shrink-0 rounded-xl" variant="card" />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
             </>
           ) : (
             <section className="rounded-2xl bg-white px-5 py-10 text-center shadow-sm">
