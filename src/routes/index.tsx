@@ -3594,10 +3594,12 @@ const DEFAULT_NOTIF_SOUNDS: Record<NotifEvent, number> = Object.fromEntries(
 ) as Record<NotifEvent, number>;
 
 /* ---------------- Monetization: ad slots + info pages ----------------
-   Slots are always labelled "Advertisement". With no AdSense publisher ID
-   and no affiliate banner set in Admin > Settings they show a placeholder.
-   With a publisher ID they load Google AdSense; the in-feed slot prefers
-   the affiliate banner when one is set. */
+   Slots are always labelled "Advertisement" and NEVER empty: with no
+   AdSense publisher ID and no affiliate banner set in Admin > Settings
+   they show the default 1xBet (in-feed/footer) or FOOTGOAL WhatsApp
+   (sidebar) banner. A set-but-unfilled AdSense slot (not approved yet,
+   no fill, script blocked) also falls back to those defaults. The
+   in-feed slot prefers the affiliate banner when one is set. */
 function AdSlot({
   variant,
   settings,
@@ -3606,7 +3608,13 @@ function AdSlot({
   settings: SiteSettings;
 }) {
   const pub = (settings.adsensePublisherId ?? "").trim();
-  const client = pub ? (pub.startsWith("ca-") ? pub : `ca-${pub}`) : "";
+  // Only a real-looking publisher ID counts; anything else typed in
+  // Admin is treated as unset so the default banner shows instead.
+  const client = /^(ca-)?pub-\d+$/.test(pub)
+    ? pub.startsWith("ca-")
+      ? pub
+      : `ca-${pub}`
+    : "";
   const affiliateLink = (settings.affiliateLink ?? "").trim();
   const affiliateText = (settings.affiliateBannerText ?? "").trim();
   const affiliateImage = (settings.affiliateBannerImageUrl ?? "").trim();
@@ -3614,8 +3622,11 @@ function AdSlot({
     Boolean(affiliateLink && (affiliateText || affiliateImage)) &&
     (variant !== "sidebar" || !client);
   const enabled = settings.adsEnabled !== false;
+  const insRef = useRef<HTMLElement | null>(null);
+  const [adsenseUnfilled, setAdsenseUnfilled] = useState(false);
 
   useEffect(() => {
+    setAdsenseUnfilled(false);
     if (!enabled || !client || showAffiliate) return;
     try {
       const w = window as unknown as { adsbygoogle?: unknown[] };
@@ -3630,8 +3641,24 @@ function AdSlot({
       w.adsbygoogle = w.adsbygoogle ?? [];
       w.adsbygoogle.push({});
     } catch {
-      /* placeholder text stays if AdSense cannot load */
+      setAdsenseUnfilled(true);
+      return;
     }
+    // If Google does not fill the slot shortly (not approved / no fill),
+    // swap in the default banner so the slot is never blank.
+    let checks = 0;
+    const timer = window.setInterval(() => {
+      checks += 1;
+      const ins = insRef.current;
+      const status = ins?.getAttribute("data-ad-status");
+      if (status === "filled") {
+        window.clearInterval(timer);
+      } else if (status === "unfilled" || checks >= 6) {
+        window.clearInterval(timer);
+        if (status !== "filled") setAdsenseUnfilled(true);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
   }, [enabled, client, showAffiliate]);
 
   if (!enabled) return null;
@@ -3661,8 +3688,9 @@ function AdSlot({
           ) : null}
           {affiliateText ? <span className="block px-4 py-2">{affiliateText}</span> : null}
         </a>
-      ) : client ? (
+      ) : client && !adsenseUnfilled ? (
         <ins
+          ref={insRef as never}
           className="adsbygoogle mt-1 block min-h-[50px] w-full"
           style={{ display: "block" }}
           data-ad-client={client}
