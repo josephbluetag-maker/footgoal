@@ -5538,8 +5538,6 @@ function MatchView({
   const [refereeCountry, setRefereeCountry] = useState("");
   const [fallbackWeather, setFallbackWeather] = useState("");
   const [showAllAbsences, setShowAllAbsences] = useState(false);
-  const [winVote, setWinVote] = useState<string>(() => { try { return localStorage.getItem(`footgoal-vote-${match.id}`) ?? ""; } catch { return ""; } });
-  const [motmVote, setMotmVote] = useState<string>(() => { try { return localStorage.getItem(`footgoal-motm-${match.id}`) ?? ""; } catch { return ""; } });
   const [reactions, setReactions] = useState<Record<string, string>>(() => { try { return JSON.parse(localStorage.getItem(`footgoal-reactions-${match.id}`) ?? "{}") as Record<string, string>; } catch { return {}; } });
   const react = (key: string, emoji: string) => setReactions((prev) => {
     const next = { ...prev };
@@ -6714,44 +6712,6 @@ function MatchView({
                 </ul>
               </section>
             ) : null}
-            {(() => {
-              const strength = (list: Match[], team: string, row: Row | undefined) => {
-                const formPts = list.reduce((sum, x) => sum + (resultOf(x, team) === "W" ? 3 : resultOf(x, team) === "D" ? 1 : 0), 0);
-                const ppg = row && Number(row.p) > 0 ? Number(row.pts) / Number(row.p) : 1.3;
-                return 10 + formPts * 1.6 + ppg * 7;
-              };
-              const hs = strength(homeForm, match.home.name, homeRow) + 4;
-              const as = strength(awayForm, match.away.name, awayRow);
-              const ds = (hs + as) * 0.34;
-              const total = hs + as + ds;
-              const pct = (v: number, key: string) => Math.round((v / total) * 100) + (winVote === key ? 1 : 0);
-              const options = [
-                { key: "home", label: match.home.name, logo: match.home.logo, value: pct(hs, "home") },
-                { key: "draw", label: "Draw", logo: undefined as string | undefined, value: pct(ds, "draw") },
-                { key: "away", label: match.away.name, logo: match.away.logo, value: pct(as, "away") },
-              ];
-              return (
-                <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                  <p className="font-extrabold text-white">Who will win?</p>
-                  <div className="mt-3 flex items-center justify-between gap-2 text-center">
-                    {options.map((o) => (
-                      <button type="button" key={o.key}
-                        onClick={() => { setWinVote(o.key); try { localStorage.setItem(`footgoal-vote-${match.id}`, o.key); } catch { /* ignore */ } }}
-                        className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-2 ${winVote === o.key ? "bg-emerald-900/70 ring-1 ring-emerald-400" : "hover:bg-zinc-800"}`}>
-                        {o.logo ? <img src={o.logo} alt="" className="h-9 w-9 object-contain" loading="lazy" /> : <span className="flex h-9 w-9 items-center justify-center text-lg">🤝</span>}
-                        <span className="w-full truncate text-xs font-bold text-zinc-300">{o.label}</span>
-                        <span className="text-base font-black text-white tabular-nums">{o.value}%</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-zinc-700">
-                    <span style={{ width: `${options[0].value}%`, backgroundColor: `#${homeColor}` }} />
-                    <span className="bg-zinc-400" style={{ width: `${options[1].value}%` }} />
-                    <span className="flex-1" style={{ backgroundColor: `#${awayColor}` }} />
-                  </div>
-                </section>
-              );
-            })()}
             {(homeScorer || awayScorer) ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
                 <p className="font-extrabold text-white">👟 Top scorers {currentSeasonLabel()} · {league.name}</p>
@@ -7046,36 +7006,8 @@ function MatchView({
           const state = liveScore?.state ?? match.state;
           const playerOf = (c: CommentaryItem) => c.player || displayLineups.flatMap((t) => t.players).find((pl) => c.text.includes(pl.name))?.name || "";
           const teamOf = (c: CommentaryItem) => c.team || (normTeam(c.text).includes(normTeam(match.home.name)) ? match.home.name : normTeam(c.text).includes(normTeam(match.away.name)) ? match.away.name : "");
-          const motmOptions = playerStats.filter((x) => x.rating !== null).slice(0, 4);
           return (
           <>
-          <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-            <p className="font-extrabold text-white">🗳️ Who will win?</p>
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {([["home", match.home.name], ["draw", "Draw"], ["away", match.away.name]] as const).map(([key, label]) => (
-                <button key={key} type="button" onClick={() => { setWinVote(key); try { localStorage.setItem(`footgoal-vote-${match.id}`, key); } catch { /* ignore */ } }}
-                  className={`min-w-0 rounded-xl px-2 py-2.5 text-sm font-extrabold ${winVote === key ? "bg-emerald-600 text-white ring-1 ring-emerald-300" : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"}`}>
-                  <span className="block truncate">{label}</span>
-                  {winVote === key ? <span className="block text-[11px] font-bold text-emerald-100">Your vote ✓</span> : null}
-                </button>
-              ))}
-            </div>
-            {motmOptions.length > 0 ? (
-              <>
-                <p className="mt-4 font-extrabold text-white">⭐ Man of the match?</p>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {motmOptions.map((pl) => (
-                    <button key={`${pl.team}-${pl.name}`} type="button" onClick={() => { setMotmVote(pl.name); try { localStorage.setItem(`footgoal-motm-${match.id}`, pl.name); } catch { /* ignore */ } }}
-                      className={`flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left ${motmVote === pl.name ? "bg-sky-600 text-white ring-1 ring-sky-300" : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"}`}>
-                      <span className="min-w-0 flex-1"><span className="block text-[13px] leading-tight font-extrabold break-words">{pl.name}</span><span className="block text-[11px] leading-tight break-words opacity-80">{pl.team}{motmVote === pl.name ? " · Your vote ✓" : ""}</span></span>
-                      <span className="shrink-0 rounded-full bg-black/30 px-2 py-0.5 text-xs font-black tabular-nums">{pl.rating?.toFixed(1)}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : null}
-            <p className="mt-3 text-[11px] font-semibold text-zinc-500">Votes are saved on your device — your pick, no fake totals.</p>
-          </section>
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
               🎙️ Live commentary
