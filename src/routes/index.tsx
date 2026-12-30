@@ -4840,7 +4840,7 @@ function PlayerView({ player, onBack }: { player: PlayerRef; onBack: () => void 
    before kickoff) the Lineup tab shows a clearly labelled Predicted
    Lineup built from each team's last match XI (squad fallback), then
    auto-refresh switches it to the confirmed/live lineup on its own. */
-type MatchTab = "facts" | "commentary" | "lineup" | "ratings" | "table" | "stats" | "h2h";
+type MatchTab = "facts" | "commentary" | "lineup" | "table" | "stats" | "h2h";
 type LineupPlayer = { id?: string; name: string; jersey: string; pos: string; starter: boolean; headshot?: string; age?: number; height?: string; country?: string; goals?: number; assists?: number; captain?: boolean; subbedIn?: boolean; subbedOut?: boolean };
 type TeamLineup = { team: string; id?: string; logo?: string; color?: string; altColor?: string; formation: string; coach: string; players: LineupPlayer[]; predicted?: boolean; source?: string };
 type H2HGame = { date: string; home: string; away: string; homeScore: string; awayScore: string; league: string; state: string };
@@ -5510,7 +5510,6 @@ function MatchView({
   const [predicted, setPredicted] = useState<TeamLineup[]>([]);
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
   const [lineupInfo, setLineupInfo] = useState<"stats" | "value" | "age" | "country">("stats");
-  const [ratingsInfo, setRatingsInfo] = useState<"ratings" | "stats" | "age" | "height" | "country">("ratings");
   const [injuries, setInjuries] = useState<Injury[]>([]);
   const [wikiPics, setWikiPics] = useState<Record<string, string>>({});
   /* Squad-roster bio (age/height/country/headshot) keyed by athlete id
@@ -6111,7 +6110,6 @@ function MatchView({
   })();
   const topRatedOf = (team: string) => playerStats.filter((x) => normTeam(x.team) === normTeam(team) && x.rating !== null).slice(0, 3);
   const ratedOf = (team: string) => playerStats.filter((x) => normTeam(x.team) === normTeam(team) && x.rating !== null);
-  const unusedOf = (team: string) => playerStats.filter((x) => normTeam(x.team) === normTeam(team) && x.rating === null);
   const playerOfMatch = playerStats.find((x) => x.rating !== null) ?? null;
   const matchState = liveScore?.state ?? match.state;
   const biggestOf = (team: string, win: boolean) => {
@@ -6254,11 +6252,17 @@ function MatchView({
     return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? "🅰️" : "", st.yellow ? (st.yellow > 1 ? "🟨🟥" : "🟨") : "", st.red ? "🟥" : "", st.ownGoals ? "🔴⚽" : "", p.subbedIn || st.subbedIn ? "🔼" : "", p.subbedOut || st.subbedOut ? "🔽" : ""].filter(Boolean).join("");
   };
   const isPotm = (st?: PlayerStat) => Boolean(st && playerOfMatch && ((st.id && playerOfMatch.id && st.id === playerOfMatch.id) || (normTeam(st.name) === normTeam(playerOfMatch.name) && normTeam(st.team) === normTeam(playerOfMatch.team))));
+  /* Live rating badge on every lineup player (no separate Ratings
+     tab): playerStats refreshes with the 1s live summary poll, so
+     badges move as the match goes on. Colour scale: 8+ deep green,
+     7+ green, 6.5+ lime, 6+ amber, 5.5+ orange, below red;
+     player of the match sky with a star. */
   const ratingBadge = (p: LineupPlayer) => {
     const st = statOf(p);
     if (!st || st.rating === null) return null;
     const potm = isPotm(st);
-    return <span className={`absolute -top-1.5 -right-2 rounded-full px-1.5 py-px text-[10px] font-black whitespace-nowrap text-white shadow ${potm ? "bg-sky-500" : st.rating >= 7 ? "bg-emerald-500" : st.rating >= 6 ? "bg-orange-500" : "bg-red-500"}`}>{st.rating.toFixed(1)}{potm ? " ★" : ""}</span>;
+    const tone = potm ? "bg-sky-500" : st.rating >= 8 ? "bg-emerald-700" : st.rating >= 7 ? "bg-emerald-500" : st.rating >= 6.5 ? "bg-lime-600" : st.rating >= 6 ? "bg-amber-500" : st.rating >= 5.5 ? "bg-orange-600" : "bg-red-600";
+    return <span className={`absolute -top-1.5 -right-2.5 z-20 rounded-full px-1.5 py-px text-[10px] font-black whitespace-nowrap text-white tabular-nums shadow ring-1 ring-white/70 transition-colors duration-500 ${tone}`}>{st.rating.toFixed(1)}{potm ? " ★" : ""}</span>;
   };
   const pitchChip = (lu: TeamLineup, p: LineupPlayer) => (
     <button
@@ -6280,7 +6284,7 @@ function MatchView({
     const rs = ratedOf(lu.team).map((x) => x.rating).filter((r): r is number => r !== null);
     return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
   };
-  const ratingColor = (r: number) => (r >= 7 ? "bg-emerald-500" : r >= 6 ? "bg-amber-500" : "bg-red-500");
+  const ratingColor = (r: number) => (r >= 8 ? "bg-emerald-700" : r >= 7 ? "bg-emerald-500" : r >= 6.5 ? "bg-lime-600" : r >= 6 ? "bg-amber-500" : r >= 5.5 ? "bg-orange-600" : "bg-red-600");
   const teamHeader = (lu: TeamLineup) => {
     const avg = teamAvgRating(lu);
     return (
@@ -6320,7 +6324,7 @@ function MatchView({
         <div className="space-y-4">
           {subs.length > 0 ? subs.map((pl) => (
             <button type="button" key={`sub-${pl.jersey}-${pl.name}`} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })} className="flex w-full flex-col items-center text-center">
-              <span className="relative">{playerFace(lu, pl, 52)}</span>
+              <span className="relative">{playerFace(lu, pl, 52)}{ratingBadge(pl)}</span>
               <span className="mt-1.5 max-w-full truncate text-sm font-bold text-zinc-800">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}</span>
               <span className="text-xs font-bold text-zinc-500">{positionLabel(pl).abbr}</span>
               {playerSub(pl) ? <span className="text-xs text-zinc-400">{playerSub(pl)}</span> : null}
@@ -6344,7 +6348,7 @@ function MatchView({
     const sub = playerSub(p);
     return (
     <button type="button" key={`lc-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[68px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[88px]" style={{ position: "absolute", zIndex: 10 + ctx.line }}>
-      <span className="relative rounded-full bg-white/95 p-[2px] shadow-md">{playerFace(lu, p, 42)}</span>
+      <span className="relative rounded-full bg-white/95 p-[2px] shadow-md">{playerFace(lu, p, 42)}{ratingBadge(p)}</span>
       <span className="mt-1 max-w-full truncate rounded-md bg-black/65 px-1.5 py-0.5 text-[11px] leading-tight font-bold text-white sm:text-xs">{p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}</span>
       <span className={`mt-0.5 rounded-md px-1.5 py-px text-[10px] leading-tight font-black tracking-wide text-white shadow ${roleColor}`}>{role.abbr}</span>
       {sub ? <span className="mt-0.5 max-w-full truncate text-[10px] font-bold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">{sub}</span> : null}
@@ -6382,173 +6386,6 @@ function MatchView({
       {list.length === 0 ? <p className="text-center text-sm text-zinc-400">—</p> : null}
     </div>
   );
-
-  /* Ratings pitch (reference-style): starters on a green pitch with
-     FOOTGOAL rating badges; horizontal on md+, vertical on phone so
-     names/badges stay legible at 360px. */
-  const subOffClock = (p: LineupPlayer) => {
-    const ev = keyEvents.find((e) => /substitution/i.test(e.type) && e.assist && normTeam(e.assist) === normTeam(p.name));
-    return ev?.clock || (ev ? `${ev.minute}'` : "");
-  };
-  const pitchIcons = (p: LineupPlayer) => {
-    const st = statOf(p);
-    if (!st) return "";
-    return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? `🅰️${st.assists > 1 ? st.assists : ""}` : "", st.yellow ? (st.yellow > 1 ? "🟨🟥" : "🟨") : "", st.red && st.yellow <= 1 ? "🟥" : "", st.ownGoals ? "🔴⚽" : ""].filter(Boolean).join(" ");
-  };
-  const ratingsSubLine = (p: LineupPlayer) => {
-    const bio = bioOf(p);
-    if (ratingsInfo === "stats") return seasonStatOf(p);
-    if (ratingsInfo === "age") return (p.age ?? bio?.age) ? `${p.age ?? bio?.age} yrs` : "—";
-    if (ratingsInfo === "height") return p.height ?? bio?.height ?? "—";
-    if (ratingsInfo === "country") return p.country ?? bio?.country ?? "—";
-    return "";
-  };
-  const ratingsChip = (lu: TeamLineup, p: LineupPlayer, wide: boolean) => {
-    const off = (p.subbedOut || statOf(p)?.subbedOut) ? subOffClock(p) : "";
-    const icons = pitchIcons(p);
-    const sub = ratingsSubLine(p);
-    return (
-      <button
-        type="button"
-        key={`rp-${lu.team}-${p.jersey}-${p.name}`}
-        onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })}
-        className={`flex min-w-0 flex-col items-center text-center ${wide ? "w-full max-w-[80px]" : "w-[60px]"}`}
-      >
-        <span className="relative">
-          {playerFace(lu, p, wide ? 44 : 36)}
-          {ratingBadge(p)}
-          {/* Sub-off minute sits centred under the face, never beside the
-              rating badge: top-left overlapped it on narrow chips and hid
-              the POTM 10.0. Name gets extra top margin when pill shows. */}
-          {off ? <span className="absolute -bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-white px-1 py-px text-[9px] font-black whitespace-nowrap text-red-600 shadow">{off} 🔽</span> : null}
-        </span>
-        <span className={`${off ? "mt-3" : "mt-1"} w-full leading-tight font-bold break-words text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${wide ? "text-xs" : "text-[11px]"}`}>
-          {p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").length === 2 && p.name.length <= 12 ? p.name : p.name.split(" ").slice(-1)[0]}
-        </span>
-        {icons ? <span className="text-[11px] leading-tight">{icons}</span> : null}
-        {sub ? <span className="w-full truncate text-[10px] font-semibold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{sub}</span> : null}
-      </button>
-    );
-  };
-  const ratingsPitch = displayLineups.length === 2 ? (() => {
-    const [homeLu, awayLu] = displayLineups;
-    const homeAvg = teamAvgRating(homeLu);
-    const awayAvg = teamAvgRating(awayLu);
-    const avgBadge = (avg: number | null) => avg !== null ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-black text-white tabular-nums ${ratingColor(avg)}`}>{avg.toFixed(1)}</span> : null;
-    const vHalf = (lu: TeamLineup, flip: boolean) => {
-      const lines = formationLines(lu);
-      const shown = flip ? [...lines].reverse() : lines;
-      return (
-        <div className="space-y-5 px-1 py-5">
-          {shown.map((line, i) => (
-            <div key={i} className="flex items-start justify-center gap-1">
-              {line.map((pl) => ratingsChip(lu, pl, false))}
-            </div>
-          ))}
-        </div>
-      );
-    };
-    const hHalf = (lu: TeamLineup, flip: boolean) => {
-      const lines = formationLines(lu);
-      const shown = flip ? [...lines].reverse() : lines;
-      return (
-        <div className="flex min-h-[640px] min-w-0 flex-1 items-stretch justify-between gap-2 px-2 py-4">
-          {shown.map((line, i) => (
-            <div key={i} className="flex min-w-0 flex-1 flex-col items-center justify-around gap-1">
-              {line.map((pl) => ratingsChip(lu, pl, true))}
-            </div>
-          ))}
-        </div>
-      );
-    };
-    return (
-      <section className="fg-rp overflow-hidden rounded-2xl bg-emerald-700 shadow-sm">
-        <style>{`
-          .fg-rp{container-type:inline-size}
-          .fg-rp-v{display:block}
-          .fg-rp-h{display:none}
-          @container (min-width:760px){
-            .fg-rp-v{display:none}
-            .fg-rp-h{display:block}
-          }
-        `}</style>
-        <div className="flex items-center gap-2 bg-[#0a3d2a] px-3 py-2.5 text-white">
-          {avgBadge(homeAvg)}
-          {homeLu.logo ? <img src={homeLu.logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}
-          <p className="min-w-0 flex-1 leading-tight"><span className="block truncate font-extrabold">{homeLu.team}</span>{homeLu.formation ? <span className="block text-xs font-semibold text-emerald-200">{homeLu.formation}</span> : null}</p>
-          <p className="min-w-0 flex-1 text-right leading-tight"><span className="block truncate font-extrabold">{awayLu.team}</span>{awayLu.formation ? <span className="block text-xs font-semibold text-emerald-200">{awayLu.formation}</span> : null}</p>
-          {awayLu.logo ? <img src={awayLu.logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}
-          {avgBadge(awayAvg)}
-        </div>
-        <div className="flex gap-2 overflow-x-auto px-3 pt-3 pb-1">
-          {([["ratings", "Ratings"], ["stats", "Season stats"], ["age", "Age"], ["height", "Height"], ["country", "Country"]] as const).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setRatingsInfo(key)}
-              className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-extrabold whitespace-nowrap ${ratingsInfo === key ? "bg-white text-emerald-900" : "bg-emerald-800/80 text-emerald-50 hover:bg-emerald-800"}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {/* Narrow container (phone, or desktop with sidebars): vertical
-            pitch, home top, away bottom. Container query, not viewport:
-            at 1024px viewport the main column is only ~440px, and the
-            horizontal pitch (10 x 84px columns) clipped the away XI. */}
-        <div className="fg-rp-v relative">
-          <div className="pointer-events-none absolute inset-x-8 top-0 h-12 rounded-b-lg border-2 border-t-0 border-white/20" />
-          <div className="pointer-events-none absolute inset-x-8 bottom-0 h-12 rounded-t-lg border-2 border-b-0 border-white/20" />
-          <div className="pointer-events-none absolute top-1/2 left-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/20" />
-          <div className="relative">
-            {vHalf(homeLu, false)}
-            <div className="mx-3 border-t-2 border-white/25" />
-            {vHalf(awayLu, true)}
-          </div>
-        </div>
-        {/* Wide container (>=760px): horizontal pitch like the reference */}
-        <div className="fg-rp-h relative">
-          <div className="pointer-events-none absolute top-1/2 left-0 h-56 w-16 -translate-y-1/2 rounded-r-lg border-2 border-l-0 border-white/20" />
-          <div className="pointer-events-none absolute top-1/2 right-0 h-56 w-16 -translate-y-1/2 rounded-l-lg border-2 border-r-0 border-white/20" />
-          <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 border-l-2 border-white/25" />
-          <div className="pointer-events-none absolute top-1/2 left-1/2 h-36 w-36 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/20" />
-          <div className="relative flex">
-            {hHalf(homeLu, false)}
-            {hHalf(awayLu, true)}
-          </div>
-        </div>
-        {/* Compact substitute ratings: pitch shows starters only, so
-            subs who played keep their rating as small chips here —
-            no sorted list under the pitch (user removed it). */}
-        {[homeLu, awayLu].map((lu) => {
-          const onPitch = new Set(formationLines(lu).flat().map((pl) => normTeam(pl.name)));
-          const subs = lu.players
-            .filter((pl) => !onPitch.has(normTeam(pl.name)))
-            .map((pl) => ({ pl, st: statOf(pl) }))
-            .filter((x) => x.st && x.st.rating !== null)
-            .sort((a, b) => (b.st!.rating ?? 0) - (a.st!.rating ?? 0));
-          if (subs.length === 0) return null;
-          return (
-            <div key={`rsubs-${lu.team}`} className="flex items-center gap-2 overflow-x-auto bg-emerald-800/70 px-3 py-2">
-              <span className="shrink-0 text-[11px] font-extrabold tracking-wide text-emerald-100 uppercase">{lu.team} subs</span>
-              {subs.map(({ pl, st }) => (
-                <button
-                  key={`rsub-${lu.team}-${pl.jersey}-${pl.name}`}
-                  type="button"
-                  onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })}
-                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-950/60 py-1 pr-1 pl-2.5 text-xs font-bold whitespace-nowrap text-white"
-                >
-                  {pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}{pitchIcons(pl) ? ` ${pitchIcons(pl)}` : ""}
-                  <span className={`rounded-full px-1.5 py-px text-[11px] font-black tabular-nums ${isPotm(st) ? "bg-sky-500" : ratingColor(st!.rating ?? 0)}`}>{st!.rating?.toFixed(1)}{isPotm(st) ? " ★" : ""}</span>
-                </button>
-              ))}
-            </div>
-          );
-        })}
-        <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">FOOTGOAL rating from match stats{matchState === "in" ? " · updates live" : matchState === "post" ? " · full time" : ""} · ★ player of the match</p>
-      </section>
-    );
-  })() : null;
 
   return (
     <main className="min-w-0 scroll-mt-24">
@@ -6617,7 +6454,6 @@ function MatchView({
             ["facts", "Facts"],
             ["commentary", "Commentary"],
             ["lineup", "Lineup"],
-            ["ratings", "Ratings"],
             ["table", "Table"],
             ["stats", "Stats"],
             ["h2h", "H2H"],
@@ -6827,9 +6663,9 @@ function MatchView({
             ) : null}
             {(topRatedOf(match.home.name).length > 0 || topRatedOf(match.away.name).length > 0) ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                <button type="button" onClick={() => setTab("ratings")} className="flex w-full items-center justify-between text-left">
+                <button type="button" onClick={() => setTab("lineup")} className="flex w-full items-center justify-between text-left">
                   <span className="font-extrabold text-white">{matchState === "post" ? "⭐ Player ratings" : "Top rated"}</span>
-                  <span className="text-xs font-extrabold text-amber-400">All ratings ›</span>
+                  <span className="text-xs font-extrabold text-amber-400">Lineup ratings ›</span>
                 </button>
                 {matchState === "post" && playerOfMatch ? <p className="mt-1 text-xs font-bold text-zinc-400">Player of the match: {playerOfMatch.name} ({playerOfMatch.team}) · {playerOfMatch.rating?.toFixed(1)}</p> : null}
                 <div className="mt-3 space-y-3">
@@ -7009,6 +6845,7 @@ function MatchView({
                     );
                   }).reduce<ReactNode[]>((acc, el, i) => i === 0 ? [el, <span key="coach-label" className="font-extrabold text-zinc-800">Coach</span>] : [...acc, el], [])}
                 </div>
+                {playerStats.some((x) => x.rating !== null) ? <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">FOOTGOAL rating on each player{matchState === "in" ? " · updates live as the match goes on" : matchState === "post" ? " · full time" : ""} · ★ player of the match</p> : null}
               </section>
               <details className="group rounded-2xl bg-white px-4 py-3.5 shadow-sm">
                 <summary className="flex cursor-pointer list-none items-center justify-center gap-2 text-sm font-extrabold text-zinc-800 [&::-webkit-details-marker]:hidden">Bench / Injured and suspended players <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
@@ -7289,66 +7126,6 @@ function MatchView({
           </>
           );
         })() : null}
-
-        {tab === "ratings" ? (
-          playerStats.some((x) => x.rating !== null) ? (
-            ratingsPitch ?? (
-            <>
-              {/* Thin-feed fallback only: no lineups for a pitch, so the
-                  sorted list stays here instead of a blank tab. When the
-                  pitch renders, it is the whole Ratings tab. */}
-              {playerOfMatch ? (
-                <section className="overflow-hidden rounded-2xl bg-[#0a3d2a] px-4 py-4 text-white shadow-sm">
-                  <p className="text-xs font-black tracking-wide text-amber-300 uppercase">{matchState === "post" ? "⭐ Player of the match" : "⭐ Top rated so far"}</p>
-                  <button type="button" onClick={() => onPlayer?.({ id: playerOfMatch.id, name: playerOfMatch.name, team: playerOfMatch.team, league: match.league })} className="mt-3 flex w-full items-center gap-3 text-left">
-                    {playerPic(playerOfMatch.name, playerOfMatch.team, 56)}
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-lg leading-tight font-black break-words">{playerOfMatch.name}</span>
-                      <span className="block text-sm font-semibold text-emerald-100/80">{playerOfMatch.team}{playerOfMatch.pos ? ` · ${playerOfMatch.pos}` : ""}{playerOfMatch.goals ? ` · ⚽${playerOfMatch.goals}` : ""}{playerOfMatch.assists ? ` · 🅰️${playerOfMatch.assists}` : ""}</span>
-                    </span>
-                    <span className={`shrink-0 rounded-full px-3 py-1 text-lg font-black tabular-nums ${(playerOfMatch.rating ?? 0) >= 7 ? "bg-emerald-500" : (playerOfMatch.rating ?? 0) >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{playerOfMatch.rating?.toFixed(1)}</span>
-                  </button>
-                </section>
-              ) : null}
-              {[match.home, match.away].map((side) => {
-                const rated = ratedOf(side.name);
-                const unused = unusedOf(side.name);
-                if (rated.length === 0 && unused.length === 0) return null;
-                const avg = rated.length ? rated.reduce((sum, x) => sum + (x.rating ?? 0), 0) / rated.length : null;
-                return (
-                  <section key={side.name} className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
-                    <div className="flex items-center gap-2">
-                      {side.logo ? <img src={side.logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}
-                      <p className="min-w-0 flex-1 font-extrabold break-words text-white">{side.name}</p>
-                      {avg !== null ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-black text-white tabular-nums ${avg >= 7 ? "bg-emerald-500" : avg >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{avg.toFixed(1)}</span> : null}
-                    </div>
-                    <div className="mt-2 divide-y divide-zinc-800">
-                      {rated.map((pl) => (
-                        <button type="button" key={`${pl.team}-${pl.name}`} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: pl.team, league: match.league })} className="flex w-full items-center gap-3 py-2.5 text-left">
-                          {playerPic(pl.name, pl.team, 40)}
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm leading-snug font-bold break-words text-white">{pl.jersey ? `${pl.jersey} ` : ""}{pl.name}{pl.goals ? ` ⚽${pl.goals > 1 ? pl.goals : ""}` : ""}{pl.assists ? ` 🅰️${pl.assists > 1 ? pl.assists : ""}` : ""}{pl.yellow ? " 🟨" : ""}{pl.red ? " 🟥" : ""}{pl.ownGoals ? " 🔴⚽" : ""}</span>
-                            <span className="block text-xs text-zinc-400">{[pl.pos, pl.subbedIn ? "Sub on" : pl.subbedOut ? "Sub off" : pl.starter ? "Starter" : "", pl.minutes ? `${pl.minutes}'` : ""].filter(Boolean).join(" · ")}</span>
-                          </span>
-                          <span className={`shrink-0 rounded-full px-2.5 py-0.5 font-black text-white tabular-nums ${(pl.rating ?? 0) >= 7 ? "bg-emerald-500" : (pl.rating ?? 0) >= 6 ? "bg-amber-500" : "bg-red-500"}`}>{pl.rating?.toFixed(1)}</span>
-                        </button>
-                      ))}
-                    </div>
-                    {unused.length > 0 ? (
-                      <p className="mt-3 border-t border-zinc-800 pt-3 text-xs leading-relaxed text-zinc-500"><span className="font-bold text-zinc-400">Unused subs:</span> {unused.map((x) => x.name).join(", ")}</p>
-                    ) : null}
-                  </section>
-                );
-              })}
-              <p className="px-1 text-center text-[11px] font-semibold text-zinc-400">FOOTGOAL rating from match stats{matchState === "in" ? " · updates live" : ""}</p>
-            </>
-            )
-          ) : (
-            <section className="rounded-2xl bg-white px-4 py-10 text-center shadow-sm">
-              <p className="text-sm text-zinc-400">{matchState === "pre" ? `Player ratings appear once the match starts — kickoff ${fmtTime(match.date)} WAT. After full time, every player's rating drops here.` : loading ? "Loading player ratings…" : "No player ratings in the data feed yet. This page keeps checking automatically."}</p>
-            </section>
-          )
-        ) : null}
 
         {tab === "stats" ? (
           matchStats.length > 0 ? (
@@ -9262,7 +9039,7 @@ type RouteState = {
 };
 const ROUTE_KEY = "footgoal-route-v1";
 const LEAGUE_TAB_KEYS: LeagueTab[] = ["overview", "table", "fixtures", "players", "teams", "transfers", "seasons", "news"];
-const MATCH_TAB_KEYS: MatchTab[] = ["facts", "commentary", "lineup", "ratings", "table", "stats", "h2h"];
+const MATCH_TAB_KEYS: MatchTab[] = ["facts", "commentary", "lineup", "table", "stats", "h2h"];
 const FILTER_KEYS: Filter[] = ["all", "live", "finished", "upcoming", "favorites", "following", "ontv"];
 function dateKey(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
