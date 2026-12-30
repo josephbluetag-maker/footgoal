@@ -2151,7 +2151,6 @@ function MatchRow({
               {m.home.name}
             </span>
             <TeamLogo team={m.home} />
-            {live ? <LiveResultDot mine={m.home.score} theirs={m.away.score} /> : null}
           </span>
           <span
             className={`text-center text-sm font-extrabold tabular-nums sm:text-base ${
@@ -2161,7 +2160,6 @@ function MatchRow({
             {m.state === "pre" ? "vs" : `${m.home.score ?? 0} - ${m.away.score ?? 0}`}
           </span>
           <span className="flex min-w-0 items-center gap-2">
-            {live ? <LiveResultDot mine={m.away.score} theirs={m.home.score} /> : null}
             <TeamLogo team={m.away} />
             <span
               role={onTeam ? "button" : undefined}
@@ -6446,7 +6444,6 @@ function MatchView({
             <TeamLogo team={match.home} size={56} />
             <span className="flex w-full min-w-0 items-center justify-center gap-1.5">
               <button type="button" onClick={() => onTeam?.({ id: match.home.id, name: match.home.name, logo: match.home.logo, league: match.league })} className="min-w-0 truncate font-extrabold hover:underline">{match.home.name}</button>
-              {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.home ?? match.home.score} theirs={liveScore?.away ?? match.away.score} size={12} /> : null}
             </span>
           </div>
           <div className="text-center">
@@ -6459,9 +6456,7 @@ function MatchView({
             ) : (
               <>
                 <p className="flex items-center justify-center gap-2 text-4xl font-black tabular-nums">
-                  {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.home ?? match.home.score} theirs={liveScore?.away ?? match.away.score} size={12} /> : null}
                   <span>{liveScore?.home ?? match.home.score ?? 0} - {liveScore?.away ?? match.away.score ?? 0}</span>
-                  {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.away ?? match.away.score} theirs={liveScore?.home ?? match.home.score} size={12} /> : null}
                 </p>
                 <p className={`mt-1 text-sm font-extrabold ${(liveScore?.state ?? match.state) === "in" ? "text-red-300" : "text-emerald-200"}`}>
                   {(liveScore?.state ?? match.state) === "in" ? <>● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={liveScore?.detail || match.detail} period={liveScore?.period ?? match.period} receivedAt={liveScore?.clockReceivedAt ?? match.clockReceivedAt} statusName={liveScore?.statusName ?? match.statusName} /></> : "Full time"}
@@ -6472,7 +6467,6 @@ function MatchView({
           <div className="flex min-w-0 flex-col items-center gap-2 text-center">
             <TeamLogo team={match.away} size={56} />
             <span className="flex w-full min-w-0 items-center justify-center gap-1.5">
-              {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.away ?? match.away.score} theirs={liveScore?.home ?? match.home.score} size={12} /> : null}
               <button type="button" onClick={() => onTeam?.({ id: match.away.id, name: match.away.name, logo: match.away.logo, league: match.league })} className="min-w-0 truncate font-extrabold hover:underline">{match.away.name}</button>
             </span>
           </div>
