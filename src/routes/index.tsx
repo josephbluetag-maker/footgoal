@@ -9401,6 +9401,7 @@ function parseRoute(hash: string, todayKey: string, storedMatch?: Match | null, 
 export function FootGoal() {
   const [today] = useState<Date>(() => new Date());
   const [day, setDay] = useState<Date>(() => new Date());
+  const [dateWindow, setDateWindow] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [focusLeague, setFocusLeague] = useState<LeagueCode | null>(null);
@@ -11358,22 +11359,39 @@ export function FootGoal() {
           />
         ) : (
         <main id="matches" className="min-w-0 scroll-mt-24">
-          {/* Date strip */}
-          <div className="mb-2.5 grid grid-cols-7 overflow-hidden rounded-2xl bg-white shadow-sm">
-            {[-3, -2, -1, 0, 1, 2, 3].map((offset) => {
+          {/* Date strip with week arrows */}
+          <div className="mb-2.5 flex overflow-hidden rounded-2xl bg-white shadow-sm">
+            <button
+              type="button"
+              aria-label="Previous week"
+              title="Previous week"
+              onClick={() => { setDateWindow((w) => w - 7); setDay((d) => addDays(d, -7)); }}
+              className="flex w-8 shrink-0 items-center justify-center text-xl font-extrabold text-[#0a3d2a] hover:bg-emerald-50 active:bg-emerald-100 sm:w-10"
+            >
+              ‹
+            </button>
+            <div className="grid min-w-0 flex-1 grid-cols-7">
+            {[-3, -2, -1, 0, 1, 2, 3].map((baseOffset) => {
+              const offset = dateWindow + baseOffset;
               const d = addDays(today, offset);
               const selected = ymd(d) === ymd(day);
+              const isToday = ymd(d) === ymd(today);
               return (
                 <button
                   key={offset}
                   type="button"
+                  aria-current={isToday ? "date" : undefined}
                   onClick={() => setDay(d)}
                   className={`min-w-0 px-0.5 py-2 text-center sm:px-1 sm:py-2.5 ${
-                    selected ? "bg-[#0a3d2a] text-white" : "text-zinc-600 hover:bg-emerald-50"
+                    selected
+                      ? "bg-[#0a3d2a] text-white"
+                      : isToday
+                        ? "bg-emerald-100 text-[#0a3d2a] shadow-[inset_0_0_0_2px_#10b981] hover:bg-emerald-200"
+                        : "text-zinc-600 hover:bg-emerald-50"
                   }`}
                 >
-                  <span className={`block truncate text-[9px] font-bold tracking-wide uppercase sm:text-[11px] ${selected ? "text-emerald-300" : "text-zinc-400"}`}>
-                    {offset === 0
+                  <span className={`block truncate text-[9px] font-bold tracking-wide uppercase sm:text-[11px] ${selected ? "text-emerald-300" : isToday ? "text-emerald-700" : "text-zinc-400"}`}>
+                    {isToday
                       ? "Today"
                       : d.toLocaleDateString("en-NG", { weekday: "short", timeZone: "Africa/Lagos" })}
                   </span>
@@ -11381,13 +11399,23 @@ export function FootGoal() {
                     <span className="text-base leading-none font-extrabold sm:text-lg">
                       {d.toLocaleDateString("en-NG", { day: "numeric", timeZone: "Africa/Lagos" })}
                     </span>
-                    <span className={`text-[9px] font-bold uppercase sm:text-[10px] ${selected ? "text-emerald-200" : "text-zinc-400"}`}>
+                    <span className={`text-[9px] font-bold uppercase sm:text-[10px] ${selected ? "text-emerald-200" : isToday ? "text-emerald-700" : "text-zinc-400"}`}>
                       {d.toLocaleDateString("en-NG", { month: "short", timeZone: "Africa/Lagos" })}
                     </span>
                   </span>
                 </button>
               );
             })}
+            </div>
+            <button
+              type="button"
+              aria-label="Next week"
+              title="Next week"
+              onClick={() => { setDateWindow((w) => w + 7); setDay((d) => addDays(d, 7)); }}
+              className="flex w-8 shrink-0 items-center justify-center text-xl font-extrabold text-[#0a3d2a] hover:bg-emerald-50 active:bg-emerald-100 sm:w-10"
+            >
+              ›
+            </button>
           </div>
 
           <section className="mb-4 rounded-2xl bg-white px-3 py-3 shadow-sm">
