@@ -142,6 +142,8 @@ type Row = {
   pts: string;
   form: string;
   live?: boolean;
+  liveMine?: number;
+  liveTheirs?: number;
   zone?: string;
   cleanSheets: string;
   xg?: string;
@@ -2073,6 +2075,24 @@ function LiveClock({ seconds, fallback, detail, period, receivedAt, statusName }
   return <>{`${mins}:${secs}`}</>;
 }
 
+/* Live result dot: winning team GREEN, losing team RED, draw GREY.
+   Shown only while a match is live, beside team/score. */
+function LiveResultDot({ mine, theirs, size = 10 }: { mine?: number; theirs?: number; size?: number }) {
+  const a = Number(mine ?? 0);
+  const b = Number(theirs ?? 0);
+  const label = a > b ? "Winning" : a < b ? "Losing" : "Drawing";
+  const color = a > b ? "#22c55e" : a < b ? "#ef4444" : "#9ca3af";
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className="inline-block shrink-0 rounded-full ring-2 ring-white/70"
+      style={{ width: size, height: size, backgroundColor: color, boxShadow: `0 0 0 1px ${color}55, 0 1px 4px ${color}88` }}
+    />
+  );
+}
+
 function MatchRow({
   m,
   fav,
@@ -2131,6 +2151,7 @@ function MatchRow({
               {m.home.name}
             </span>
             <TeamLogo team={m.home} />
+            {live ? <LiveResultDot mine={m.home.score} theirs={m.away.score} /> : null}
           </span>
           <span
             className={`text-center text-sm font-extrabold tabular-nums sm:text-base ${
@@ -2140,6 +2161,7 @@ function MatchRow({
             {m.state === "pre" ? "vs" : `${m.home.score ?? 0} - ${m.away.score ?? 0}`}
           </span>
           <span className="flex min-w-0 items-center gap-2">
+            {live ? <LiveResultDot mine={m.away.score} theirs={m.home.score} /> : null}
             <TeamLogo team={m.away} />
             <span
               role={onTeam ? "button" : undefined}
@@ -2304,7 +2326,7 @@ function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode, f
       if (r.form && (m.state === "in" || !r.form.endsWith(badge))) {
         r.form = `${r.form}${badge}`.slice(-5);
       }
-      if (m.state === "in") r.live = true;
+      if (m.state === "in") { r.live = true; r.liveMine = gf; r.liveTheirs = ga; }
       adjusted.add(normTeam(r.name));
     };
     apply(home, hs, as);
@@ -2319,6 +2341,16 @@ function liveTableRows(rows: Row[], matches: Match[], leagueCode?: LeagueCode, f
       Number(b.gf) - Number(a.gf) ||
       a.name.localeCompare(b.name))
     .map((r, i) => ({ ...r, pos: i + 1 }));
+}
+/* Carry live win/draw/loss dots onto derived table views (home/away
+   splits) that are computed from finished results only. */
+function withLiveDots(rows: Row[], liveRows: Row[]): Row[] {
+  const liveByTeam = new Map(liveRows.filter((r) => r.live).map((r) => [normTeam(r.name), r]));
+  if (liveByTeam.size === 0) return rows;
+  return rows.map((r) => {
+    const live = liveByTeam.get(normTeam(r.name));
+    return live ? { ...r, live: true, liveMine: live.liveMine, liveTheirs: live.liveTheirs } : r;
+  });
 }
 /* Season finished-match counts per team, for the FT double-count guard
    above. Year scoreboards (same source as form), season segment found
@@ -2598,7 +2630,7 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
               </span>
               <span className="flex min-w-0 items-center gap-1.5 px-1 py-1.5 font-medium text-zinc-800">
                 {r.logo ? <img src={r.logo} alt="" width={18} height={18} className="h-[18px] w-[18px] shrink-0 object-contain" loading="lazy" /> : null}
-                {r.live ? <span aria-hidden title="Playing now" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" /> : null}
+                {r.live ? <LiveResultDot mine={r.liveMine} theirs={r.liveTheirs} /> : null}
                 <button type="button" disabled={!onTeam} title={r.name} onClick={() => onTeam?.({ id: r.id, name: r.name, logo: r.logo, league: leagueCode })} className={`min-w-0 flex-1 truncate text-left ${onTeam ? "hover:text-emerald-700 hover:underline" : ""} ${isMatchTeam ? "font-extrabold text-zinc-900" : ""}`}>
                   <span className={mini ? "block truncate" : "fg-name-short block truncate"}>{shortTeamName(r.name)}</span>
                   {mini ? null : <span className="fg-name-full truncate">{r.name}</span>}
@@ -2620,11 +2652,18 @@ function StandingsTable({ rows, mini = false, full = false, formLoading = false,
         })}
       </div>
       </div>
-      {legend && legendZones.length > 0 ? (
+      {legend && (legendZones.length > 0 || rows.some((r) => r.live)) ? (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-zinc-100 px-4 py-2.5 text-[11px] font-semibold text-zinc-600">
           {legendZones.map((z) => (
             <span key={z.label}><span className={`mr-1.5 inline-block h-2.5 w-2.5 rounded-sm ${z.dot}`} />{z.label}</span>
           ))}
+          {rows.some((r) => r.live) ? (
+            <>
+              <span className="inline-flex items-center gap-1.5"><LiveResultDot mine={1} theirs={0} />Winning now</span>
+              <span className="inline-flex items-center gap-1.5"><LiveResultDot mine={0} theirs={0} />Drawing now</span>
+              <span className="inline-flex items-center gap-1.5"><LiveResultDot mine={0} theirs={1} />Losing now</span>
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -3508,7 +3547,7 @@ function LeagueView({
         ? [...liveRowsWithForm]
             .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
             .map((r, i) => ({ ...r, pos: i + 1 }))
-        : splitTableRows(rowsWithForm, seasonResults, split);
+        : withLiveDots(splitTableRows(rowsWithForm, seasonResults, split), liveRowsWithForm);
 
   const perMatch = (pick: (r: Row) => string, asc = false) =>
     liveRowsWithForm
@@ -6134,7 +6173,7 @@ function MatchView({
   const splitRows: Row[] = tableSplit === "overall" ? liveRowsWithForm : tableSplit === "xg" ? [...liveRowsWithForm]
     .sort((a, b) => ((Number(b.xg) || 0) - (Number(b.xga) || 0)) - ((Number(a.xg) || 0) - (Number(a.xga) || 0)) || (Number(b.xg) || 0) - (Number(a.xg) || 0))
     .map((r, i) => ({ ...r, pos: i + 1 }))
-    : splitTableRows(rowsWithForm, seasonMatches, tableSplit);
+    : withLiveDots(splitTableRows(rowsWithForm, seasonMatches, tableSplit), liveRowsWithForm);
   const shortRows: Row[] = (() => {
     const idxs = splitRows.map((r, i) => [match.home.name, match.away.name].some((t) => normTeam(t) === normTeam(r.name)) ? i : -1).filter((i) => i >= 0);
     if (idxs.length === 0) return splitRows.slice(0, 10);
@@ -6405,7 +6444,10 @@ function MatchView({
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-5">
           <div className="flex min-w-0 flex-col items-center gap-2 text-center">
             <TeamLogo team={match.home} size={56} />
-            <button type="button" onClick={() => onTeam?.({ id: match.home.id, name: match.home.name, logo: match.home.logo, league: match.league })} className="w-full truncate font-extrabold hover:underline">{match.home.name}</button>
+            <span className="flex w-full min-w-0 items-center justify-center gap-1.5">
+              <button type="button" onClick={() => onTeam?.({ id: match.home.id, name: match.home.name, logo: match.home.logo, league: match.league })} className="min-w-0 truncate font-extrabold hover:underline">{match.home.name}</button>
+              {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.home ?? match.home.score} theirs={liveScore?.away ?? match.away.score} size={12} /> : null}
+            </span>
           </div>
           <div className="text-center">
             {(liveScore?.state ?? match.state) === "pre" ? (
@@ -6416,7 +6458,11 @@ function MatchView({
               </>
             ) : (
               <>
-                <p className="text-4xl font-black tabular-nums">{liveScore?.home ?? match.home.score ?? 0} - {liveScore?.away ?? match.away.score ?? 0}</p>
+                <p className="flex items-center justify-center gap-2 text-4xl font-black tabular-nums">
+                  {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.home ?? match.home.score} theirs={liveScore?.away ?? match.away.score} size={12} /> : null}
+                  <span>{liveScore?.home ?? match.home.score ?? 0} - {liveScore?.away ?? match.away.score ?? 0}</span>
+                  {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.away ?? match.away.score} theirs={liveScore?.home ?? match.home.score} size={12} /> : null}
+                </p>
                 <p className={`mt-1 text-sm font-extrabold ${(liveScore?.state ?? match.state) === "in" ? "text-red-300" : "text-emerald-200"}`}>
                   {(liveScore?.state ?? match.state) === "in" ? <>● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={liveScore?.detail || match.detail} period={liveScore?.period ?? match.period} receivedAt={liveScore?.clockReceivedAt ?? match.clockReceivedAt} statusName={liveScore?.statusName ?? match.statusName} /></> : "Full time"}
                 </p>
@@ -6425,7 +6471,10 @@ function MatchView({
           </div>
           <div className="flex min-w-0 flex-col items-center gap-2 text-center">
             <TeamLogo team={match.away} size={56} />
-            <button type="button" onClick={() => onTeam?.({ id: match.away.id, name: match.away.name, logo: match.away.logo, league: match.league })} className="w-full truncate font-extrabold hover:underline">{match.away.name}</button>
+            <span className="flex w-full min-w-0 items-center justify-center gap-1.5">
+              {(liveScore?.state ?? match.state) === "in" ? <LiveResultDot mine={liveScore?.away ?? match.away.score} theirs={liveScore?.home ?? match.home.score} size={12} /> : null}
+              <button type="button" onClick={() => onTeam?.({ id: match.away.id, name: match.away.name, logo: match.away.logo, league: match.league })} className="min-w-0 truncate font-extrabold hover:underline">{match.away.name}</button>
+            </span>
           </div>
         </div>
         {(headerScorers(match.home.name).length > 0 || headerScorers(match.away.name).length > 0) ? (
