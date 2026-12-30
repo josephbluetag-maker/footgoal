@@ -2036,7 +2036,7 @@ function TeamLogo({ team, size = 22 }: { team: Team; size?: number }) {
    jumps forward the moment the feed minute advances past it, and only
    resets on a period change or a large disagreement (half-time, a
    stuck feed). Minute shown therefore matches the feed/other apps. */
-function LiveClock({ seconds, fallback, detail, period, receivedAt, statusName }: { seconds?: number; fallback?: string; detail?: string; period?: number; receivedAt?: number; statusName?: string }) {
+function LiveClock({ seconds, fallback, detail, period, receivedAt, statusName, stacked, addedClassName }: { seconds?: number; fallback?: string; detail?: string; period?: number; receivedAt?: number; statusName?: string; stacked?: boolean; addedClassName?: string }) {
   const halfTime = /half ?time|^HT$/i.test(detail ?? "") || /HALFTIME/i.test(statusName ?? "");
   const anchorRef = useRef({ base: seconds ?? 0, at: receivedAt ?? Date.now(), period });
   const [now, setNow] = useState(Date.now());
@@ -2062,16 +2062,34 @@ function LiveClock({ seconds, fallback, detail, period, receivedAt, statusName }
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [seconds, halfTime]);
+  /* Added (injury/stoppage) time goes UNDER the main time when stacked:
+     main "90'" on top, "+4:37" pill underneath (45' / +2:15 in the first
+     half, 105'/120' in extra time). The added minutes are the real
+     stoppage minutes elapsed from the feed clock (or parsed from the
+     feed display clock like "90'+4'" when no seconds are given), and
+     keep ticking every second. Inline contexts keep "90+4:37". */
+  const render = (main: string, added?: string) =>
+    stacked && added ? (
+      <span className="inline-flex flex-col items-center gap-0.5 leading-none">
+        <span>{main}</span>
+        <span className={addedClassName ?? "rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-700"} title="Added time">{added}</span>
+      </span>
+    ) : (
+      <>{added ? `${main.replace(/'$/, "")}+${added.replace(/^\+/, "")}` : main}</>
+    );
   if (halfTime) return <>HT</>;
-  if (seconds === undefined) return <>{fallback || detail || "LIVE"}</>;
+  if (seconds === undefined) {
+    const text = fallback || detail || "LIVE";
+    const m = text.match(/(\d+)'?\s*\+\s*(\d+)'?/);
+    if (m) return render(`${m[1]}'`, `+${m[2]}'`);
+    return <>{text}</>;
+  }
   const anchor = anchorRef.current;
   const total = anchor.base + Math.max(0, Math.floor((now - anchor.at) / 1000));
   const mins = Math.floor(total / 60);
   const secs = String(total % 60).padStart(2, "0");
-  if (period === 1 && mins > 45) return <>{`45+${mins - 45}:${secs}`}</>;
-  if (period === 2 && mins > 90) return <>{`90+${mins - 90}:${secs}`}</>;
-  if (period === 3 && mins > 105) return <>{`105+${mins - 105}:${secs}`}</>;
-  if (period === 4 && mins > 120) return <>{`120+${mins - 120}:${secs}`}</>;
+  const base = period === 1 ? 45 : period === 2 ? 90 : period === 3 ? 105 : period === 4 ? 120 : 0;
+  if (base && mins > base) return render(`${base}'`, `+${mins - base}:${secs}`);
   return <>{`${mins}:${secs}`}</>;
 }
 
@@ -2129,9 +2147,9 @@ function MatchRow({
             }`}
           >
             {live ? (
-              <span className="inline-flex items-center gap-1">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-600" />
-                <LiveClock seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} receivedAt={m.clockReceivedAt} statusName={m.statusName} />
+              <span className="inline-flex items-start gap-1">
+                <span className="mt-1 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-red-600" />
+                <LiveClock stacked seconds={m.clockSeconds} fallback={m.clock} detail={m.detail} period={m.period} receivedAt={m.clockReceivedAt} statusName={m.statusName} />
               </span>
             ) : done ? (
               "FT"
@@ -6486,8 +6504,13 @@ function MatchView({
                 <p className="flex items-center justify-center gap-2 text-4xl font-black tabular-nums">
                   <span>{liveScore?.home ?? match.home.score ?? 0} - {liveScore?.away ?? match.away.score ?? 0}</span>
                 </p>
-                <p className={`mt-1 text-sm font-extrabold ${(liveScore?.state ?? match.state) === "in" ? "text-red-300" : "text-emerald-200"}`}>
-                  {(liveScore?.state ?? match.state) === "in" ? <>● LIVE <LiveClock seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={liveScore?.detail || match.detail} period={liveScore?.period ?? match.period} receivedAt={liveScore?.clockReceivedAt ?? match.clockReceivedAt} statusName={liveScore?.statusName ?? match.statusName} /></> : "Full time"}
+                <p className={`mt-1 flex justify-center text-sm font-extrabold ${(liveScore?.state ?? match.state) === "in" ? "text-red-300" : "text-emerald-200"}`}>
+                  {(liveScore?.state ?? match.state) === "in" ? (
+                    <span className="inline-flex items-start gap-1.5">
+                      <span>● LIVE</span>
+                      <LiveClock stacked addedClassName="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[11px] font-black text-amber-300 ring-1 ring-amber-300/40" seconds={liveScore?.clockSeconds ?? match.clockSeconds} fallback={liveScore?.clock || match.clock} detail={liveScore?.detail || match.detail} period={liveScore?.period ?? match.period} receivedAt={liveScore?.clockReceivedAt ?? match.clockReceivedAt} statusName={liveScore?.statusName ?? match.statusName} />
+                    </span>
+                  ) : "Full time"}
                 </p>
               </>
             )}

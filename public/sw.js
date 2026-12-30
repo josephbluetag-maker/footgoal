@@ -1,7 +1,7 @@
 /* FOOTGOAL service worker — simple app-shell cache.
    Live scores always come from the network; only same-origin static
    assets and the app shell are cached so the installed app opens fast. */
-const CACHE = "footgoal-v14";
+const CACHE = "footgoal-v15";
 const SHELL = ["/", "/manifest.webmanifest?v=3", "/favicon-32.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/logo.svg?v=2"];
 
 self.addEventListener("install", (event) => {
