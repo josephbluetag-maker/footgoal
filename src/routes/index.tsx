@@ -11420,15 +11420,6 @@ export function FootGoal() {
             </div>
             <button
               type="button"
-              aria-label="Open calendar"
-              title="Open calendar"
-              onClick={() => { setCalMonth(new Date(day.getFullYear(), day.getMonth(), 1)); setCalOpen(true); }}
-              className="flex w-8 shrink-0 items-center justify-center border-l border-zinc-100 text-base hover:bg-emerald-50 active:bg-emerald-100 sm:w-10 sm:text-lg"
-            >
-              📅
-            </button>
-            <button
-              type="button"
               aria-label="Next week"
               title="Next week"
               onClick={() => { setDateWindow((w) => w + 7); setDay((d) => addDays(d, 7)); }}
