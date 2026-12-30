@@ -5570,7 +5570,7 @@ function MatchView({
   /* Squad-roster bio (age/height/country/headshot) keyed by athlete id
      and normalized name. Confirmed summary lineups often omit height,
      so enrich from the same team roster endpoint predicted lineups use. */
-  const [squadBio, setSquadBio] = useState<Record<string, { age?: number; height?: string; country?: string; headshot?: string }>>({});
+  const [squadBio, setSquadBio] = useState<Record<string, { age?: number; height?: string; country?: string; headshot?: string; pos?: string }>>({});
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
@@ -5824,9 +5824,10 @@ function MatchView({
       fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${match.league}/teams/${t.id}/roster`).then((r) => r.json()),
     )).then((results) => {
       if (!alive) return;
-      const out: Record<string, { age?: number; height?: string; country?: string; headshot?: string }> = {};
-      for (const res of results) {
-        if (res.status !== "fulfilled") continue;
+      const out: Record<string, { age?: number; height?: string; country?: string; headshot?: string; pos?: string }> = {};
+      const abs: Injury[] = [];
+      results.forEach((res, ti) => {
+        if (res.status !== "fulfilled") return;
         /* eslint-disable @typescript-eslint/no-explicit-any */
         const d: any = res.value;
         const athletes: any[] = Array.isArray(d?.athletes) ? d.athletes : Array.isArray(d?.athletes?.items) ? d.athletes.items : [];
@@ -5837,14 +5838,21 @@ function MatchView({
             height: athleteHeight(a),
             country: String(a.citizenship ?? a.flag?.alt ?? a.birthPlace?.country ?? a.nationality ?? "") || undefined,
             headshot: headshotFor(a.id ? String(a.id) : undefined, typeof a.headshot === "string" ? a.headshot : a.headshot?.href),
+            pos: String(a.position?.abbreviation ?? a.position?.name ?? "") || undefined,
           };
           if (a.id) out[`id:${String(a.id)}`] = bio;
           const nm = String(a.displayName ?? a.fullName ?? a.shortName ?? "");
           if (nm) out[`name:${normTeam(nm)}`] = bio;
+          const inj = Array.isArray(a.injuries) ? a.injuries : [];
+          const statusName = String(a.status?.name ?? "");
+          if (nm && (inj.length > 0 || (statusName && statusName !== "Active"))) {
+            abs.push({ team: teams[ti].name, player: nm, id: a.id ? String(a.id) : undefined, headshot: bio.headshot, age: bio.age, status: String(inj[0]?.status ?? statusName ?? ""), detail: [inj[0]?.details?.type, inj[0]?.details?.returnDate ? `back ${inj[0].details.returnDate}` : ""].filter(Boolean).join(" · ") });
+          }
         }
         /* eslint-enable @typescript-eslint/no-explicit-any */
-      }
+      });
       if (Object.keys(out).length) setSquadBio(out);
+      if (abs.length) setRosterAbsences((prev) => [...prev, ...abs].filter((x, i, arr) => arr.findIndex((y) => normTeam(y.team) === normTeam(x.team) && normTeam(y.player) === normTeam(x.player)) === i));
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -6461,6 +6469,91 @@ function MatchView({
 
 
 
+  /* Open lineup sections under the pitch, like the user's reference:
+     Coach row (above, attached to pitch), Substitutes (used subs),
+     Bench (unused), Injured and suspended players — two columns,
+     home left / away right, in every match and league. */
+  const broadPos = (p: LineupPlayer) => {
+    const raw = String(bioOf(p)?.pos || statOf(p)?.pos || p.pos || "").toUpperCase();
+    if (/^G/.test(raw)) return "Keeper";
+    if (/^(LB|RB|CB|CD|LCB|RCB|LWB|RWB|WB|SW|D)/.test(raw)) return "Defender";
+    if (/^(DM|CM|LM|RM|AM|M)/.test(raw)) return "Midfielder";
+    if (/^(LW|RW|LF|RF|CF|ST|SS|F)/.test(raw)) return "Attacker";
+    return "Substitute";
+  };
+  const lineupSectionRow = (lu: TeamLineup, p: LineupPlayer, used: boolean) => {
+    const st = statOf(p);
+    const info = subInfoOf(p);
+    const cards = cardInfoOf(lu, p);
+    return (
+      <button type="button" key={`sec-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-full min-w-0 items-center gap-1.5 py-1.5 text-left sm:gap-2.5">
+        <span className="relative shrink-0">{playerFace(lu, p, 34)}
+          {used && st?.rating !== null && st?.rating !== undefined ? <span className={`absolute top-1/2 -left-2.5 -translate-y-1/2 rounded-full px-1 py-px text-[9px] font-black text-white tabular-nums shadow ring-1 ring-white ${ratingColor(st.rating)}`}>{st.rating.toFixed(1)}</span> : null}
+        </span>
+        <span className="w-5 shrink-0 text-center text-xs font-semibold text-zinc-500 tabular-nums">{p.jersey}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] leading-tight font-bold text-zinc-800 sm:text-sm">{p.name}</span>
+          <span className="block truncate text-[11px] leading-tight text-zinc-500 sm:text-xs">{broadPos(p)}</span>
+        </span>
+        {used ? (
+          <span className="flex shrink-0 items-center gap-1">
+            {st?.goals ? <span title="Goal" className="text-xs">⚽{st.goals > 1 ? st.goals : ""}</span> : null}
+            {cards.yellow ? <span title="Yellow card" className="block h-3.5 w-2.5 rounded-[2px] bg-amber-400 ring-1 ring-black/10" /> : null}
+            {cards.red ? <span title="Red card" className="block h-3.5 w-2.5 rounded-[2px] bg-red-600 ring-1 ring-black/10" /> : null}
+            <span className="text-xs font-bold text-zinc-700 tabular-nums">{info.inClock}</span>
+            <span title="Subbed in" aria-label="Subbed in" className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-black text-white">↑</span>
+          </span>
+        ) : null}
+      </button>
+    );
+  };
+  const lineupSection = (title: string, lists: LineupPlayer[][], used: boolean) => {
+    const rows = Math.max(lists[0]?.length ?? 0, lists[1]?.length ?? 0);
+    if (rows === 0) return null;
+    return (
+      <section className="rounded-2xl bg-white px-3 py-3 shadow-sm sm:px-4">
+        <p className="pb-1 text-center text-sm font-extrabold text-zinc-800">{title}</p>
+        <div className="grid grid-cols-2 gap-x-3 sm:gap-x-8">
+          {[0, 1].map((side) => (
+            <div key={side} className="min-w-0 divide-y divide-zinc-50">
+              {(lists[side] ?? []).map((p) => displayLineups[side] ? lineupSectionRow(displayLineups[side], p, used) : null)}
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  };
+  const injuredSection = () => {
+    const lists = [match.home.name, match.away.name].map((team) => allAbsences.filter((i) => normTeam(i.team) === normTeam(team)));
+    return (
+      <section className="rounded-2xl bg-white px-3 py-3 shadow-sm sm:px-4">
+        <p className="pb-1 text-center text-sm font-extrabold text-zinc-800">Injured and suspended players</p>
+        {lists.some((l) => l.length > 0) ? (
+          <div className="grid grid-cols-2 gap-x-3 sm:gap-x-8">
+            {lists.map((list, side) => (
+              <div key={side} className="min-w-0 divide-y divide-zinc-50">
+                {list.map((i, n) => {
+                  const lu = displayLineups[side] ?? displayLineups[0];
+                  const suspended = /suspend|red card|ban/i.test(`${i.status} ${i.detail}`);
+                  const detail = [i.detail, i.status && !/^(out|questionable|doubtful)$/i.test(i.status) ? i.status : ""].filter(Boolean).join(" / ") || (suspended ? "Suspended" : "Injured");
+                  return (
+                    <button type="button" key={n} onClick={() => onPlayer?.({ id: i.id, name: i.player, team: i.team, league: match.league })} className="flex w-full min-w-0 items-center gap-2 py-1.5 text-left">
+                      <span className="relative shrink-0">{lu ? playerFace(lu, { name: i.player, jersey: "", pos: "", starter: false, headshot: i.headshot }, 34) : null}<span className="absolute -right-1 -bottom-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white text-[10px] font-black text-red-600 shadow">{suspended ? "🟥" : "+"}</span></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] leading-tight font-bold text-zinc-800 sm:text-sm">{i.player}</span>
+                        <span className="block truncate text-[11px] leading-tight text-zinc-500 sm:text-xs">{detail}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        ) : <p className="py-2 text-center text-xs text-zinc-400">No injured or suspended players in the feed for this match.</p>}
+      </section>
+    );
+  };
+
   /* Vertical pitch like the user's reference: HOME on top
      attacking down, AWAY under attacking up, one shared pitch
      with stripes, goals top/bottom and clear spacing on phones
@@ -7026,26 +7119,9 @@ function MatchView({
                 </div>
                 {(playerStats.some((x) => x.rating !== null) || keyEvents.some((e) => /substitution|yellow card|red card/i.test(e.type))) ? <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">{playerStats.some((x) => x.rating !== null) ? <>FOOTGOAL rating on each player{matchState === "in" ? " · updates live as the match goes on" : matchState === "post" ? " · full time" : ""} · ★ player of the match</> : null}{keyEvents.some((e) => /yellow card/i.test(e.type)) ? <> · <span className="inline-block h-3 w-2 rounded-[1px] bg-amber-400 align-[-2px]" /> yellow card</> : null}{keyEvents.some((e) => /red card|sent off/i.test(e.type)) ? <> · <span className="inline-block h-3 w-2 rounded-[1px] bg-red-600 align-[-2px]" /> red card</> : null}{keyEvents.some((e) => /substitution/i.test(e.type)) ? <> · <span className="font-black text-red-400">↓</span> subbed out · <span className="font-black text-emerald-400">↑</span> subbed in</> : null}</p> : null}
               </section>
-              <details className="group rounded-2xl bg-white px-4 py-3.5 shadow-sm">
-                <summary className="flex cursor-pointer list-none items-center justify-center gap-2 text-sm font-extrabold text-zinc-800 [&::-webkit-details-marker]:hidden">Bench / Injured and suspended players <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
-                <div className="mt-4 grid grid-cols-2 gap-4">{displayLineups.map(benchList)}</div>
-                {allAbsences.length > 0 ? (
-                  <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6 border-t border-zinc-100 pt-5">
-                    {allAbsences.map((i, n) => {
-                      const lu = displayLineups.find((t) => normTeam(t.team) === normTeam(i.team)) ?? displayLineups[0];
-                      const suspended = /suspend|red card|ban/i.test(`${i.status} ${i.detail}`);
-                      return (
-                        <button type="button" key={n} onClick={() => onPlayer?.({ id: i.id, name: i.player, team: i.team, league: match.league })} className="flex flex-col items-center text-center">
-                          <span className="relative shrink-0">{playerFace(lu, { name: i.player, jersey: "", pos: "", starter: false, headshot: i.headshot }, 56)}<span className="absolute -right-1 -bottom-1 rounded-full bg-white px-0.5 text-[11px] shadow">{suspended ? "🟥" : "🩹"}</span></span>
-                          <span className="mt-1.5 block max-w-full truncate text-sm font-bold text-zinc-800">{i.player}</span>
-                          <span className="block truncate text-xs text-zinc-500">{i.team}{i.age ? ` · ${i.age} yrs` : ""}</span>
-                          <span className="block text-xs text-zinc-500">{[i.status, i.detail].filter(Boolean).join(" · ") || (suspended ? "Suspended" : "Injured")}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </details>
+              {lineupSection("Substitutes", displayLineups.map((lu) => lu.players.filter((pl) => !pl.starter && subInfoOf(pl).subIn)), true)}
+              {lineupSection("Bench", displayLineups.map((lu) => lu.players.filter((pl) => !pl.starter && !subInfoOf(pl).subIn)), false)}
+              {injuredSection()}
               {(homeForm.length > 0 || awayForm.length > 0) ? (
                 <section className="rounded-2xl bg-white px-4 py-4 shadow-sm">
                   <p className="text-center font-extrabold text-zinc-800">Team form</p>
