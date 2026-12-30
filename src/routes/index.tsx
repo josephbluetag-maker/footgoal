@@ -3582,8 +3582,6 @@ function AdSlot({
   }, [enabled, client, showAffiliate]);
 
   if (!enabled) return null;
-  const sizeHint =
-    variant === "sidebar" ? "300 × 250" : variant === "footer" ? "banner" : "in-feed";
   return (
     <div
       aria-label="Advertisement"
@@ -3618,14 +3616,36 @@ function AdSlot({
           data-ad-format="auto"
           data-full-width-responsive="true"
         />
-      ) : (
-        <div
-          className={`mt-1 flex items-center justify-center rounded-xl bg-zinc-50 px-4 text-sm font-bold text-zinc-400 ${
-            variant === "sidebar" ? "min-h-[120px]" : "min-h-[44px]"
-          }`}
+      ) : variant === "sidebar" ? (
+        <a
+          href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="FOOTGOAL on WhatsApp Business. Chat with us"
+          className="mt-2 block overflow-hidden rounded-xl bg-gradient-to-br from-[#075e54] to-[#128c7e] px-4 py-5 text-center text-white"
         >
-          ⚽ Your ad here · {sizeHint}
-        </div>
+          <span className="block text-xl font-extrabold">FOOTGOAL</span>
+          <span className="mt-1 block text-sm font-semibold text-emerald-50">on WhatsApp Business</span>
+          <span className="mx-auto mt-3 block w-fit rounded-full bg-white px-4 py-2 text-sm font-extrabold text-[#075e54]">Chat with us &gt;</span>
+        </a>
+      ) : (
+        <a
+          href="https://reffpa.com/L?tag=d_6558980m_97c_&site=6558980&ad=97"
+          target="_blank"
+          rel="sponsored noopener noreferrer"
+          aria-label="1xBet - Football, Live odds. Join with promo code 1x_6586706"
+          className="mt-2 block overflow-hidden rounded-xl text-left text-white"
+        >
+          <span className={`relative flex items-center overflow-hidden bg-gradient-to-r from-[#075a9c] via-[#0b7a7a] to-[#159a5c] px-4 ${variant === "footer" ? "min-h-[96px] py-3" : "min-h-[150px] py-5"}`}>
+            <span className="relative z-10 min-w-0">
+              <img src={ONE_XBET_LOGO} alt="1XBET" width={191} height={63} className={`block w-auto max-w-[70%] rounded-md object-contain ${variant === "footer" ? "h-10" : "h-14 sm:h-16"}`} />
+              <span className="mt-2 block text-sm font-bold text-blue-100 sm:text-base">Football &bull; Live odds</span>
+              <span className="mt-1 block text-sm font-extrabold">Promo code: 1x_6586706</span>
+            </span>
+            <span className="absolute right-4 bottom-4 z-10 rounded-xl bg-blue-600 px-4 py-2 text-sm font-extrabold text-white">Join &gt;</span>
+          </span>
+          <span className="block bg-white px-1 pt-2 text-[12px] font-semibold text-zinc-500">AD &nbsp;•&nbsp; 18+ &nbsp;•&nbsp; Play responsibly &nbsp;•&nbsp; No winning promise</span>
+        </a>
       )}
     </div>
   );
@@ -8224,7 +8244,7 @@ function AdminView({
               </button>
               <p className="mt-3 text-xs leading-relaxed text-zinc-400">
                 Your own banner shows in the in-feed slot (and everywhere until AdSense is added).
-                With nothing set, slots show “Your ad here”. Never click your own ads.
+                With nothing set, slots show the default 1xBet / FOOTGOAL WhatsApp banners. Never click your own ads.
               </p>
             </div>
             <div className={cardCls}>
@@ -8494,7 +8514,7 @@ function AdminView({
               </label>
               <p className="mt-2 text-xs leading-relaxed text-zinc-400">
                 Saved automatically and synced to every visitor via Supabase. Until an AdSense ID
-                or affiliate banner is added, slots show an “Advertisement / Your ad here”
+                or affiliate banner is added, slots show the default 1xBet / FOOTGOAL WhatsApp banners
                 placeholder. The in-feed slot prefers the affiliate banner. Never click your own
                 ads.
               </p>
