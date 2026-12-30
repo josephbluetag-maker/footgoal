@@ -6309,7 +6309,7 @@ function MatchView({
   const eventIcons = (p: LineupPlayer) => {
     const st = statOf(p);
     if (!st) return "";
-    return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? "🅰️" : "", st.yellow ? (st.yellow > 1 ? "🟨🟥" : "🟨") : "", st.red ? "🟥" : "", st.ownGoals ? "🔴⚽" : "", p.subbedIn || st.subbedIn ? "🔼" : "", p.subbedOut || st.subbedOut ? "🔽" : ""].filter(Boolean).join("");
+    return [st.goals ? `⚽${st.goals > 1 ? st.goals : ""}` : "", st.assists ? "🅰️" : "", st.ownGoals ? "🔴⚽" : "", p.subbedIn || st.subbedIn ? "🔼" : "", p.subbedOut || st.subbedOut ? "🔽" : ""].filter(Boolean).join("");
   };
   const isPotm = (st?: PlayerStat) => Boolean(st && playerOfMatch && ((st.id && playerOfMatch.id && st.id === playerOfMatch.id) || (normTeam(st.name) === normTeam(playerOfMatch.name) && normTeam(st.team) === normTeam(playerOfMatch.team))));
   /* Live rating badge on every lineup player (no separate Ratings
@@ -6323,6 +6323,42 @@ function MatchView({
     const potm = isPotm(st);
     const tone = potm ? "bg-sky-500" : st.rating >= 8 ? "bg-emerald-700" : st.rating >= 7 ? "bg-emerald-500" : st.rating >= 6.5 ? "bg-lime-600" : st.rating >= 6 ? "bg-amber-500" : st.rating >= 5.5 ? "bg-orange-600" : "bg-red-600";
     return <span className={`absolute -top-1.5 -right-2.5 z-20 rounded-full px-1.5 py-px text-[10px] font-black whitespace-nowrap text-white tabular-nums shadow ring-1 ring-white/70 transition-colors duration-500 ${tone}`}>{st.rating.toFixed(1)}{potm ? " ★" : ""}</span>;
+  };
+  /* Yellow/red card icon on the player's photo (top-left, like the
+     user's reference; rating stays top-right, sub arrows bottom-left).
+     Shows live and after full time, for starters on the pitch and
+     substitutes in the bench list — including a sub who came on and
+     was booked/sent off. Counts come from roster stats topped up by
+     card key events and the scoreboard card lists, so the icon drops
+     with the 1s live poll and stays at FT. A second yellow shows
+     yellow + red together even if the feed's red count lags. */
+  const cardInfoOf = (lu: TeamLineup, p: LineupPlayer) => {
+    const st = statOf(p);
+    const samePlayer = (name?: string) => Boolean(name) && normTeam(name ?? "") === normTeam(p.name);
+    const sameTeam = (team?: string) => !team || normTeam(team) === normTeam(lu.team);
+    const yellowEvents = keyEvents.filter((e) => /yellow card/i.test(e.type) && samePlayer(e.player) && sameTeam(e.team));
+    const redEvents = keyEvents.filter((e) => /red card|sent off/i.test(e.type) && samePlayer(e.player) && sameTeam(e.team));
+    const yellow = Math.max(st?.yellow ?? 0, yellowEvents.length, (match.yellowCards ?? []).filter((g) => samePlayer(g.player) && sameTeam(g.team)).length);
+    const red = Math.max(st?.red ?? 0, redEvents.length, match.redCards.filter((g) => samePlayer(g.player) && sameTeam(g.team)).length, yellow >= 2 ? 1 : 0);
+    const clocks = [...yellowEvents, ...redEvents].map((e) => e.clock || `${e.minute}'`).filter(Boolean);
+    return { yellow, red, clocks };
+  };
+  const cardBadge = (lu: TeamLineup, p: LineupPlayer) => {
+    const { yellow, red, clocks } = cardInfoOf(lu, p);
+    if (!yellow && !red) return null;
+    const label = `${yellow >= 2 ? "Second yellow card, sent off" : yellow ? "Yellow card" : ""}${yellow && red && yellow < 2 ? " and red card" : !yellow && red ? "Red card" : ""}${clocks.length ? ` ${clocks.join(", ")}` : ""}`;
+    return (
+      <span title={label} aria-label={label} className="absolute -top-1 -left-2 z-20 flex items-start">
+        {yellow ? <span className="block h-[15px] w-[11px] rounded-[2px] bg-amber-400 shadow ring-1 ring-white/90" /> : null}
+        {red ? <span className={`block h-[15px] w-[11px] rounded-[2px] bg-red-600 shadow ring-1 ring-white/90 ${yellow ? "-ml-[5px] mt-[3px]" : ""}`} /> : null}
+      </span>
+    );
+  };
+  const cardTextOf = (lu: TeamLineup, p: LineupPlayer) => {
+    const { yellow, red, clocks } = cardInfoOf(lu, p);
+    if (!yellow && !red) return null;
+    const when = clocks.length ? ` ${clocks.join(", ")}` : "";
+    return yellow >= 2 ? `🟨🟥 Second yellow${when}` : yellow && red ? `🟨🟥 Yellow + red card${when}` : yellow ? `🟨 Yellow card${when}` : `🟥 Red card${when}`;
   };
   /* Substitution arrows, live in every match/league: a player
      subbed OUT gets a small RED down arrow on his photo, a player
@@ -6359,7 +6395,7 @@ function MatchView({
       onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })}
       className="flex w-[68px] shrink-0 flex-col items-center text-center sm:w-[76px]"
     >
-      <span className="relative">{playerFace(lu, p, 44)}{ratingBadge(p)}{subArrows(p)}</span>
+      <span className="relative">{playerFace(lu, p, 44)}{cardBadge(lu, p)}{ratingBadge(p)}{subArrows(p)}</span>
       <span className="mt-1 w-full truncate text-[11px] leading-tight font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
         {p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}{eventIcons(p) ? ` ${eventIcons(p)}` : ""}
       </span>
@@ -6412,9 +6448,9 @@ function MatchView({
         <div className="space-y-4">
           {subs.length > 0 ? subs.map((pl) => (
             <button type="button" key={`sub-${pl.jersey}-${pl.name}`} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })} className="flex w-full flex-col items-center text-center">
-              <span className="relative">{playerFace(lu, pl, 52)}{ratingBadge(pl)}{subArrows(pl)}</span>
+              <span className="relative">{playerFace(lu, pl, 52)}{cardBadge(lu, pl)}{ratingBadge(pl)}{subArrows(pl)}</span>
               <span className="mt-1.5 max-w-full truncate text-sm font-bold text-zinc-800">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}</span>
-              <span className="text-xs font-bold text-zinc-500">{positionLabel(pl).abbr}{subInfoOf(pl).subIn ? <span className="text-emerald-600"> · ↑ Subbed in{subInfoOf(pl).inClock ? ` ${subInfoOf(pl).inClock}` : ""}</span> : null}{subInfoOf(pl).subOut ? <span className="text-red-600"> · ↓ Subbed out{subInfoOf(pl).outClock ? ` ${subInfoOf(pl).outClock}` : ""}</span> : null}</span>
+              <span className="text-xs font-bold text-zinc-500">{positionLabel(pl).abbr}{subInfoOf(pl).subIn ? <span className="text-emerald-600"> · ↑ Subbed in{subInfoOf(pl).inClock ? ` ${subInfoOf(pl).inClock}` : ""}</span> : null}{subInfoOf(pl).subOut ? <span className="text-red-600"> · ↓ Subbed out{subInfoOf(pl).outClock ? ` ${subInfoOf(pl).outClock}` : ""}</span> : null}{cardTextOf(lu, pl) ? <span className="text-amber-600"> · {cardTextOf(lu, pl)}</span> : null}</span>
               {playerSub(pl) ? <span className="text-xs text-zinc-400">{playerSub(pl)}</span> : null}
             </button>
           )) : <p className="py-2 text-center text-sm text-zinc-400">Bench not in the feed yet.</p>}
@@ -6436,7 +6472,7 @@ function MatchView({
     const sub = playerSub(p);
     return (
     <button type="button" key={`lc-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[68px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[88px]" style={{ position: "absolute", zIndex: 10 + ctx.line }}>
-      <span className={`relative rounded-full bg-white/95 p-[2px] shadow-md ${subInfoOf(p).subOut ? "opacity-75 saturate-50" : ""}`}>{playerFace(lu, p, 42)}{ratingBadge(p)}{subArrows(p)}</span>
+      <span className={`relative rounded-full bg-white/95 p-[2px] shadow-md ${subInfoOf(p).subOut ? "opacity-75 saturate-50" : ""}`}>{playerFace(lu, p, 42)}{cardBadge(lu, p)}{ratingBadge(p)}{subArrows(p)}</span>
       <span className="mt-1 max-w-full truncate rounded-md bg-black/65 px-1.5 py-0.5 text-[11px] leading-tight font-bold text-white sm:text-xs">{p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}</span>
       <span className={`mt-0.5 rounded-md px-1.5 py-px text-[10px] leading-tight font-black tracking-wide text-white shadow ${roleColor}`}>{role.abbr}</span>
       {sub ? <span className="mt-0.5 max-w-full truncate text-[10px] font-bold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">{sub}</span> : null}
@@ -6988,7 +7024,7 @@ function MatchView({
                     );
                   }).reduce<ReactNode[]>((acc, el, i) => i === 0 ? [el, <span key="coach-label" className="font-extrabold text-zinc-800">Coach</span>] : [...acc, el], [])}
                 </div>
-                {(playerStats.some((x) => x.rating !== null) || keyEvents.some((e) => /substitution/i.test(e.type))) ? <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">{playerStats.some((x) => x.rating !== null) ? <>FOOTGOAL rating on each player{matchState === "in" ? " · updates live as the match goes on" : matchState === "post" ? " · full time" : ""} · ★ player of the match</> : null}{keyEvents.some((e) => /substitution/i.test(e.type)) ? <>{playerStats.some((x) => x.rating !== null) ? " · " : ""}<span className="font-black text-red-400">↓</span> subbed out · <span className="font-black text-emerald-400">↑</span> subbed in</> : null}</p> : null}
+                {(playerStats.some((x) => x.rating !== null) || keyEvents.some((e) => /substitution|yellow card|red card/i.test(e.type))) ? <p className="bg-[#0a3d2a] px-3 py-2 text-center text-[11px] font-semibold text-emerald-100">{playerStats.some((x) => x.rating !== null) ? <>FOOTGOAL rating on each player{matchState === "in" ? " · updates live as the match goes on" : matchState === "post" ? " · full time" : ""} · ★ player of the match</> : null}{keyEvents.some((e) => /yellow card/i.test(e.type)) ? <> · <span className="inline-block h-3 w-2 rounded-[1px] bg-amber-400 align-[-2px]" /> yellow card</> : null}{keyEvents.some((e) => /red card|sent off/i.test(e.type)) ? <> · <span className="inline-block h-3 w-2 rounded-[1px] bg-red-600 align-[-2px]" /> red card</> : null}{keyEvents.some((e) => /substitution/i.test(e.type)) ? <> · <span className="font-black text-red-400">↓</span> subbed out · <span className="font-black text-emerald-400">↑</span> subbed in</> : null}</p> : null}
               </section>
               <details className="group rounded-2xl bg-white px-4 py-3.5 shadow-sm">
                 <summary className="flex cursor-pointer list-none items-center justify-center gap-2 text-sm font-extrabold text-zinc-800 [&::-webkit-details-marker]:hidden">Bench / Injured and suspended players <span className="text-zinc-400 transition-transform group-open:rotate-180">⌄</span></summary>
