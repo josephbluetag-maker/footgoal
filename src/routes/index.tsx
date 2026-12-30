@@ -848,43 +848,376 @@ function coachNameOf(v: any): string {
   }
   return String(v.displayName ?? v.fullName ?? v.name ?? [v.firstName, v.lastName].filter(Boolean).join(" ") ?? "").trim();
 }
+/* Bundled current coaches (verified from club Wikipedia infoboxes
+   2026-12-30, major leagues) so coach names show instantly and
+   always, even if Wikipedia is slow/blocked on the visitor's
+   network. fetchTeamCoach still refreshes from Wikipedia and
+   overrides this when it finds a newer name. */
+const BUNDLED_COACHES: Record<string, string> = {
+  "1 union berlin": "Jess Thorup",
+  "aberdeen": "Mario Frick",
+  "abia warriors": "Imama Amapakabo",
+  "ac milan": "Ruben Amorim",
+  "acad mico de viseu": "Bruno Pinheiro",
+  "ado den haag": "Maurice Steijn",
+  "aj auxerre": "Will Still",
+  "ajax amsterdam": "Roger De Sa",
+  "alanyaspor": "Uğur Uçar",
+  "alav s": "Quique Sánchez Flores",
+  "aldosivi": "Israel Damonte",
+  "alverca": "Sérgio Ferreira",
+  "am rica": "Guillermo Almada",
+  "amazulu": "Arthur Zwane",
+  "anderlecht": "Vítor Bruno",
+  "angers": "Stéphane Gilli",
+  "antwerp": "Marvin Compper",
+  "argentinos juniors": "Nicolás Diez",
+  "arouca": "Vítor Severino",
+  "arsenal": "Mikel Arteta",
+  "as monaco": "Filipe Luís",
+  "as roma": "Gian Piero Gasperini",
+  "aston villa": "Unai Emery",
+  "atalanta": "Maurizio Sarri",
+  "athletic bilbao": "Edin Terzić",
+  "athletic club": "Edin Terzić",
+  "athletico pr": "Odair Hellmann",
+  "atl tico de san luis": "Diego Mejía",
+  "atl tico madrid": "Diego Simeone",
+  "atl tico mg": "Eduardo Domínguez",
+  "atl tico tucum n": "Miguel Abbondándolo",
+  "atlanta united": "Gerardo Martino",
+  "atlante": "Miguel Herrera",
+  "atlas": "Hernán Crespo",
+  "atletico": "Diego Simeone",
+  "augsburg": "Manuel Baum",
+  "austin": "Jim Curtin",
+  "az alkmaar": "Lee-Roy Echteld",
+  "bahia": "Rogério Ceni",
+  "banfield": "Pedro Troglio",
+  "barau": "Dominic Iorfa",
+  "barcelona": "Hansi Flick",
+  "barracas central": "Damián Ayude",
+  "bayelsa united": "Ngozi Elechi",
+  "bayer leverkusen": "Carles Martínez Novell",
+  "bayern munich": "Vincent Kompany",
+  "belgrano c rdoba": "Ricardo Zielinski",
+  "bendel insurance": "Greg Ikhenoba",
+  "benfica": "Marco Silva",
+  "besiktas": "Vincenzo Italiano",
+  "boca juniors": "Rodolfo Arruabarrena",
+  "bologna": "Raffaele Palladino",
+  "borussia dortmund": "Niko Kovač",
+  "borussia m nchengladbach": "Alexander Blessin",
+  "botafogo": "Paulo Pezzolano",
+  "bournemouth": "Marco Rose",
+  "braga": "Franclim Carvalho",
+  "brentford": "Keith Andrews",
+  "brest": "Julien Lachuer",
+  "brighton": "Fabian Hürzeler",
+  "brighton hove albion": "Fabian Hürzeler",
+  "c d nacional": "Alexandre Santos",
+  "cagliari": "Fabio Pisacane",
+  "cambuur": "Johan Plat",
+  "casa pia": "Filipe Coelho",
+  "caykur rizespor": "Recep Uçar",
+  "celta vigo": "Claudio Giráldez",
+  "celtic": "Martin O'Neill",
+  "central c rdoba santiago del estero": "Sebastián Domínguez",
+  "cercle brugge ksv": "Pedro Caixinha",
+  "chapecoense": "Vinícius Bergantin",
+  "charlotte": "Dean Smith",
+  "chelsea": "Xabi Alonso",
+  "chicago fire": "Gregg Berhalter",
+  "chippa united": "Vusumuzi Vilakazi",
+  "cincinnati": "Pat Noonan",
+  "club brugge": "Ivan Leko",
+  "cologne": "René Wagner",
+  "colorado rapids": "Matt Wells",
+  "columbus crew": "Laurent Courtois",
+  "como": "Cesc Fàbregas",
+  "corinthians": "Clarence Seedorf",
+  "coritiba": "Guila Bossle",
+  "coventry city": "Frank Lampard",
+  "cruz azul": "Joel Huiqui",
+  "cruzeiro": "Artur Jorge",
+  "crystal palace": "Thomas Frank",
+  "d c united": "Óscar Pareja",
+  "dallas": "Eric Quill",
+  "defensa y justicia": "Julio Vaccari",
+  "deportivo": "Antonio Hidalgo",
+  "deportivo riestra": "Guillermo Duró",
+  "dundee": "David Longwell",
+  "dundee united": "Jim Goodwin",
+  "eintracht frankfurt": "Adi Hütter",
+  "el kanemi warriors": "Kabir Dogo",
+  "elche": "Eduardo Coudet",
+  "enyimba": "Deutsch Detchoua Gustave Emmanuel",
+  "erzurum bb": "Serkan Özbalta",
+  "espanyol": "Eder Sarabia",
+  "estoril": "Leandro Pires",
+  "estrela": "Águas da Silva",
+  "estudiantes de la plata": "Alexander Medina",
+  "estudiantes de r o cuarto": "Rubén Forestello",
+  "everton": "David Moyes",
+  "excelsior": "Ruben den Uil",
+  "eyupspor": "Mustafa Dalcı",
+  "falkirk": "John McGlynn",
+  "fenerbahce": "Emre Belözoğlu",
+  "feyenoord rotterdam": "Pascal Jansen",
+  "fiorentina": "Paolo Vanoli",
+  "flamengo": "Joaquín Papa",
+  "fortuna sittard": "Danny Buijs",
+  "freiburg": "Julian Schuster",
+  "frosinone": "Massimiliano Alvini",
+  "fulham": "Álvaro Arbeloa",
+  "galatasaray": "Okan Buruk",
+  "gaziantep fk": "Volkan Demirel",
+  "genclerbirligi": "Çağdaş Atan",
+  "genoa": "Daniele De Rossi",
+  "getafe": "José Bordalás",
+  "gil vicente": "Luís Pinto",
+  "gimnasia la plata": "Ariel Pereyra",
+  "gimnasia mendoza": "Luca Marcogiuseppe",
+  "go ahead eagles": "Joseph Oosting",
+  "golden arrows": "Manqoba Mngqithi",
+  "goztepe": "Stanimir Stoilov",
+  "gr mio": "Renato Portaluppi",
+  "groningen": "Dick Lukkien",
+  "guadalajara": "Gabriel Milito",
+  "hamburg sv": "Merlin Polzin",
+  "heart of midlothian": "Wouter Vrancken",
+  "heerenveen": "Robin Veldman",
+  "hibernian": "Marink Reedijk",
+  "houston dynamo": "Ben Olsen",
+  "hull city": "Sergej Jakirović",
+  "hurac n": "Matías Biscay",
+  "ikorodu city": "Ali Kandil",
+  "independiente": "Gustavo Álvarez",
+  "independiente rivadavia": "Rubén Peracca",
+  "instituto c rdoba": "Diego Flores",
+  "inter": "Cristian Chivu",
+  "inter miami": "Kily González",
+  "internacional": "Jair Ventura",
+  "internazionale": "Cristian Chivu",
+  "ipswich town": "Sone Aluko",
+  "ju rez": "Gustavo Lema",
+  "juventus": "Luciano Spalletti",
+  "kaa gent": "Rik De Mil",
+  "kaizer chiefs": "Fernando Da Cruz",
+  "kano pillars": "Daniel Ogunmodede",
+  "kasimpasa": "Alfred Schreuder",
+  "katsina united": "Henry Makinwa",
+  "kilmarnock": "David Gray",
+  "kocaelispor": "Besim Durmuş",
+  "konyaspor": "Can Sevim",
+  "kruger united": "Abraham Mongoya",
+  "kun khalifat": "Dominic Iorfa",
+  "kv kortrijk": "Christophe Lepoint",
+  "kv mechelen": "Bernd Hollerbach",
+  "kvc westerlo": "Yoni Buyens",
+  "kwara united": "Tunde Sanni",
+  "la galaxy": "Greg Vanney",
+  "lafc": "Olaf Janßen",
+  "lan s": "Mauricio Pellegrino",
+  "lazio": "Gennaro Gattuso",
+  "le havre ac": "Valérien Ismaël",
+  "le mans": "Patrick Videira",
+  "le n": "Javier Gandolfi",
+  "lecce": "Antonio Calabro",
+  "leeds united": "Daniel Farke",
+  "lens": "Didier Digard",
+  "levante": "Luís Castro",
+  "lille": "Davide Ancelotti",
+  "liverpool": "Andoni Iraola",
+  "lommel sk": "Lee Johnson",
+  "lorient": "Alexandre Dujeux",
+  "lyon": "Carlos Vicens",
+  "m laga": "Paco López",
+  "mainz": "Urs Fischer",
+  "mamelodi sundowns": "Miguel Cardoso",
+  "man city": "Enzo Maresca",
+  "man united": "Mauricio Pochettino",
+  "manchester city": "Enzo Maresca",
+  "manchester united": "Mauricio Pochettino",
+  "maritimo": "João Pereira",
+  "marseille": "Bruno Génésio",
+  "milford": "Xanti Pupuma",
+  "minnesota united": "Cameron Knowles",
+  "mirassol": "Rafael Guanaes",
+  "monterrey": "Matías Almeyda",
+  "montr al": "Juan Guerra",
+  "monza": "Ivan Jurić",
+  "moreirense": "Vasco Botelho da Costa",
+  "motherwell": "Alfred Johansson",
+  "napoli": "Massimiliano Allegri",
+  "nasarawa united": "Mohammed Baba Ganaru",
+  "nashville": "B. J. Callaghan",
+  "nec nijmegen": "Christian Titz",
+  "necaxa": "Juan Reynoso",
+  "new england revolution": "Marko Mitrović",
+  "new york city": "Lee Johnson",
+  "newcastle united": "Matthias Jaissle",
+  "newell s old boys": "Eduardo Berizzo",
+  "nice": "Olivier Pantaloni",
+  "niger tornadoes": "Kabiru Dogo",
+  "nigeria": "Éric Chelle",
+  "nottingham forest": "Oliver Glasner",
+  "oh leuven": "Dirk Kuyt",
+  "orlando city": "Ricardo Moreira",
+  "orlando pirates": "Abdeslam Ouaddou",
+  "orum fk": "Menderes Özarslan",
+  "osasuna": "Jagoba Arrasate",
+  "pachuca": "Benjamín Mora",
+  "paderborn 07": "Ralf Kettemann",
+  "palmeiras": "Abel Ferreira",
+  "paris": "Liam Rosenior",
+  "paris saint germain": "Luis Enrique",
+  "parma": "Alberto Gilardino",
+  "pec zwolle": "Alex Pastoor",
+  "philadelphia union": "Ryan Richter",
+  "plateau united": "Gbenga Ogunbote",
+  "platense": "Raul Cáceres",
+  "polokwane city": "Phuti Mohafe",
+  "portland timbers": "Martí Cifuentes",
+  "porto": "Francesco Farioli",
+  "psg": "Luis Enrique",
+  "psv eindhoven": "Peter Bosz",
+  "puebla": "Gerardo Espinoza",
+  "pumas unam": "Esteban Solari",
+  "quer taro": "Esteban González",
+  "raal la louvi re": "Sven Vandenbroeck",
+  "racing club": "Guillermo Barros Schelotto",
+  "racing genk": "Timmy Simons",
+  "racing santander": "José Alberto",
+  "rangers": "Derek McInnes",
+  "rangers international": "Fidelis Ilechukwu",
+  "rayo vallecano": "Beñat San José",
+  "rb leipzig": "Martín Demichelis",
+  "real betis": "Manuel Pellegrini",
+  "real madrid": "José Mourinho",
+  "real salt lake": "Pablo Mastroeni",
+  "real sociedad": "Pellegrino Matarazzo",
+  "red bull bragantino": "Vagner Mancini",
+  "red bull new york": "Michael Bradley",
+  "remo": "Eduardo Baptista",
+  "remo stars": "Daniel Ogunmodede",
+  "richards bay": "Simo Dladla",
+  "rio ave": "Vasco Seabra",
+  "river plate": "Pablo Longoria",
+  "rivers united": "Finidi George",
+  "rosario central": "Jorge Almirón",
+  "royal charleroi": "Mario Kohnen",
+  "s o paulo": "Rafael Guanaes",
+  "samsunspor": "Nenad Bjelica",
+  "san diego": "Mikey Varas",
+  "san jose earthquakes": "Bruce Arena",
+  "san lorenzo": "Rubén Darío Insúa",
+  "santos": "Renato Paiva",
+  "sarmiento jun n": "Facundo Sava",
+  "sassuolo": "Roberto D'Aversa",
+  "schalke 04": "Miron Muslić",
+  "seattle sounders": "Brian Schmetzer",
+  "sevilla": "Luis García Plaza",
+  "shooting stars": "Salisu Yusuf",
+  "sint truidense": "Jonas De Roeck",
+  "siwelele": "Gavin Hunt",
+  "sparta rotterdam": "Rogier Meijer",
+  "sporting cp": "Paulo Fonseca",
+  "sporting kansas city": "Dick Schreuder",
+  "spurs": "Roberto De Zerbi",
+  "st johnstone": "Simo Valakari",
+  "st louis city": "Corey Wray",
+  "st mirren": "Craig McLeish",
+  "stade rennais": "Walid Regragui",
+  "standard liege": "Vincent Euvrard",
+  "strasbourg": "Vítor Matos",
+  "sunderland": "Régis Le Bris",
+  "sv elversberg": "Vincent Wagner",
+  "talleres c rdoba": "Frank Darío Kudelka",
+  "telstar": "Henk Brugge",
+  "tigre": "Nelson Vivas",
+  "tigres uanl": "Tiago Nunes",
+  "tijuana": "Sebastián Abreu",
+  "toluca": "Diego Alonso",
+  "torino": "Ignazio Abate",
+  "toronto": "Jason Hernandez",
+  "tottenham hotspur": "Roberto De Zerbi",
+  "toulouse": "Jens Berthel Askou",
+  "trabzonspor": "Thomas Reis",
+  "troyes": "Stéphane Dumont",
+  "ts galaxy": "Bernard Parker",
+  "tsg hoffenheim": "Christian Ilzer",
+  "twente": "John van den Brom",
+  "udinese": "Paolo Zanetti",
+  "union st gilloise": "David Hubert",
+  "utrecht": "Mark Otten",
+  "v lez sarsfield": "Gustavo Quinteros",
+  "valencia": "Javier Aguirre",
+  "vancouver whitecaps": "Axel Schuster",
+  "vasco da gama": "Pedro Emanuel",
+  "venezia": "Davide Nicola",
+  "vfb stuttgart": "Sebastian Hoeneß",
+  "villarreal": "Iñigo Pérez",
+  "vit ria": "Paulo Martins",
+  "vit ria de guimaraes": "Álvaro Pacheco",
+  "waasland beveren": "Tim Bakens",
+  "warri wolves": "Napoleon Aluma",
+  "werder bremen": "Daniel Thioune",
+  "wikki tourists": "Bala Abubakar",
+  "willem ii": "Jurgen Streppel",
+  "zulte waregem": "Francky Dury",
+};
+function bundledCoach(teamName: string): string {
+  return BUNDLED_COACHES[normTeam(teamName)] ?? "";
+}
 const COACH_CACHE = new Map<string, string>();
 async function fetchTeamCoach(teamName: string): Promise<string> {
   const key = normTeam(teamName);
   if (!key) return "";
   const hit = COACH_CACHE.get(key);
-  if (hit !== undefined) return hit;
+  if (hit) return hit;
   try {
-    const raw = localStorage.getItem(`footgoal-coach-${key}`);
-    if (raw) { const c = JSON.parse(raw); if (Date.now() - c.at < 3 * 864e5) { COACH_CACHE.set(key, c.name); return c.name; } }
+    /* v2 key + never cache empty: the old code cached "" for 3 days
+       after one slow/blocked Wikipedia request, so coaches stayed
+       blank. Only real names are cached now. */
+    const raw = localStorage.getItem(`footgoal-coach-v2-${key}`);
+    if (raw) { const c = JSON.parse(raw); if (c.name && Date.now() - c.at < 3 * 864e5) { COACH_CACHE.set(key, c.name); return c.name; } }
   } catch { /* ignore */ }
   const clean = (t: string) => t.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a, b) => b ?? a)
-    .replace(/<[^>]+>/g, "").replace(/\{\{[^}]*\}\}/g, "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+    .replace(/<[^>]+>/g, "").replace(/\{\{[^}]*\}\}/g, "")
+    .replace(/\s*\((?:caretaker|interim)[^)]*\)\s*$/i, "").replace(/\s*\([^)]*\)\s*$/, "").trim();
   const fromTitle = async (title: string): Promise<string> => {
-    const u = `https://en.wikipedia.org/w/api.php?action=parse&prop=wikitext&section=0&format=json&origin=*&page=${encodeURIComponent(title)}`;
-    const d: any = await fetch(u).then((r) => r.json()).catch(() => null);
-    const text = String(d?.parse?.wikitext?.["*"] ?? "");
-    const m = text.match(/\|\s*(?:manager|head coach|coach)\s*=\s*([^\n]+)/i);
-    const name = m ? clean(m[1]) : "";
-    return /^[A-Z][\p{L}'’.-]+(?: [A-Z][\p{L}'’.-]+)+$/u.test(name) ? name : "";
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      const u = `https://en.wikipedia.org/w/api.php?action=parse&prop=wikitext&section=0&format=json&origin=*&page=${encodeURIComponent(title)}`;
+      const d: any = await fetch(u, { signal: ctrl.signal }).then((r) => r.json()).finally(() => clearTimeout(timer));
+      const text = String(d?.parse?.wikitext?.["*"] ?? "");
+      const m = text.match(/\|\s*(?:manager|head coach|coach)\s*=\s*([^\n]+)/i);
+      const name = m ? clean(m[1]) : "";
+      return /^[A-ZÀ-Þ][\p{L}'’.-]+(?: (?:[A-ZÀ-Þ][\p{L}'’.-]+|van|von|de|der|den|di|dos|das|al|bin))+(?: [A-ZÀ-Þ][\p{L}'’.-]+)?$/u.test(name) ? name : "";
+    } catch { return ""; }
   };
-  let name = "";
-  const candidates = [`${teamName} F.C.`, `${teamName} FC`, `${teamName} CF`, teamName, `${teamName} national football team`, `${teamName} national team`];
-  for (const t of candidates) { name = await fromTitle(t); if (name) break; }
+  /* All title candidates in parallel (was sequential: up to 6 slow
+     round-trips before a name could appear). */
+  const candidates = [`${teamName} F.C.`, `${teamName} FC`, `${teamName} CF`, teamName, `${teamName} national football team`];
+  const found = await Promise.all(candidates.map(fromTitle));
+  let name = found.find(Boolean) ?? "";
   if (!name) {
     try {
       const u = `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srlimit=8&srsearch=${encodeURIComponent(`${teamName} football club`)}`;
       const d: any = await fetch(u).then((r) => r.json());
-      for (const r of d?.query?.search ?? []) {
-        const title = String(r.title ?? "");
-        if (/women|under-|u\d\d|youth|reserves|academy/i.test(title)) continue;
-        if (!normTeam(title).startsWith(key.split(" ")[0])) continue;
-        name = await fromTitle(title); if (name) break;
-      }
-    } catch { /* leave blank, row shows — */ }
+      const titles = (d?.query?.search ?? []).map((r: any) => String(r.title ?? ""))
+        .filter((t: string) => t && !/women|under-|u\d\d|youth|reserves|academy/i.test(t) && normTeam(t).startsWith(key.split(" ")[0]));
+      const searched = await Promise.all(titles.slice(0, 4).map(fromTitle));
+      name = searched.find(Boolean) ?? "";
+    } catch { /* bundled coach still shows */ }
   }
-  COACH_CACHE.set(key, name);
-  try { localStorage.setItem(`footgoal-coach-${key}`, JSON.stringify({ name, at: Date.now() })); } catch { /* ignore */ }
+  if (!name) name = bundledCoach(teamName);
+  if (name) {
+    COACH_CACHE.set(key, name);
+    try { localStorage.setItem(`footgoal-coach-v2-${key}`, JSON.stringify({ name, at: Date.now() })); } catch { /* ignore */ }
+  }
   return name;
 }
 function formFromMatches(matches: Match[]): Record<string, string> {
@@ -4182,7 +4515,7 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
   const [matches, setMatches] = useState<Match[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [squad, setSquad] = useState<{ id: string; name: string; pos: string; jersey: string; headshot?: string }[]>([]);
-  const [coach, setCoach] = useState("");
+  const [coach, setCoach] = useState(() => bundledCoach(teamName));
   const [leaders, setLeaders] = useState<Scorer[]>([]);
   const [news, setNews] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
@@ -5641,7 +5974,7 @@ function MatchView({
   const displayLineups: TeamLineup[] = [match.home, match.away]
     .map((team) => {
       const lu = confirmedFor(team.name) ?? predicted.find((t) => normTeam(t.team) === normTeam(team.name)) ?? null;
-      return lu ? { ...lu, coach: lu.coach || teamCoaches[normTeam(team.name)] || "" } : null;
+      return lu ? { ...lu, coach: lu.coach || teamCoaches[normTeam(team.name)] || bundledCoach(team.name) } : null;
     })
     .filter(Boolean) as TeamLineup[];
   const allConfirmed = displayLineups.length === 2 && displayLineups.every((t) => !t.predicted);
@@ -6000,14 +6333,21 @@ function MatchView({
 
 
 
+  /* Vertical pitch like the user's reference: home at the bottom
+     attacking up, away at the top attacking down, one shared pitch
+     with stripes, goals top/bottom and clear spacing on phones
+     (the old horizontal pitch squeezed 10 columns into ~360px and
+     players overlapped). Short position label only: GK CB DMF ST. */
   const lineupChip = (lu: TeamLineup, p: LineupPlayer, ctx: { line: number; lines: number; index: number; size: number }) => {
     const role = positionLabel(p, ctx);
+    const roleColor = ctx.line === 0 ? "bg-emerald-600" : ctx.line === ctx.lines - 1 ? "bg-red-600" : "bg-blue-700";
+    const sub = playerSub(p);
     return (
-    <button type="button" key={`lc-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[70px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[84px]" style={{ position: "absolute" }}>
-      <span className="relative">{playerFace(lu, p, 40)}</span>
-      <span className="mt-0.5 w-full truncate text-[11px] leading-tight font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}</span>
-      <span className="mt-0.5 max-w-full rounded-md bg-black/55 px-1 py-0.5 text-[9px] leading-[1.1] font-extrabold text-white">{role.abbr}</span>
-      {playerSub(p) ? <span className="w-full truncate text-[10px] font-semibold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{playerSub(p)}</span> : null}
+    <button type="button" key={`lc-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[68px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[88px]" style={{ position: "absolute", zIndex: 10 + ctx.line }}>
+      <span className="relative rounded-full bg-white/95 p-[2px] shadow-md">{playerFace(lu, p, 42)}</span>
+      <span className="mt-1 max-w-full truncate rounded-md bg-black/65 px-1.5 py-0.5 text-[11px] leading-tight font-bold text-white sm:text-xs">{p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}</span>
+      <span className={`mt-0.5 rounded-md px-1.5 py-px text-[10px] leading-tight font-black tracking-wide text-white shadow ${roleColor}`}>{role.abbr}</span>
+      {sub ? <span className="mt-0.5 max-w-full truncate text-[10px] font-bold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">{sub}</span> : null}
     </button>
     );
   };
@@ -6015,12 +6355,13 @@ function MatchView({
     const lines = formationLines(lu);
     return lines.flatMap((line, li) => {
       const frac = lines.length <= 1 ? 0 : li / (lines.length - 1);
-      const x = side === 0 ? 5 + frac * 40 : 95 - frac * 40;
+      /* Home GK near bottom goal -> ST just below halfway.
+         Away GK near top goal -> ST just above halfway. */
+      const y = side === 0 ? 94 - frac * 37.5 : 6 + frac * 37.5;
       return line.map((pl, pi) => {
-        const across = line.length === 1 ? 50 : 10 + (pi / (line.length - 1)) * 80;
-        /* Away team attacks the other way, so its right side is at
-           the top of the pitch and its left side at the bottom. */
-        const y = side === 0 ? across : 100 - across;
+        const across = line.length === 1 ? 50 : line.length === 2 ? 34 + pi * 32 : line.length === 3 ? 20 + pi * 30 : line.length === 4 ? 13 + pi * 24.7 : 11 + (pi / (line.length - 1)) * 78;
+        /* Away attacks down, so its left/right are mirrored. */
+        const x = side === 0 ? across : 100 - across;
         return <span key={`pos-${lu.team}-${pl.jersey}-${pl.name}`} className="absolute" style={{ left: `${x}%`, top: `${y}%` }}>{lineupChip(lu, pl, { line: li, lines: lines.length, index: pi, size: line.length })}</span>;
       });
     });
@@ -6624,35 +6965,31 @@ function MatchView({
             <>
               <section className="overflow-hidden rounded-2xl bg-[#079455] shadow-sm">
                 <div className="flex items-center gap-2 border-b border-white/25 px-3 py-3 text-white sm:px-4">
-                  <span className="flex min-w-0 flex-1 items-center gap-2">{displayLineups[0]?.logo ? <img src={displayLineups[0].logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}<span className="truncate font-extrabold">{displayLineups[0]?.team ?? match.home.name}</span><span className="shrink-0 font-bold text-emerald-100">{displayLineups[0]?.formation}</span></span>
-                  <span className="flex min-w-0 flex-1 items-center justify-end gap-2"><span className="shrink-0 font-bold text-emerald-100">{displayLineups[1]?.formation}</span><span className="truncate font-extrabold">{displayLineups[1]?.team ?? match.away.name}</span>{displayLineups[1]?.logo ? <img src={displayLineups[1].logo} alt="" className="h-6 w-6 shrink-0 object-contain" /> : null}</span>
+                  <span className="flex min-w-0 flex-1 items-center gap-2">{displayLineups[0]?.logo ? <img src={displayLineups[0].logo} alt="" className="h-7 w-7 shrink-0 object-contain" /> : null}<span className="min-w-0 leading-tight"><span className="block truncate font-extrabold">{displayLineups[0]?.team ?? match.home.name}</span><span className="block text-xs font-bold text-emerald-100">{displayLineups[0]?.formation}</span></span></span>
+                  <span className="flex min-w-0 flex-1 items-center justify-end gap-2"><span className="min-w-0 text-right leading-tight"><span className="block truncate font-extrabold">{displayLineups[1]?.team ?? match.away.name}</span><span className="block text-xs font-bold text-emerald-100">{displayLineups[1]?.formation}</span></span>{displayLineups[1]?.logo ? <img src={displayLineups[1].logo} alt="" className="h-7 w-7 shrink-0 object-contain" /> : null}</span>
                 </div>
                 <div className="flex gap-2 overflow-x-auto px-3 pt-3 pb-1 sm:px-4">
                   {([["stats", "Season stats"], ["value", "Transfer value"], ["age", "Age"], ["country", "Country"]] as const).map(([key, label]) => (
                     <button key={key} type="button" onClick={() => setLineupInfo(key)} className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-extrabold whitespace-nowrap ${lineupInfo === key ? "bg-white text-emerald-900" : "bg-emerald-800/70 text-white hover:bg-emerald-800"}`}>{label}</button>
                   ))}
                 </div>
-                <div className="relative h-[600px] sm:h-[640px]">
-                  <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
-                    <g fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="2.5">
-                      <rect x="18" y="18" width="964" height="564" />
-                      <line x1="500" y1="18" x2="500" y2="582" />
-                      <circle cx="500" cy="300" r="82" />
-                      <rect x="18" y="132" width="148" height="336" />
-                      <rect x="834" y="132" width="148" height="336" />
-                      <rect x="18" y="218" width="58" height="164" />
-                      <rect x="924" y="218" width="58" height="164" />
-                      <path d="M166 238 A82 82 0 0 1 166 362" />
-                      <path d="M834 238 A82 82 0 0 0 834 362" />
-                      <path d="M18 42 A24 24 0 0 0 42 18" /><path d="M958 18 A24 24 0 0 0 982 42" />
-                      <path d="M982 558 A24 24 0 0 0 958 582" /><path d="M42 582 A24 24 0 0 0 18 558" />
-                    </g>
-                    <circle cx="500" cy="300" r="4" fill="rgba(255,255,255,0.85)" />
-                    <circle cx="116" cy="300" r="3.5" fill="rgba(255,255,255,0.85)" />
-                    <circle cx="884" cy="300" r="3.5" fill="rgba(255,255,255,0.85)" />
-                  </svg>
-                  {displayLineups[0] ? lineupHalfPlayers(displayLineups[0], 0) : null}
+                <div className="relative mx-auto h-[1060px] w-full max-w-[560px] overflow-hidden sm:h-[1120px]" style={{ background: "repeating-linear-gradient(90deg,#0a8a4b 0 56px,#079455 56px 112px)" }}>
+                  {/* goals top + bottom, like the reference */}
+                  <div className="absolute top-0 left-1/2 z-[5] h-5 w-28 -translate-x-1/2 rounded-b-sm border-2 border-t-0 border-white/90 bg-[repeating-linear-gradient(90deg,rgba(255,255,255,0.55)_0_2px,transparent_2px_9px),repeating-linear-gradient(0deg,rgba(255,255,255,0.55)_0_2px,transparent_2px_7px)]" />
+                  <div className="absolute bottom-0 left-1/2 z-[5] h-5 w-28 -translate-x-1/2 rounded-t-sm border-2 border-b-0 border-white/90 bg-[repeating-linear-gradient(90deg,rgba(255,255,255,0.55)_0_2px,transparent_2px_9px),repeating-linear-gradient(0deg,rgba(255,255,255,0.55)_0_2px,transparent_2px_7px)]" />
+                  {/* pitch lines */}
+                  <div className="pointer-events-none absolute inset-3 border-2 border-white/80" />
+                  <div className="pointer-events-none absolute top-1/2 right-3 left-3 border-t-2 border-white/80" />
+                  <div className="pointer-events-none absolute top-1/2 left-1/2 aspect-square w-[38%] max-w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/80" />
+                  <div className="pointer-events-none absolute top-1/2 left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90" />
+                  <div className="pointer-events-none absolute top-3 left-1/2 h-[13%] w-[62%] -translate-x-1/2 border-2 border-t-0 border-white/80" />
+                  <div className="pointer-events-none absolute bottom-3 left-1/2 h-[13%] w-[62%] -translate-x-1/2 border-2 border-b-0 border-white/80" />
+                  <div className="pointer-events-none absolute top-3 left-1/2 h-[5.5%] w-[30%] -translate-x-1/2 border-2 border-t-0 border-white/80" />
+                  <div className="pointer-events-none absolute bottom-3 left-1/2 h-[5.5%] w-[30%] -translate-x-1/2 border-2 border-b-0 border-white/80" />
+                  <div className="pointer-events-none absolute top-[15.5%] left-1/2 aspect-[2/1] w-[30%] -translate-x-1/2 rounded-b-full border-2 border-t-0 border-white/70" />
+                  <div className="pointer-events-none absolute bottom-[15.5%] left-1/2 aspect-[2/1] w-[30%] -translate-x-1/2 rounded-t-full border-2 border-b-0 border-white/70" />
                   {displayLineups[1] ? lineupHalfPlayers(displayLineups[1], 1) : null}
+                  {displayLineups[0] ? lineupHalfPlayers(displayLineups[0], 0) : null}
                 </div>
                 <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 bg-white px-3 py-3 sm:px-4">
                   {[0, 1].map((side) => {
@@ -6661,11 +6998,11 @@ function MatchView({
                     return side === 0 ? (
                       <span key="coach-home" className="flex min-w-0 items-center gap-2.5">
                         {lu?.coach ? <FaceImg key={`${lu.coach}-${wikiPics[normTeam(lu.coach)] ?? ""}`} srcs={[wikiPics[normTeam(lu.coach)]]} name={lu.coach} jersey="🧑‍🏫" size={40} ring={lu.color ?? "52525b"} /> : team.logo ? <img src={team.logo} alt="" className="h-10 w-10 object-contain" /> : null}
-                        <span className="truncate font-bold text-zinc-800">{lu?.coach || "—"}</span>
+                        <span className="text-sm leading-tight font-bold text-zinc-800 sm:text-base">{lu?.coach || bundledCoach(team.name) || "—"}</span>
                       </span>
                     ) : (
                       <span key="coach-away" className="flex min-w-0 items-center justify-end gap-2.5">
-                        <span className="truncate text-right font-bold text-zinc-800">{lu?.coach || "—"}</span>
+                        <span className="text-right text-sm leading-tight font-bold text-zinc-800 sm:text-base">{lu?.coach || bundledCoach(team.name) || "—"}</span>
                         {lu?.coach ? <FaceImg key={`${lu.coach}-${wikiPics[normTeam(lu.coach)] ?? ""}`} srcs={[wikiPics[normTeam(lu.coach)]]} name={lu.coach} jersey="🧑‍🏫" size={40} ring={lu.color ?? "52525b"} /> : team.logo ? <img src={team.logo} alt="" className="h-10 w-10 object-contain" /> : null}
                       </span>
                     );
