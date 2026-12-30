@@ -3628,27 +3628,53 @@ function BettingPartnersCard() {
       className="fg-card-in overflow-hidden rounded-2xl border-2 border-emerald-600 bg-white p-4 shadow-sm"
     >
       <div className="flex items-center gap-2.5">
-        <span className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-extrabold tracking-wide text-zinc-500">
+        <span className="rounded-md bg-amber-100 px-2 py-1 text-[11px] font-extrabold tracking-wide text-amber-800">
           AD
         </span>
         <h2 className="text-lg font-extrabold text-zinc-900">Betting partners</h2>
       </div>
-      <p className="mt-1.5 text-sm text-zinc-500">One neat card. No clutter.</p>
       <a
         href="https://reffpa.com/L?tag=d_6558980m_97c_&site=6558980&ad=97"
         target="_blank"
         rel="sponsored noopener noreferrer"
-        className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-[#123a7d] px-4 py-3 text-white transition hover:bg-[#0d2f66]"
+        aria-label="1xBet - Football, Live odds, FOOTGOAL partner. Join"
+        className="mt-3 block"
       >
-        <span className="min-w-0">
-          <span className="block text-xl leading-tight font-extrabold">1xBet</span>
-          <span className="block truncate text-xs font-semibold text-blue-100">
-            Promo code: 1x_6586706
+        <span className="relative flex min-h-[150px] items-center overflow-hidden bg-gradient-to-r from-[#075a9c] via-[#0b7a7a] to-[#159a5c] px-5 py-5 text-white">
+          <span className="relative z-10 min-w-0">
+            <span className="block text-4xl leading-none font-extrabold tracking-tight sm:text-5xl">
+              1xBet
+            </span>
+            <span className="mt-2 block text-base font-bold text-blue-100 sm:text-lg">
+              Football &bull; Live odds
+            </span>
+            <span className="mt-1.5 block text-sm font-medium text-white/95">
+              FOOTGOAL partner
+            </span>
+          </span>
+          <span
+            aria-hidden="true"
+            className="absolute top-1/2 -right-4 flex h-36 w-36 -translate-y-1/2 items-center justify-center rounded-full border-4 border-white/90 bg-emerald-600/40 sm:right-4 sm:h-40 sm:w-40"
+          >
+            <svg viewBox="0 0 100 100" className="h-20 w-20 sm:h-24 sm:w-24" role="img" aria-label="">
+              <circle cx="50" cy="50" r="42" fill="#fff" stroke="#111827" strokeWidth="4" />
+              <circle cx="50" cy="50" r="13" fill="#111827" />
+              <circle cx="28" cy="30" r="11" fill="#111827" />
+              <circle cx="72" cy="30" r="11" fill="#111827" />
+              <circle cx="28" cy="72" r="11" fill="#111827" />
+              <circle cx="72" cy="72" r="11" fill="#111827" />
+              <path d="M50 37 L50 18 M61 43 L78 34 M59 60 L72 74 M41 60 L28 74 M39 43 L22 34" stroke="#111827" strokeWidth="4" />
+            </svg>
           </span>
         </span>
-        <span className="shrink-0 text-base font-extrabold">Join &gt;</span>
+        <span className="mt-3 block rounded-xl bg-blue-600 px-4 py-3 text-center text-lg font-extrabold text-white transition hover:bg-blue-700">
+          1xBet&nbsp;&nbsp;Join&nbsp;&nbsp;&gt;
+        </span>
       </a>
-      <p className="mt-3 text-center text-[13px] font-bold text-zinc-500">
+      <p className="mt-3 text-base font-extrabold text-zinc-900">
+        Promo code:&nbsp;&nbsp;1x_6586706
+      </p>
+      <p className="mt-1.5 text-[13px] font-semibold text-zinc-500">
         18+ &nbsp;•&nbsp; Play responsibly &nbsp;•&nbsp; No winning promise
       </p>
     </section>
