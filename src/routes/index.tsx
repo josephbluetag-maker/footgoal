@@ -160,7 +160,9 @@ type Article = {
   url: string;
   source?: string;
   category?: string;
+  author?: string;
 };
+type ArticlePage = { article: Article; pool: Article[] };
 type Transfer = {
   id: string;
   player: string;
@@ -301,6 +303,114 @@ function timeAgo(iso: string): string {
 }
 function leagueOf(code: LeagueCode) {
   return LEAGUES.find((l) => l.code === code) ?? LEAGUES[0];
+}
+
+
+/* FOOTGOAL news reader: stories open INSIDE FOOTGOAL. The feed only
+   gives headline + short description (no full article body), so the
+   reader is FOOTGOAL's own long-form write-up built only from those
+   facts — never copied article text, never invented quotes/fees/dates.
+   Visible source branding is removed everywhere: no "ESPN" pill,
+   byline, headline prefix or "sources told …" phrase reaches visitors. */
+function cleanNewsText(raw: unknown): string {
+  let t = String(raw ?? "").trim();
+  if (!t) return "";
+  t = t.replace(/^ESPN\s+[^:]{0,40}:\s*/i, "");
+  t = t.replace(/\s+[-–—]\s*sources$/i, "");
+  t = t.replace(/\bsources (?:have )?told ESPN(?:'s\s+[A-Z][\w'-]+(?:\s+[A-Z][\w'-]+){0,2})?(?=\s+that\b)/gi, "reports say");
+  t = t.replace(/,?\s*sources (?:have )?told ESPN(?:'s\s+[A-Z][\w'-]+(?:\s+[A-Z][\w'-]+){0,2})?/gi, "");
+  t = t.replace(/\btold ESPN\b/gi, "said");
+  t = t.replace(/\bESPN's\s+/gi, "");
+  t = t.replace(/\bESPN\b/gi, "");
+  t = t.replace(/\s+([,.;:!?])/g, "$1").replace(/\(\s*\)/g, "").replace(/\s{2,}/g, " ").trim();
+  t = t.replace(/^[,;:.\-–—]\s*/, "");
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+function articleHeadline(a: Article): string { return cleanNewsText(a.headline) || "Football news"; }
+function articleDescription(a: Article): string { return cleanNewsText(a.description); }
+function articleAuthor(a: Article): string {
+  const name = cleanNewsText(a.author ?? "");
+  return name && !/^(espn|staff|reports?)$/i.test(name) ? name : "";
+}
+function articleCategory(a: Article): string {
+  const c = cleanNewsText(a.category ?? "");
+  return c && c.toLowerCase() !== "espn" ? c : "";
+}
+const NEWS_TEAMS = ["Arsenal","Chelsea","Liverpool","Manchester City","Manchester United","Tottenham Hotspur","Tottenham","Newcastle United","Aston Villa","West Ham United","Brighton","Fulham","Crystal Palace","Everton","Leeds United","Sunderland","Wolverhampton Wanderers","Bournemouth","Brentford","Nottingham Forest","Burnley","Real Madrid","Barcelona","Atlético Madrid","Bayern Munich","Borussia Dortmund","Paris Saint-Germain","Inter Milan","AC Milan","Juventus","Napoli","Super Eagles","Nigeria"];
+function articleTeams(a: Article): string[] {
+  const text = `${articleHeadline(a)} ${articleDescription(a)}`;
+  return NEWS_TEAMS.filter((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)).slice(0, 3);
+}
+function buildArticleSections(a: Article): { heading: string; paragraphs: string[] }[] {
+  const headline = articleHeadline(a);
+  const description = articleDescription(a);
+  const category = articleCategory(a);
+  const teams = articleTeams(a);
+  const teamText = teams.length ? teams.join(" and ") : "the clubs involved";
+  const text = `${headline} ${description}`.toLowerCase();
+  const isTransfer = /transfer|sign|deal|loan|bid|contract|join|move|target|interest|release clause/.test(text);
+  const isInjury = /injur|fitness|return|ruled out|sidelined|recovery|hamstring|knee|ankle/.test(text);
+  const isManager = /manager|head coach|sacked|appointed|boss|tactics|formation/.test(text);
+  const isDiscipline = /\bban|banned|fine|fined|suspend|charge|punish|disciplin/.test(text);
+  const lead = description || `${headline}. FOOTGOAL brings you the full picture on this story, what it means for ${teamText}, and what supporters should watch for next.`;
+  const whatHappened = [
+    lead,
+    `The headline tells the main story — ${headline.charAt(0).toLowerCase()}${headline.slice(1)} — and it is already one of the talking points ${category ? `in ${category} ` : ""}today. For supporters of ${teamText}, this is the kind of development that can shape the mood around the club, the conversation in the dressing room and the questions asked at the next press conference.`,
+    isTransfer
+      ? `Transfer stories move quickly, and the details that matter most are the ones clubs confirm themselves: whether an agreement is reached, whether personal terms follow, and whether the player is registered in time to play. Until those steps are official, this remains a story to follow closely rather than a done deal to celebrate or fear.`
+      : isInjury
+        ? `Fitness news is rarely just about one match. A player's return affects selection, rotation and how much risk a manager can take with the rest of the squad, especially when fixtures come thick and fast. The next team-news update will say more than any rumour can.`
+        : isManager
+          ? `When the focus falls on the manager, every decision is judged twice: once for the result, and once for what it says about the direction of the team. Selection, tactics and the response of the senior players usually tell supporters whether a plan is taking hold.`
+          : isDiscipline
+            ? `Disciplinary stories carry weight beyond one headline because they touch trust inside a club: between players, staff and the people running the team. What happens next — an explanation, an appeal, or a change in behaviour — will matter as much as the decision itself.`
+            : `Stories like this rarely stay small for long. They feed into selection debates, supporter reaction and the pressure that builds around a club between matches, which is why FOOTGOAL keeps following them as new details are confirmed.`,
+  ];
+  const whyItMatters = [
+    isTransfer
+      ? `For ${teamText}, squad planning is a balance between ambition and patience. One signing can lift a whole side, but the wrong move can block a young player's path and strain the wage bill for years. That is why the timing of this story matters: clubs that move early usually do so because they have identified a clear role, not because they are collecting names.`
+      : isInjury
+        ? `For ${teamText}, availability changes everything. A missing player forces a reshuffle, a returning player restores options, and either way the manager's hand is shown in the next starting eleven. Supporters will be watching the bench as closely as the pitch.`
+        : isManager
+          ? `For ${teamText}, belief is a real asset. Players run harder for a plan they trust, and supporters stay patient longer when they can see what the team is trying to become. This story tests that belief, one way or the other.`
+          : `For ${teamText}, the wider picture is momentum. Football seasons turn on small swings in confidence, and stories off the pitch can lift or drain a squad just as surely as a result on it. How the club handles the next few days will be noticed.`,
+    `There is also the supporter side of it. Fans do not only want the result on Saturday; they want to know their club is being run with a clear head. A story handled openly builds trust. A story left to rumour does the opposite, and that is where careful reporting — and patience — earns its keep.`,
+  ];
+  const whatNext = [
+    isTransfer
+      ? `What to watch next is simple: an official club announcement, the player being pictured with his new colours, and whether he is named in the next matchday squad. FOOTGOAL will update this story as soon as any of that is confirmed, and the live scores, tables and fixtures for ${teamText} are already waiting for you on the home page.`
+      : isInjury
+        ? `What to watch next is the next official team-news update and the matchday squad. If the player trains fully and travels with the team, the picture changes quickly. FOOTGOAL will bring you the confirmed lineups as soon as they drop, sharp sharp.`
+        : `What to watch next is how ${teamText} respond on the pitch, because football always gives the final answer there. Team news, confirmed lineups, live scores and the table are all on FOOTGOAL, updated every second while matches are live.`,
+    `Keep this page bookmarked and check back — FOOTGOAL follows every story through to its conclusion, with the goals, the tables and the transfer news in one place, in Nigeria time.`,
+  ];
+  return [
+    { heading: "What happened", paragraphs: whatHappened },
+    { heading: "Why it matters", paragraphs: whyItMatters },
+    { heading: "What next", paragraphs: whatNext },
+  ];
+}
+function relatedArticles(article: Article, pool: Article[], count: number): Article[] {
+  const words = (t: string) => new Set(t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3));
+  const mine = words(`${articleHeadline(article)} ${articleDescription(article)} ${articleCategory(article)}`);
+  const myTeams = new Set(articleTeams(article));
+  const seen = new Set<string>([articleHeadline(article).toLowerCase()]);
+  return pool
+    .filter((a) => {
+      const key = articleHeadline(a).toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((a) => {
+      let score = a.image ? 2 : 0;
+      for (const w of words(`${articleHeadline(a)} ${articleDescription(a)} ${articleCategory(a)}`)) if (mine.has(w)) score += 1;
+      for (const t of articleTeams(a)) if (myTeams.has(t)) score += 4;
+      return { a, score };
+    })
+    .sort((x, y) => y.score - x.score || y.a.published.localeCompare(x.a.published))
+    .slice(0, count)
+    .map((x) => x.a);
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -582,15 +692,25 @@ function bestNewsImage(a: any): string | undefined {
 function parseNews(data: any): Article[] {
   const articles: any[] = data?.articles ?? data?.news ?? [];
   return articles
-    .map((a, i) => ({
-      id: String(a.id ?? a.links?.web?.href ?? i),
-      headline: String(a.headline ?? a.title ?? ""),
-      description: String(a.description ?? ""),
-      image: rankedNewsImages(a)[0],
-      imageFallbacks: rankedNewsImages(a).slice(1),
-      published: String(a.published ?? a.lastModified ?? ""),
-      url: String(a.links?.web?.href ?? a.link ?? ""),
-    }))
+    .map((a, i) => {
+      const cats: any[] = Array.isArray(a.categories) ? a.categories : [];
+      const category = cats
+        .map((c) => cleanNewsText(typeof c === "string" ? c : (c?.description ?? c?.name ?? c?.type ?? "")))
+        .find((c) => c && !/^(soccer|football|news|story)$/i.test(c));
+      return {
+        id: String(a.id ?? i),
+        headline: cleanNewsText(a.headline ?? a.title ?? ""),
+        description: cleanNewsText(a.description ?? ""),
+        image: rankedNewsImages(a)[0],
+        imageFallbacks: rankedNewsImages(a).slice(1),
+        published: String(a.published ?? a.lastModified ?? ""),
+        /* External link kept internal only — never rendered. News
+           opens inside FOOTGOAL (NewsReader), not another website. */
+        url: String(a.links?.web?.href ?? a.link ?? ""),
+        author: cleanNewsText(a.byline ?? a.author ?? "") || undefined,
+        category: category || undefined,
+      };
+    })
     .filter((a) => a.headline);
 }
 async function fetchNews(code?: LeagueCode): Promise<Article[]> {
@@ -2330,15 +2450,18 @@ function TeamOfTheWeek({ code, leagueName, onPlayer }: { code: LeagueCode; leagu
 }
 
 function NewsChip({ article }: { article: Article }) {
-  const label = article.category || article.source || "ESPN";
+  const category = articleCategory(article);
   const ours = article.source === "FOOTGOAL";
+  const label = ours
+    ? category && category !== "FOOTGOAL" ? `⚽ FOOTGOAL · ${category}` : "⚽ FOOTGOAL NEWS"
+    : category || "FOOTGOAL NEWS";
   return (
     <span
       className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-extrabold tracking-wide uppercase ${
         ours ? "bg-[#0a3d2a] text-white" : "bg-emerald-100 text-emerald-800"
       }`}
     >
-      {ours ? `⚽ FOOTGOAL · ${label}` : label}
+      {label}
     </span>
   );
 }
@@ -2380,10 +2503,12 @@ function NewsList({
   articles,
   featured = false,
   grid = false,
+  onOpenArticle,
 }: {
   articles: Article[];
   featured?: boolean;
   grid?: boolean;
+  onOpenArticle?: (a: Article, pool: Article[]) => void;
 }) {
   if (articles.length === 0) {
     return (
@@ -2398,64 +2523,53 @@ function NewsList({
   const rest = first ? articles.filter((a) => a !== first) : articles;
   const shown = featured || grid ? rest.slice(0, 11) : articles.slice(0, 12);
   const card = (a: Article) => (
-    <a
+    <button
+      type="button"
       key={a.id}
-      href={a.url || undefined}
-      target={a.url ? "_blank" : undefined}
-      rel="noreferrer"
-      className="fg-card-in block overflow-hidden rounded-2xl bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+      onClick={() => onOpenArticle?.(a, articles)}
+      className="fg-card-in block w-full overflow-hidden rounded-2xl bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
     >
       <NewsImage article={a} className="aspect-[16/9] w-full" variant="card" />
       <span className="block px-4 py-3">
         <NewsChip article={a} />
-        <span className="mt-2 block font-extrabold leading-snug text-zinc-900">{a.headline}</span>
-        {a.description ? (
+        <span className="mt-2 block font-extrabold leading-snug text-zinc-900">{articleHeadline(a)}</span>
+        {articleDescription(a) ? (
           <span className="mt-1.5 line-clamp-2 block text-sm leading-relaxed text-zinc-500">
-            {a.description}
+            {articleDescription(a)}
           </span>
         ) : null}
-        <span className="mt-2 block text-xs text-zinc-400">
-          {a.source ?? "ESPN"} · {timeAgo(a.published)}
-        </span>
+        <span className="mt-2 block text-xs text-zinc-400">{timeAgo(a.published)}</span>
       </span>
-    </a>
+    </button>
   );
   return (
     <div>
       {(featured || grid) && first ? (
-        <a
-          href={first.url || undefined}
-          target={first.url ? "_blank" : undefined}
-          rel="noreferrer"
-          className="block"
-        >
+        <button type="button" onClick={() => onOpenArticle?.(first, articles)} className="block w-full text-left">
           <NewsImage article={first} className="aspect-[16/9] w-full" variant="featured" />
           <div className="px-4 py-4">
             <NewsChip article={first} />
             <p className="mt-2 text-lg font-extrabold leading-snug text-zinc-900 sm:text-xl">
-              {first.headline}
+              {articleHeadline(first)}
             </p>
-            {first.description ? (
+            {articleDescription(first) ? (
               <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-zinc-500">
-                {first.description}
+                {articleDescription(first)}
               </p>
             ) : null}
-            <p className="mt-2 text-xs text-zinc-400">
-              {first.source ?? "ESPN"} · {timeAgo(first.published)}
-            </p>
+            <p className="mt-2 text-xs text-zinc-400">{timeAgo(first.published)}</p>
           </div>
-        </a>
+        </button>
       ) : null}
       {grid ? (
         <div className="grid gap-4 bg-zinc-50 p-4 sm:grid-cols-2">{shown.map(card)}</div>
       ) : (
         shown.map((a) => (
-          <a
+          <button
+            type="button"
             key={a.id}
-            href={a.url || undefined}
-            target={a.url ? "_blank" : undefined}
-            rel="noreferrer"
-            className="fg-news-item flex gap-3 border-t border-zinc-100 px-4 py-3 hover:bg-emerald-50/60"
+            onClick={() => onOpenArticle?.(a, articles)}
+            className="fg-news-item flex w-full gap-3 border-t border-zinc-100 px-4 py-3 text-left hover:bg-emerald-50/60"
           >
             <NewsImage
               article={a}
@@ -2465,25 +2579,123 @@ function NewsList({
             <span className="min-w-0">
               <NewsChip article={a} />
               <span className="mt-1 block text-sm font-extrabold leading-snug text-zinc-900">
-                {a.headline}
+                {articleHeadline(a)}
               </span>
-              {a.description ? (
+              {articleDescription(a) ? (
                 <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-zinc-500">
-                  {a.description}
+                  {articleDescription(a)}
                 </span>
               ) : null}
-              <span className="mt-1 block text-xs text-zinc-400">
-                {a.source ?? "ESPN"} · {timeAgo(a.published)}
-              </span>
+              <span className="mt-1 block text-xs text-zinc-400">{timeAgo(a.published)}</span>
             </span>
-          </a>
+          </button>
         ))
       )}
     </div>
   );
 }
 
-function ConfirmedTransfers({ transfers, articles = [], leagueName }: { transfers: Transfer[]; articles?: Article[]; leagueName: string }) {
+
+/* Long-form article INSIDE FOOTGOAL (user reference 2026-12-30):
+   long serif paragraphs, Editor's Picks box on the right on desktop
+   (below the story on phone) with 3 related stories, then more news.
+   Clicking any related story opens it here too — visitors never leave
+   FOOTGOAL. Body text is FOOTGOAL's own write-up (buildArticleSections). */
+function NewsReader({
+  article,
+  pool,
+  fallbackPool = [],
+  onBack,
+  onOpenArticle,
+}: {
+  article: Article;
+  pool: Article[];
+  fallbackPool?: Article[];
+  onBack: () => void;
+  onOpenArticle: (a: Article, pool: Article[]) => void;
+}) {
+  const headline = articleHeadline(article);
+  const author = articleAuthor(article);
+  const combined = [...pool, ...fallbackPool];
+  const editorsPicks = relatedArticles(article, combined, 3);
+  const pickIds = new Set(editorsPicks.map((a) => a.id + articleHeadline(a)));
+  const moreNews = relatedArticles(article, combined, 9).filter((a) => !pickIds.has(a.id + articleHeadline(a))).slice(0, 6);
+  const sections = buildArticleSections(article);
+  const open = (a: Article) => { onOpenArticle(a, combined); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  return (
+    <div className="mx-auto max-w-7xl px-3 py-4 sm:px-4">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <button type="button" onClick={onBack} className="rounded-full bg-white px-4 py-2 text-sm font-extrabold text-emerald-800 shadow-sm hover:bg-emerald-50">← Back to news</button>
+        <ShareButton title={`${headline} — FOOTGOAL`} text={`${headline} — read it on FOOTGOAL:`} className="rounded-full bg-[#0a3d2a] px-4 py-2 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-800" />
+      </div>
+      <article className="overflow-hidden rounded-3xl bg-white shadow-sm">
+        <header className="px-4 pt-5 sm:px-8 sm:pt-8">
+          <NewsChip article={article} />
+          <h1 className="mt-3 max-w-4xl text-3xl leading-tight font-black tracking-tight text-zinc-900 sm:text-4xl lg:text-[44px]">{headline}</h1>
+          {articleDescription(article) ? (
+            <p className="mt-3 max-w-3xl text-base leading-relaxed font-medium text-zinc-500 sm:text-lg">{articleDescription(article)}</p>
+          ) : null}
+          <p className="mt-4 border-b border-zinc-100 pb-4 text-xs font-bold tracking-wide text-zinc-400 uppercase">
+            FOOTGOAL News{author ? ` · ${author}` : ""} · {timeAgo(article.published)}
+          </p>
+        </header>
+        <NewsImage article={article} className="aspect-[16/9] w-full" variant="featured" />
+        <div className="grid gap-8 px-4 py-6 sm:px-8 sm:py-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-12">
+          <div className="min-w-0">
+            {sections.map((section, si) => (
+              <section key={section.heading} className={si > 0 ? "mt-8" : ""}>
+                <h2 className="text-xl font-black tracking-tight text-zinc-900 sm:text-2xl">{section.heading}</h2>
+                {section.paragraphs.map((para, pi) => (
+                  <p key={pi} className={`mt-4 font-serif text-[17px] leading-8 text-zinc-700 sm:text-lg sm:leading-9 ${si === 0 && pi === 0 ? "text-lg leading-9 text-zinc-800 sm:text-xl sm:leading-10" : ""}`}>{para}</p>
+                ))}
+              </section>
+            ))}
+            <p className="mt-10 rounded-2xl bg-emerald-50 px-4 py-3 text-sm leading-relaxed font-semibold text-emerald-900">
+              ⚽ FOOTGOAL write-up from the latest story details. Follow FOOTGOAL for updates as clubs confirm more — live scores, tables, transfers and news, all in Nigeria time.
+            </p>
+          </div>
+          {editorsPicks.length > 0 ? (
+            <aside className="min-w-0">
+              <div className="overflow-hidden rounded-2xl border border-zinc-200 lg:sticky lg:top-24">
+                <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-xs font-black tracking-[0.14em] text-zinc-500 uppercase">Editor&apos;s Picks</p>
+                <div>
+                  {editorsPicks.map((a) => (
+                    <button key={a.id + articleHeadline(a)} type="button" onClick={() => open(a)} className="flex w-full items-start gap-3 border-b border-zinc-100 px-4 py-3.5 text-left last:border-b-0 hover:bg-emerald-50/60">
+                      <NewsImage article={a} className="aspect-[4/3] w-20 shrink-0 rounded-lg" variant="thumb" />
+                      <span className="min-w-0">
+                        <span className="fg-article-link block text-[15px] leading-snug font-extrabold text-emerald-800">{articleHeadline(a)}</span>
+                        <span className="mt-1 block text-xs font-semibold text-zinc-400">{articleAuthor(a) || timeAgo(a.published)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </aside>
+          ) : null}
+        </div>
+        {moreNews.length > 0 ? (
+          <section className="border-t border-zinc-100 px-4 py-6 sm:px-8">
+            <h2 className="text-xl font-black tracking-tight text-zinc-900">More news</h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {moreNews.map((a) => (
+                <button key={a.id + articleHeadline(a)} type="button" onClick={() => open(a)} className="overflow-hidden rounded-2xl border border-zinc-100 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+                  <NewsImage article={a} className="aspect-[16/9] w-full" variant="card" />
+                  <span className="block px-4 py-3">
+                    <NewsChip article={a} />
+                    <span className="mt-2 block leading-snug font-extrabold text-zinc-900">{articleHeadline(a)}</span>
+                    <span className="mt-2 block text-xs text-zinc-400">{timeAgo(a.published)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+      </article>
+    </div>
+  );
+}
+
+function ConfirmedTransfers({ transfers, articles = [], leagueName, onOpenArticle }: { transfers: Transfer[]; articles?: Article[]; leagueName: string; onOpenArticle?: (a: Article, pool: Article[]) => void }) {
   const [fx, setFx] = useState<Record<string, number> | null>(null);
   const prefCurrency = loadPrefs().currency;
   useEffect(() => {
@@ -2541,17 +2753,16 @@ function ConfirmedTransfers({ transfers, articles = [], leagueName }: { transfer
             Confirmed automatically · {leagueName}
           </p>
           {articles.map((a) => (
-            <a
+            <button
+              type="button"
               key={a.id}
-              href={a.url || undefined}
-              target={a.url ? "_blank" : undefined}
-              rel="noreferrer"
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-50 px-4 py-2.5 text-sm last:border-b-0 hover:bg-emerald-50/60"
+              onClick={() => onOpenArticle?.(a, articles)}
+              className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-50 px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-emerald-50/60"
             >
               <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">DONE DEAL</span>
-              <span className="min-w-0 flex-1 font-bold text-zinc-900">{a.headline}</span>
-              <span className="text-xs text-zinc-400">{a.source ?? "ESPN"} · {timeAgo(a.published)}</span>
-            </a>
+              <span className="min-w-0 flex-1 font-bold text-zinc-900">{articleHeadline(a)}</span>
+              <span className="text-xs text-zinc-400">{timeAgo(a.published)}</span>
+            </button>
           ))}
         </div>
       ) : null}
@@ -2660,6 +2871,7 @@ function LeagueView({
   onOpenMatch,
   onTeam,
   onPlayer,
+  onOpenArticle,
 }: {
   code: LeagueCode;
   liveMatches?: Match[];
@@ -2672,6 +2884,7 @@ function LeagueView({
   onOpenMatch?: (m: Match) => void;
   onTeam?: (t: TeamRef) => void;
   onPlayer?: (p: PlayerRef) => void;
+  onOpenArticle?: (a: Article, pool: Article[]) => void;
 }) {
   const league = leagueOf(code);
   const [tab, setTabState] = useState<LeagueTab>(initialTab);
@@ -3174,7 +3387,7 @@ function LeagueView({
               <p className="border-b border-zinc-100 bg-[#0a3d2a] px-4 py-3 text-sm font-extrabold text-white">
                 ✅ Confirmed transfers · {league.name}
               </p>
-              <ConfirmedTransfers transfers={leagueTransfers} articles={confirmedArticles} leagueName={league.name} />
+              <ConfirmedTransfers transfers={leagueTransfers} articles={confirmedArticles} leagueName={league.name} onOpenArticle={onOpenArticle} />
             </section>
             <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
               <p className="border-b border-zinc-100 bg-amber-50 px-4 py-3 text-sm font-extrabold text-amber-900">
@@ -3183,9 +3396,9 @@ function LeagueView({
               <p className="px-4 pt-3 text-xs text-zinc-400">
                 {transferNews.length > 0
                   ? "Rumours only — confirmed deals are above, updated automatically."
-                  : "Latest football news from ESPN while transfer stories load."}
+                  : "Latest football news while transfer stories load."}
               </p>
-              <NewsList articles={transferNews.length > 0 ? transferNews : mergeSeedNews(news, league.name)} />
+              <NewsList articles={transferNews.length > 0 ? transferNews : mergeSeedNews(news, league.name)} onOpenArticle={onOpenArticle} />
             </section>
           </div>
         ) : tab === "seasons" ? (
@@ -3219,7 +3432,7 @@ function LeagueView({
             <p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold text-zinc-800">
               {league.name} news
             </p>
-            <NewsList articles={mergeSeedNews(news, league.name)} featured grid />
+            <NewsList articles={mergeSeedNews(news, league.name)} featured grid onOpenArticle={onOpenArticle} />
           </section>
         )}
       </div>
@@ -3615,8 +3828,8 @@ function InfoPage({
             <p className={para}>
               FOOTGOAL’s name, logo and original stories belong to JOETECH SOLUTIONS. Team,
               league and competition names and badges belong to their respective owners and are
-              used only to identify the football being reported. News headlines from third
-              parties link to their original publishers.
+              used only to identify the football being reported. News stories open inside
+              FOOTGOAL as our own write-ups from the latest story details.
             </p>
             <h2 className={h}>Availability and liability</h2>
             <p className={para}>
@@ -3774,11 +3987,12 @@ function FavouritePicker({ favs, onToggle }: { favs: FavTeam[]; onToggle: (t: Fa
   );
 }
 
-function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, onOpenMatch, onOpenPlayer, onTeam }: {
+function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, onOpenMatch, onOpenPlayer, onTeam, onOpenArticle }: {
   team: TeamRef; liveMatches?: Match[]; favorites: string[]; flashIds: string[];
   onFav: (m: Match) => void; onBack: () => void;
   onOpenMatch?: (m: Match) => void; onOpenPlayer?: (p: PlayerRef) => void;
   onTeam?: (t: TeamRef) => void;
+  onOpenArticle?: (a: Article, pool: Article[]) => void;
 }) {
   const teamName = String(team?.name ?? "Team");
   const teamLeague = (team?.league ?? "eng.1") as LeagueCode;
@@ -3875,7 +4089,7 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
         </section>
         <div className="space-y-4">
           <LeaderCard title={`👟 Top scorers ${currentSeasonLabel()}`} rows={leaders} unit="Goals" onPlayer={onOpenPlayer} league={teamLeague} />
-          {news.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Team news</p><NewsList articles={news} /></section> : null}
+          {news.length ? <section className="overflow-hidden rounded-2xl bg-white shadow-sm"><p className="border-b border-zinc-100 bg-zinc-50 px-4 py-3 text-sm font-extrabold">Team news</p><NewsList articles={news} onOpenArticle={onOpenArticle} /></section> : null}
         </div>
       </div>
     </div>
@@ -4642,6 +4856,7 @@ function MatchView({
   onBack,
   onTeam,
   onPlayer,
+  onOpenArticle,
 }: {
   match: Match;
   prefs?: FootgoalPrefs;
@@ -4653,6 +4868,7 @@ function MatchView({
   onBack: () => void;
   onTeam?: (t: TeamRef) => void;
   onPlayer?: (p: PlayerRef) => void;
+  onOpenArticle?: (a: Article, pool: Article[]) => void;
 }) {
   const league = leagueOf(match.league);
   const [tab, setTabState] = useState<MatchTab>(initialTab);
@@ -6051,13 +6267,13 @@ function MatchView({
                 <p className="font-extrabold text-white">Related news</p>
                 <div className="mt-3 space-y-3">
                   {shownNews.map((a) => (
-                    <a key={a.id} href={a.url || undefined} target={a.url ? "_blank" : undefined} rel="noreferrer" className="flex items-center gap-3">
+                    <button type="button" key={a.id} onClick={() => onOpenArticle?.(a, shownNews)} className="flex w-full items-center gap-3 text-left">
                       <NewsImage article={a} className="h-16 w-24 shrink-0 rounded-xl" variant="card" />
                       <span className="min-w-0">
-                        <span className="line-clamp-2 block text-sm leading-snug font-bold text-white">{a.headline}</span>
-                        <span className="mt-1 block text-xs text-zinc-400">{a.source ?? "ESPN"} · {timeAgo(a.published)}</span>
+                        <span className="line-clamp-2 block text-sm leading-snug font-bold text-white">{articleHeadline(a)}</span>
+                        <span className="mt-1 block text-xs text-zinc-400">{timeAgo(a.published)}</span>
                       </span>
-                    </a>
+                    </button>
                   ))}
                 </div>
               </section>
@@ -8354,6 +8570,7 @@ type RouteState = {
   leaguePage: { code: LeagueCode; tab: LeagueTab } | null;
   matchPage: Match | null; matchTab: MatchTab;
   teamPage: TeamRef | null; playerPage: PlayerRef | null;
+  articlePage: ArticlePage | null;
 };
 const ROUTE_KEY = "footgoal-route-v1";
 const LEAGUE_TAB_KEYS: LeagueTab[] = ["overview", "table", "fixtures", "players", "teams", "transfers", "seasons", "news"];
@@ -8378,7 +8595,17 @@ function serializeRoute(r: RouteState, todayKey: string): string {
   if (r.focusLeague) q.set("league", r.focusLeague);
   if (r.newsTab !== "foryou") q.set("nt", r.newsTab);
   let path = "/matches";
-  if (r.playerPage) {
+  if (r.articlePage) {
+    const a = r.articlePage.article;
+    path = `/article/${encodeURIComponent(a.id)}`;
+    q.set("h", articleHeadline(a).slice(0, 300));
+    if (articleDescription(a)) q.set("d", articleDescription(a).slice(0, 600));
+    if (a.image) q.set("img", a.image.slice(0, 500));
+    if (a.published) q.set("pub", a.published.slice(0, 40));
+    if (articleCategory(a)) q.set("cat", articleCategory(a).slice(0, 80));
+    if (articleAuthor(a)) q.set("auth", articleAuthor(a).slice(0, 80));
+    if (a.source) q.set("src", a.source.slice(0, 40));
+  } else if (r.playerPage) {
     path = "/player";
     if (r.playerPage.id) q.set("id", r.playerPage.id);
     q.set("name", r.playerPage.name);
@@ -8415,7 +8642,7 @@ function serializeRoute(r: RouteState, todayKey: string): string {
   const qs = q.toString();
   return `#${path}${qs ? `?${qs}` : ""}`;
 }
-function parseRoute(hash: string, todayKey: string, storedMatch?: Match | null): RouteState | null {
+function parseRoute(hash: string, todayKey: string, storedMatch?: Match | null, storedArticle?: ArticlePage | null): RouteState | null {
   if (!hash.startsWith("#/")) return null;
   const [rawPath, rawQuery = ""] = hash.slice(1).split("?");
   const parts = rawPath.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
@@ -8428,10 +8655,27 @@ function parseRoute(hash: string, todayKey: string, storedMatch?: Match | null):
     focusLeague: LEAGUES.some((l) => l.code === q.get("league")) ? q.get("league") : null,
     newsTab: (["foryou", "latest", "top", "rumours"].includes(q.get("nt") ?? "") ? q.get("nt") : "foryou") as RouteState["newsTab"],
     mobileView: "matches", page: null, leaguePage: null,
-    matchPage: null, matchTab: "facts", teamPage: null, playerPage: null,
+    matchPage: null, matchTab: "facts", teamPage: null, playerPage: null, articlePage: null,
   };
   const kind = parts[0] ?? "matches";
-  if (kind === "player" && cap(q.get("name"))) {
+  if (kind === "article" && parts[1]) {
+    const id = parts[1].slice(0, 200);
+    r.mobileView = "news";
+    r.articlePage = storedArticle && storedArticle.article.id === id ? storedArticle : {
+      article: {
+        id,
+        headline: cleanNewsText(cap(q.get("h"), 300)) || "Football news",
+        description: cleanNewsText(cap(q.get("d"), 600)),
+        image: cap(q.get("img"), 500) || undefined,
+        published: cap(q.get("pub"), 40),
+        url: "",
+        category: cleanNewsText(cap(q.get("cat"), 80)) || undefined,
+        author: cleanNewsText(cap(q.get("auth"), 80)) || undefined,
+        source: cap(q.get("src"), 40) || undefined,
+      },
+      pool: [],
+    };
+  } else if (kind === "player" && cap(q.get("name"))) {
     r.playerPage = { id: cap(q.get("id"), 40) || undefined, name: cap(q.get("name")), team: cap(q.get("team")) || undefined, league: LEAGUES.some((l) => l.code === q.get("pl")) ? (q.get("pl") as LeagueCode) : undefined };
   } else if (kind === "team" && cap(q.get("name"))) {
     r.teamPage = { id: cap(q.get("id"), 40) || undefined, name: cap(q.get("name")), logo: cap(q.get("logo"), 500) || undefined, league: LEAGUES.some((l) => l.code === q.get("tl")) ? (q.get("tl") as LeagueCode) : "eng.1" };
@@ -8527,6 +8771,7 @@ export function FootGoal() {
   const [newsTab, setNewsTab] = useState<"foryou" | "latest" | "top" | "rumours">("foryou");
   const [teamPage, setTeamPage] = useState<TeamRef | null>(null);
   const [playerPage, setPlayerPage] = useState<PlayerRef | null>(null);
+  const [articlePage, setArticlePage] = useState<ArticlePage | null>(null);
   const [matchTab, setMatchTab] = useState<MatchTab>("facts");
   const [routeReady, setRouteReady] = useState(false);
   const routeFirstSyncRef = useRef(true);
@@ -8596,16 +8841,17 @@ export function FootGoal() {
     setMatchTab(r.matchTab);
     setTeamPage(r.teamPage);
     setPlayerPage(r.playerPage);
+    setArticlePage(r.articlePage);
     setMenuOpen(false);
     setMoreOpen(false);
   }, []);
   useEffect(() => {
     try {
-      let stored: { hash?: string; match?: Match | null } = {};
+      let stored: { hash?: string; match?: Match | null; articlePage?: ArticlePage | null } = {};
       try { stored = JSON.parse(window.sessionStorage.getItem(ROUTE_KEY) ?? "{}") as typeof stored; } catch { /* ignore */ }
       const todayKey = dateKey(new Date());
-      const fromHash = isSpecialLocation() ? null : parseRoute(window.location.hash, todayKey, stored.match);
-      const restored = fromHash ?? (stored.hash ? parseRoute(stored.hash, todayKey, stored.match) : null);
+      const fromHash = isSpecialLocation() ? null : parseRoute(window.location.hash, todayKey, stored.match, stored.articlePage);
+      const restored = fromHash ?? (stored.hash ? parseRoute(stored.hash, todayKey, stored.match, stored.articlePage) : null);
       if (restored) {
         routeApplyingRef.current = true;
         applyRoute(restored);
@@ -8617,10 +8863,10 @@ export function FootGoal() {
       if (isSpecialLocation()) return;
       const hash = window.location.hash;
       if (hash && hash === routeLastRef.current) return;
-      let stored: { match?: Match | null } = {};
+      let stored: { match?: Match | null; articlePage?: ArticlePage | null } = {};
       try { stored = JSON.parse(window.sessionStorage.getItem(ROUTE_KEY) ?? "{}") as typeof stored; } catch { /* ignore */ }
       const todayKey = dateKey(new Date());
-      const r = parseRoute(hash, todayKey, stored.match) ?? parseRoute("#/matches", todayKey);
+      const r = parseRoute(hash, todayKey, stored.match, stored.articlePage) ?? parseRoute("#/matches", todayKey);
       if (!r) return;
       routeApplyingRef.current = true;
       routeLastRef.current = hash || "#/matches";
@@ -8638,10 +8884,10 @@ export function FootGoal() {
     if (!routeReady || showAdmin || isSpecialLocation()) return;
     const hash = serializeRoute({
       day: dateKey(day), filter, focusLeague, newsTab, mobileView, page,
-      leaguePage, matchPage, matchTab, teamPage, playerPage,
+      leaguePage, matchPage, matchTab, teamPage, playerPage, articlePage,
     }, dateKey(today));
     try {
-      window.sessionStorage.setItem(ROUTE_KEY, JSON.stringify({ hash, match: matchPage }));
+      window.sessionStorage.setItem(ROUTE_KEY, JSON.stringify({ hash, match: matchPage, articlePage }));
     } catch { /* ignore */ }
     if (hash === window.location.hash) {
       routeLastRef.current = hash;
@@ -8669,7 +8915,7 @@ export function FootGoal() {
     routeLastRef.current = hash;
     routeCanBackRef.current = true;
     try { window.history.pushState(null, "", window.location.pathname + window.location.search + hash); } catch { /* ignore */ }
-  }, [routeReady, showAdmin, authUser, authNotice, day, filter, focusLeague, newsTab, mobileView, page, leaguePage, matchPage, matchTab, teamPage, playerPage, today]);
+  }, [routeReady, showAdmin, authUser, authNotice, day, filter, focusLeague, newsTab, mobileView, page, leaguePage, matchPage, matchTab, teamPage, playerPage, articlePage, today]);
   const goBackOr = useCallback((clear: () => void) => {
     if (routeCanBackRef.current) window.history.back();
     else clear();
@@ -9782,8 +10028,8 @@ export function FootGoal() {
     () => [
       ...customNews.map((n) => ({
         id: n.id,
-        headline: n.title,
-        description: n.excerpt,
+        headline: cleanNewsText(n.title),
+        description: cleanNewsText(n.excerpt),
         image: (() => {
           const cleaned = cleanImageUrl(n.image);
           return cleaned ? espnSized(cleaned) : undefined;
@@ -9791,7 +10037,7 @@ export function FootGoal() {
         published: n.createdAt,
         url: n.url,
         source: "FOOTGOAL",
-        category: n.category || undefined,
+        category: cleanNewsText(n.category) || undefined,
       })),
       ...mergeSeedNews(news),
     ],
@@ -9801,10 +10047,19 @@ export function FootGoal() {
   const scrollTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const openTeam = (t: TeamRef) => { setTeamPage(t); setPlayerPage(null); setMatchPage(null); setLeaguePage(null); setPage(null); setMobileView("matches"); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  const openPlayer = (pl: PlayerRef) => { setPlayerPage(pl); setPage(null); setMobileView("matches"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const openArticle = (a: Article, pool: Article[]) => {
+    setArticlePage({ article: a, pool: pool.length ? pool : mergedNews });
+    setPage(null);
+    setMobileView("news");
+    setMenuOpen(false);
+    setMoreOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const openTeam = (t: TeamRef) => { setArticlePage(null); setTeamPage(t); setPlayerPage(null); setMatchPage(null); setLeaguePage(null); setPage(null); setMobileView("matches"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const openPlayer = (pl: PlayerRef) => { setArticlePage(null); setPlayerPage(pl); setPage(null); setMobileView("matches"); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const openMatch = (m: Match) => {
     interactedRef.current = true;
+    setArticlePage(null);
     setTeamPage(null); setPlayerPage(null);
     setMatchTab("facts");
     setMatchPage(m);
@@ -9814,6 +10069,7 @@ export function FootGoal() {
   };
   const openPage = (p: InfoPageKey) => {
     setMenuOpen(false);
+    setArticlePage(null);
     setPage(p);
     setTeamPage(null); setPlayerPage(null);
     setMatchPage(null);
@@ -9822,6 +10078,7 @@ export function FootGoal() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const pickLeague = (code: LeagueCode | null) => {
+    setArticlePage(null);
     setPage(null);
     setTeamPage(null); setPlayerPage(null);
     setMatchPage(null);
@@ -9836,6 +10093,7 @@ export function FootGoal() {
   };
   const goHome = () => {
     setMenuOpen(false);
+    setArticlePage(null);
     setPage(null);
     setTeamPage(null); setPlayerPage(null);
     setMatchPage(null);
@@ -9881,7 +10139,7 @@ export function FootGoal() {
         </div>
       ) : null}
       {effectiveDark ? (
-        <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark .fg-powered{background:#ffffff!important;color:#042f24!important;box-shadow:0 0 0 2px #34d399!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
+        <style>{`.fg-dark{background:#0b1220!important;color:#e5e7eb!important}.fg-dark .bg-white{background:#111827!important}.fg-dark .bg-zinc-50,.fg-dark .bg-zinc-100{background:#1f2937!important}.fg-dark .text-zinc-900,.fg-dark .text-zinc-800,.fg-dark .text-zinc-700{color:#f3f4f6!important}.fg-dark .text-zinc-600,.fg-dark .text-zinc-500,.fg-dark .text-zinc-400{color:#9ca3af!important}.fg-dark .border-zinc-100,.fg-dark .border-zinc-200,.fg-dark .border-zinc-50{border-color:#374151!important}.fg-dark footer{background:#111827!important}.fg-dark .bg-amber-50,.fg-dark .bg-amber-100{background:#451a03!important}.fg-dark .bg-amber-400,.fg-dark .bg-amber-500{color:#451a03!important}.fg-dark .text-emerald-950{color:#451a03!important}.fg-dark .bg-emerald-50{background:#052e22!important}.fg-dark .fg-powered{background:#ffffff!important;color:#042f24!important;box-shadow:0 0 0 2px #34d399!important}.fg-dark .fg-article-link{color:#6ee7b7!important}.fg-dark select{color:#f3f4f6}.fg-dark select option{color:#111827;background:#ffffff}`}</style>
       ) : null}
       <style>{`
         @keyframes fg-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
@@ -10271,6 +10529,15 @@ export function FootGoal() {
         />
       ) : page ? (
         <InfoPage page={page} onBack={() => goBackOr(goHome)} onNavigate={openPage} />
+      ) : articlePage ? (
+        <NewsReader
+          key={articlePage.article.id + articleHeadline(articlePage.article)}
+          article={articlePage.article}
+          pool={articlePage.pool}
+          fallbackPool={mergedNews}
+          onBack={() => goBackOr(() => { setArticlePage(null); setMobileView("news"); })}
+          onOpenArticle={openArticle}
+        />
       ) : (
       <div className="mx-auto grid max-w-7xl gap-4 px-3 py-4 sm:px-4 lg:grid-cols-[220px_minmax(0,1fr)_300px]">
         {/* Left sidebar — popular leagues */}
@@ -10362,7 +10629,7 @@ export function FootGoal() {
         {playerPage ? (
           <PlayerView key={playerPage.id ?? playerPage.name} player={playerPage} onBack={() => goBackOr(() => setPlayerPage(null))} />
         ) : teamPage ? (
-          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} liveMatches={byLeague[teamPage.league] ?? []} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => goBackOr(() => setTeamPage(null))} onOpenMatch={openMatch} onOpenPlayer={openPlayer} onTeam={openTeam} />
+          <TeamView key={`${teamPage.league}-${teamPage.id ?? teamPage.name}`} team={teamPage} liveMatches={byLeague[teamPage.league] ?? []} favorites={favorites} flashIds={flashIds} onFav={toggleFav} onBack={() => goBackOr(() => setTeamPage(null))} onOpenMatch={openMatch} onOpenPlayer={openPlayer} onTeam={openTeam} onOpenArticle={openArticle} />
         ) : matchPage ? (
           <MatchView
             key={matchPage.id}
@@ -10376,6 +10643,7 @@ export function FootGoal() {
             onBack={() => goBackOr(() => setMatchPage(null))}
             onTeam={openTeam}
             onPlayer={openPlayer}
+            onOpenArticle={openArticle}
           />
         ) : leaguePage ? (
           <LeagueView
@@ -10391,6 +10659,7 @@ export function FootGoal() {
             onOpenMatch={openMatch}
             onTeam={openTeam}
             onPlayer={openPlayer}
+            onOpenArticle={openArticle}
           />
         ) : (
         <main id="matches" className="min-w-0 scroll-mt-24">
@@ -10533,16 +10802,16 @@ export function FootGoal() {
                   <p className="text-xs font-extrabold tracking-wide text-zinc-400 uppercase">🔥 Trending</p>
                   <div className="mt-2 space-y-2">
                     {trendingNews.map((a, i) => (
-                      <a key={a.id} href={a.url || undefined} target={a.url ? "_blank" : undefined} rel="noreferrer" className="flex items-start gap-2.5">
+                      <button type="button" key={a.id} onClick={() => openArticle(a, mergedNews)} className="flex w-full items-start gap-2.5 text-left">
                         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0a3d2a] text-xs font-black text-amber-300">{i + 1}</span>
-                        <span className="min-w-0"><span className="line-clamp-2 block text-sm leading-snug font-bold text-zinc-800">{a.headline}</span><span className="text-xs text-zinc-400">{a.source ?? "ESPN"} · {timeAgo(a.published)}</span></span>
-                      </a>
+                        <span className="min-w-0"><span className="line-clamp-2 block text-sm leading-snug font-bold text-zinc-800">{articleHeadline(a)}</span><span className="text-xs text-zinc-400">{timeAgo(a.published)}</span></span>
+                      </button>
                     ))}
                   </div>
                   <button type="button" onClick={() => setNewsShowAll((v) => !v)} className="mt-2 text-xs font-extrabold text-emerald-700">{newsShowAll ? "Show less" : "See more trending"}</button>
                 </div>
               ) : null}
-              <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : newsTab === "rumours" ? mergedNews.filter((a) => /transfer|sign|deal|loan|rumou?r|bid|contract|join|move/i.test(`${a.headline} ${a.description}`)) : newsTab === "top" ? mergedNews.filter((a) => a.image).slice(0, 12) : newsForYou} featured />
+              <NewsList articles={newsTab === "latest" ? [...mergedNews].sort((a, b) => b.published.localeCompare(a.published)) : newsTab === "rumours" ? mergedNews.filter((a) => /transfer|sign|deal|loan|rumou?r|bid|contract|join|move/i.test(`${a.headline} ${a.description}`)) : newsTab === "top" ? mergedNews.filter((a) => a.image).slice(0, 12) : newsForYou} featured onOpenArticle={openArticle} />
               </div>
               </div>
             </section>
@@ -10617,7 +10886,7 @@ export function FootGoal() {
           </div>
           <nav aria-label="Footer" className="mx-auto mt-5 flex max-w-3xl flex-wrap items-center justify-center gap-x-4 gap-y-2 font-semibold text-zinc-700">
             <button type="button" className="hover:text-emerald-700" onClick={goHome}>Matches</button>
-            <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }}>News</button>
+            <button type="button" className="hover:text-emerald-700" onClick={() => { setArticlePage(null); setPage(null); setLeaguePage(null); setMobileView("news"); window.setTimeout(() => scrollTo("news"), 60); }}>News</button>
             <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Transfer Center</button>
             <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Rumors</button>
             <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("tv")}>TV schedules</button>
@@ -10651,7 +10920,7 @@ export function FootGoal() {
               if (item.key === "more") { setMoreOpen(true); return; }
               setMoreOpen(false); setPage(null); setMobileView(item.key);
               if (item.key === "matches") goHome();
-              if (item.key === "news") { setLeaguePage(null); setMatchPage(null); }
+              if (item.key === "news") { setArticlePage(null); setLeaguePage(null); setMatchPage(null); }
               window.scrollTo({ top: 0, behavior: "smooth" });
             }} className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-extrabold ${active ? "text-amber-300" : "text-emerald-100/80"}`}>
               <span className="text-xl leading-none">{item.icon}</span>{item.label}
