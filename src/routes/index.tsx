@@ -796,8 +796,21 @@ function autoConfirmedTransfers(articles: Article[]): Article[] {
 type FootgoalPrefs = { theme: string; language: string; currency: string; odds: string; temperature: string; distance: string };
 const DEFAULT_PREFS: FootgoalPrefs = { theme: "light", language: "English", currency: "NGN ₦", odds: "Decimal", temperature: "°C", distance: "km" };
 function loadPrefs(): FootgoalPrefs {
-  try { return { ...DEFAULT_PREFS, ...(JSON.parse(window.localStorage.getItem("footgoal-prefs") ?? "{}") as Partial<FootgoalPrefs>) }; }
-  catch { return DEFAULT_PREFS; }
+  try {
+    if (typeof window === "undefined") return DEFAULT_PREFS;
+    const saved = { ...DEFAULT_PREFS, ...(JSON.parse(window.localStorage.getItem("footgoal-prefs") ?? "{}") as Partial<FootgoalPrefs>) };
+    // Only a real explicit choice counts; anything else falls back to light.
+    if (!["light", "dark", "system"].includes(saved.theme)) saved.theme = "light";
+    return saved;
+  } catch { return DEFAULT_PREFS; }
+}
+function applyThemeToDocument(dark: boolean) {
+  try {
+    document.documentElement.dataset.footgoalTheme = dark ? "dark" : "light";
+    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    document.documentElement.style.background = dark ? "#0b1220" : "#f4f4f5";
+    if (document.body) document.body.style.background = dark ? "#0b1220" : "#f4f4f5";
+  } catch { /* ignore */ }
 }
 function convertWeather(text: string, prefs: FootgoalPrefs): string {
   let out = text;
@@ -8848,14 +8861,16 @@ export function FootGoal() {
   const [searchResults, setSearchResults] = useState<{ id: string; name: string; type: string; league?: string }[]>([]);
   const [searchPics, setSearchPics] = useState<Record<string, string>>({});
   useEffect(() => { const names = searchResults.filter((r) => r.type === "athlete").map((r) => r.name); if (names.length) void fetchWikiPics(names).then((f) => setSearchPics((prev) => ({ ...prev, ...f }))).catch(() => {}); }, [searchResults]);
-  const [prefs, setPrefs] = useState<FootgoalPrefs>(DEFAULT_PREFS);
-  const [systemDark, setSystemDark] = useState(false);
+  // Read the saved choice on the FIRST render (not in an effect after
+  // paint) so a refresh stays in the mode the user left it in — dark
+  // stays dark, light stays light, no flash/reset to light.
+  const [prefs, setPrefs] = useState<FootgoalPrefs>(() => loadPrefs());
+  const [systemDark, setSystemDark] = useState<boolean>(() => { try { return window.matchMedia("(prefers-color-scheme: dark)").matches; } catch { return false; } });
   const [homeQuery, setHomeQuery] = useState("");
   const [collapsedLeagues, setCollapsedLeagues] = useState<string[]>(() => { try { return JSON.parse(window.localStorage.getItem("footgoal-collapsed-leagues") ?? "[]") as string[]; } catch { return []; } });
   const [sortByTime, setSortByTime] = useState(false);
   const [newsShowAll, setNewsShowAll] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => { setPrefs(loadPrefs()); }, []);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => setSystemDark(mq.matches);
@@ -8875,6 +8890,7 @@ export function FootGoal() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const effectiveDark = prefs.theme === "dark" || (prefs.theme === "system" && systemDark);
+  useEffect(() => { applyThemeToDocument(effectiveDark); }, [effectiveDark]);
   const toggleCollapsed = (code: string) => setCollapsedLeagues((prev) => {
     const next = prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code];
     try { window.localStorage.setItem("footgoal-collapsed-leagues", JSON.stringify(next)); } catch { /* ignore */ }

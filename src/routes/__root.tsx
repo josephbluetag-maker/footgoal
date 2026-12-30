@@ -127,6 +127,11 @@ function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <head>
+        {/* Apply the saved FOOTGOAL theme before first paint so refresh
+            never flashes/changes mode: explicit dark/light wins over the
+            phone system setting; only "system" follows the phone. */}
+        <script dangerouslySetInnerHTML={{ __html: `try{var p=JSON.parse(localStorage.getItem("footgoal-prefs")||"{}");var th=p.theme;var dark=th==="dark"||(th==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches);var el=document.documentElement;el.dataset.footgoalTheme=dark?"dark":"light";el.style.colorScheme=dark?"dark":"light";el.style.background=dark?"#0b1220":"#f4f4f5";}catch(e){}` }} />
+        <style>{`html[data-footgoal-theme="dark"] body{background:#0b1220}html[data-footgoal-theme="light"] body{background:#f4f4f5}`}</style>
         <HeadContent />
       </head>
       <body>
