@@ -3618,6 +3618,43 @@ function AdSlot({
   );
 }
 
+/* Betting partners affiliate card (user-approved 2026-12-30).
+   1xBet only for now — SportyBet link not ready, never show a dead link.
+   AD + 18+ responsible-play labels, no winning promises. */
+function BettingPartnersCard() {
+  return (
+    <section
+      aria-label="Advertisement: Betting partners"
+      className="fg-card-in overflow-hidden rounded-2xl border-2 border-emerald-600 bg-white p-4 shadow-sm"
+    >
+      <div className="flex items-center gap-2.5">
+        <span className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-extrabold tracking-wide text-zinc-500">
+          AD
+        </span>
+        <h2 className="text-lg font-extrabold text-zinc-900">Betting partners</h2>
+      </div>
+      <p className="mt-1.5 text-sm text-zinc-500">One neat card. No clutter.</p>
+      <a
+        href="https://reffpa.com/L?tag=d_6558980m_97c_&site=6558980&ad=97"
+        target="_blank"
+        rel="sponsored noopener noreferrer"
+        className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-[#123a7d] px-4 py-3 text-white transition hover:bg-[#0d2f66]"
+      >
+        <span className="min-w-0">
+          <span className="block text-xl leading-tight font-extrabold">1xBet</span>
+          <span className="block truncate text-xs font-semibold text-blue-100">
+            Promo code: 1x_6586706
+          </span>
+        </span>
+        <span className="shrink-0 text-base font-extrabold">Join &gt;</span>
+      </a>
+      <p className="mt-3 text-center text-[13px] font-bold text-zinc-500">
+        18+ &nbsp;•&nbsp; Play responsibly &nbsp;•&nbsp; No winning promise
+      </p>
+    </section>
+  );
+}
+
 type InfoPageKey = "about" | "contact" | "privacy" | "terms";
 
 function InfoPage({
@@ -10770,7 +10807,7 @@ export function FootGoal() {
                     />
                   ))}
                 </section>
-                {sectionIdx === 0 ? <AdSlot variant="in-feed" settings={settings} /> : null}
+                {l.code === "eng.1" || (sectionIdx === 0 && !sections.some((x) => x.league.code === "eng.1")) ? <BettingPartnersCard /> : null}
                 </Fragment>
               ))}
               <AdSlot variant="in-feed" settings={settings} />
