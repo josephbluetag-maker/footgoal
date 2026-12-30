@@ -11420,6 +11420,15 @@ export function FootGoal() {
             </div>
             <button
               type="button"
+              aria-label="Open calendar"
+              title="Open calendar"
+              onClick={() => { setCalMonth(new Date(day.getFullYear(), day.getMonth(), 1)); setCalOpen(true); }}
+              className="flex w-8 shrink-0 items-center justify-center border-l border-zinc-100 text-base hover:bg-emerald-50 active:bg-emerald-100 sm:w-10 sm:text-lg"
+            >
+              📅
+            </button>
+            <button
+              type="button"
               aria-label="Next week"
               title="Next week"
               onClick={() => { setDateWindow((w) => w + 7); setDay((d) => addDays(d, 7)); }}
@@ -11454,8 +11463,6 @@ export function FootGoal() {
                 </div>
               </div>
             </div>); })() : null}
-          <p className="mb-2.5 text-center text-xs font-semibold text-zinc-400">Tap the selected date again to open calendar 📅</p>
-
           <section className="mb-4 rounded-2xl bg-white px-3 py-3 shadow-sm">
             <input value={homeQuery} onChange={(e) => setHomeQuery(e.target.value)} placeholder="🔍 Filter leagues or teams…" aria-label="Filter leagues or teams" className="w-full rounded-full border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none" />
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
