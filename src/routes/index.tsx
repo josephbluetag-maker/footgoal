@@ -6333,8 +6333,8 @@ function MatchView({
 
 
 
-  /* Vertical pitch like the user's reference: home at the bottom
-     attacking up, away at the top attacking down, one shared pitch
+  /* Vertical pitch like the user's reference: HOME on top
+     attacking down, AWAY under attacking up, one shared pitch
      with stripes, goals top/bottom and clear spacing on phones
      (the old horizontal pitch squeezed 10 columns into ~360px and
      players overlapped). Short position label only: GK CB DMF ST. */
@@ -6355,13 +6355,14 @@ function MatchView({
     const lines = formationLines(lu);
     return lines.flatMap((line, li) => {
       const frac = lines.length <= 1 ? 0 : li / (lines.length - 1);
-      /* Home GK near bottom goal -> ST just below halfway.
-         Away GK near top goal -> ST just above halfway. */
-      const y = side === 0 ? 94 - frac * 37.5 : 6 + frac * 37.5;
+      /* Home (side 0) on top: GK near top goal -> ST just above halfway.
+         Away (side 1) under: GK near bottom goal -> ST just below halfway. */
+      const y = side === 0 ? 6 + frac * 37.5 : 94 - frac * 37.5;
       return line.map((pl, pi) => {
         const across = line.length === 1 ? 50 : line.length === 2 ? 34 + pi * 32 : line.length === 3 ? 20 + pi * 30 : line.length === 4 ? 13 + pi * 24.7 : 11 + (pi / (line.length - 1)) * 78;
-        /* Away attacks down, so its left/right are mirrored. */
-        const x = side === 0 ? across : 100 - across;
+        /* Home attacks down from the top, so its left/right are mirrored
+           (home LB/LW on viewer's right); away attacks up, unmirrored. */
+        const x = side === 0 ? 100 - across : across;
         return <span key={`pos-${lu.team}-${pl.jersey}-${pl.name}`} className="absolute" style={{ left: `${x}%`, top: `${y}%` }}>{lineupChip(lu, pl, { line: li, lines: lines.length, index: pi, size: line.length })}</span>;
       });
     });
@@ -6988,8 +6989,8 @@ function MatchView({
                   <div className="pointer-events-none absolute bottom-3 left-1/2 h-[5.5%] w-[30%] -translate-x-1/2 border-2 border-b-0 border-white/80" />
                   <div className="pointer-events-none absolute top-[15.5%] left-1/2 aspect-[2/1] w-[30%] -translate-x-1/2 rounded-b-full border-2 border-t-0 border-white/70" />
                   <div className="pointer-events-none absolute bottom-[15.5%] left-1/2 aspect-[2/1] w-[30%] -translate-x-1/2 rounded-t-full border-2 border-b-0 border-white/70" />
-                  {displayLineups[1] ? lineupHalfPlayers(displayLineups[1], 1) : null}
                   {displayLineups[0] ? lineupHalfPlayers(displayLineups[0], 0) : null}
+                  {displayLineups[1] ? lineupHalfPlayers(displayLineups[1], 1) : null}
                 </div>
                 <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 bg-white px-3 py-3 sm:px-4">
                   {[0, 1].map((side) => {
