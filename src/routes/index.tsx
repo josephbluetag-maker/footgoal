@@ -834,6 +834,59 @@ function normTeam(name: string): string {
     .trim()
     .replace(/\s+/g, " ");
 }
+/* Coach names: ESPN summary often omits coach (verified Ipswich/Chelsea
+   2026-12-30: rosters have no coach; roster coach list is historical,
+   e.g. Chelsea Mourinho/Benitez -- never use it). Real current manager
+   comes from the club's Wikipedia infobox (manager/head coach), cached
+   3 days. Sone Aluko (Ipswich) / Xabi Alonso (Chelsea) verified there. */
+function coachNameOf(v: any): string {
+  if (!v) return "";
+  if (typeof v === "string") return v.trim();
+  if (Array.isArray(v)) {
+    const head = v.find((c: any) => /head|manager/i.test(String(c?.role ?? c?.position?.name ?? c?.title ?? "")));
+    return coachNameOf(head ?? v.find((c: any) => coachNameOf(c)));
+  }
+  return String(v.displayName ?? v.fullName ?? v.name ?? [v.firstName, v.lastName].filter(Boolean).join(" ") ?? "").trim();
+}
+const COACH_CACHE = new Map<string, string>();
+async function fetchTeamCoach(teamName: string): Promise<string> {
+  const key = normTeam(teamName);
+  if (!key) return "";
+  const hit = COACH_CACHE.get(key);
+  if (hit !== undefined) return hit;
+  try {
+    const raw = localStorage.getItem(`footgoal-coach-${key}`);
+    if (raw) { const c = JSON.parse(raw); if (Date.now() - c.at < 3 * 864e5) { COACH_CACHE.set(key, c.name); return c.name; } }
+  } catch { /* ignore */ }
+  const clean = (t: string) => t.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a, b) => b ?? a)
+    .replace(/<[^>]+>/g, "").replace(/\{\{[^}]*\}\}/g, "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const fromTitle = async (title: string): Promise<string> => {
+    const u = `https://en.wikipedia.org/w/api.php?action=parse&prop=wikitext&section=0&format=json&origin=*&page=${encodeURIComponent(title)}`;
+    const d: any = await fetch(u).then((r) => r.json()).catch(() => null);
+    const text = String(d?.parse?.wikitext?.["*"] ?? "");
+    const m = text.match(/\|\s*(?:manager|head coach|coach)\s*=\s*([^\n]+)/i);
+    const name = m ? clean(m[1]) : "";
+    return /^[A-Z][\p{L}'’.-]+(?: [A-Z][\p{L}'’.-]+)+$/u.test(name) ? name : "";
+  };
+  let name = "";
+  const candidates = [`${teamName} F.C.`, `${teamName} FC`, `${teamName} CF`, teamName, `${teamName} national football team`, `${teamName} national team`];
+  for (const t of candidates) { name = await fromTitle(t); if (name) break; }
+  if (!name) {
+    try {
+      const u = `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srlimit=8&srsearch=${encodeURIComponent(`${teamName} football club`)}`;
+      const d: any = await fetch(u).then((r) => r.json());
+      for (const r of d?.query?.search ?? []) {
+        const title = String(r.title ?? "");
+        if (/women|under-|u\d\d|youth|reserves|academy/i.test(title)) continue;
+        if (!normTeam(title).startsWith(key.split(" ")[0])) continue;
+        name = await fromTitle(title); if (name) break;
+      }
+    } catch { /* leave blank, row shows — */ }
+  }
+  COACH_CACHE.set(key, name);
+  try { localStorage.setItem(`footgoal-coach-${key}`, JSON.stringify({ name, at: Date.now() })); } catch { /* ignore */ }
+  return name;
+}
 function formFromMatches(matches: Match[]): Record<string, string> {
   const perTeam = new Map<string, { date: string; result: string }[]>();
   const push = (name: string, date: string, result: string) => {
@@ -4125,7 +4178,7 @@ function TeamView({ team, liveMatches = [], favorites, flashIds, onFav, onBack, 
       if (res[3].status === "fulfilled") {
         /* eslint-disable @typescript-eslint/no-explicit-any */
         const d: any = res[3].value;
-        setCoach(String((Array.isArray(d?.coach) ? d.coach[0]?.displayName : d?.coach?.displayName) ?? ""));
+        void fetchTeamCoach(teamName).then((n) => { if (alive && n) setCoach(n); });
         const rawAthletes: any[] = Array.isArray(d?.athletes) ? d.athletes : Array.isArray(d?.athletes?.items) ? d.athletes.items : [];
         setSquad(rawAthletes.filter(Boolean).map((a: any) => ({
           id: String(a?.id ?? ""), name: String(a?.displayName ?? a?.fullName ?? a?.shortName ?? ""),
@@ -4507,9 +4560,7 @@ function parseLineups(data: any): TeamLineup[] {
       color: r?.team?.color ? String(r.team.color).replace(/^#/, "") : undefined,
       altColor: r?.team?.alternateColor ? String(r.team.alternateColor).replace(/^#/, "") : undefined,
       formation: String(r?.formation ?? ""),
-      coach: String(
-        (Array.isArray(r?.coach) ? r.coach.find((c: any) => c?.displayName)?.displayName : r?.coach?.displayName) ?? "",
-      ),
+      coach: coachNameOf(r?.coach ?? r?.coaches ?? r?.manager ?? r?.headCoach ?? r?.team?.coach ?? r?.team?.manager),
       players: ((r?.roster ?? []) as any[])
         .map((p: any) => {
           const id = p?.athlete?.id ? String(p.athlete.id) : undefined;
@@ -4584,6 +4635,123 @@ function posSide(pos: string): number {
   if (p.endsWith("-L") || p.includes("L")) return -1;
   if (p.endsWith("-R") || p.includes("R")) return 1;
   return 0;
+}
+/* Position SHORT name only for every lineup player, e.g.
+   GK, LB, CB, RB, DMF, CM, AM, LW, RW, ST.
+   Specific feed codes map directly; generic G/D/M/F (or a missing
+   code) is inferred from the player's formation line and place in
+   that line, so every formation in every league is labelled. */
+function positionLabel(
+  player: LineupPlayer,
+  ctx?: { line: number; lines: number; index: number; size: number },
+): { abbr: string; full: string } {
+  const raw = String(player.pos ?? "").trim().toUpperCase().replace(/\s+/g, " ");
+  const sideSuffix = raw.endsWith("-L") ? "L" : raw.endsWith("-R") ? "R" : "";
+  const base = sideSuffix ? raw.slice(0, -2) : raw;
+  const direct: Record<string, [string, string]> = {
+    G: ["GK", "Goalkeeper"], GK: ["GK", "Goalkeeper"], GOALKEEPER: ["GK", "Goalkeeper"],
+    LB: ["LB", "Left Back"], RB: ["RB", "Right Back"],
+    CB: ["CB", "Center Back"], CD: ["CB", "Center Back"], C: ["CB", "Center Back"],
+    LCB: ["LCB", "Left Center Back"], RCB: ["RCB", "Right Center Back"],
+    "CENTER BACK": ["CB", "Center Back"], "CENTRE BACK": ["CB", "Center Back"],
+    "LEFT BACK": ["LB", "Left Back"], "RIGHT BACK": ["RB", "Right Back"],
+    LWB: ["LWB", "Left Wing Back"], RWB: ["RWB", "Right Wing Back"], WB: ["WB", "Wing Back"],
+    SW: ["SW", "Sweeper"],
+    DM: ["DMF", "Defensive Midfielder"], DMF: ["DMF", "Defensive Midfielder"], CDM: ["DMF", "Defensive Midfielder"],
+    LDM: ["LDM", "Left Defensive Midfielder"], RDM: ["RDM", "Right Defensive Midfielder"],
+    CM: ["CM", "Central Midfielder"], LCM: ["LCM", "Left Central Midfielder"], RCM: ["RCM", "Right Central Midfielder"],
+    LM: ["LM", "Left Midfielder"], RM: ["RM", "Right Midfielder"],
+    AM: ["AM", "Attacking Midfielder"], CAM: ["AM", "Attacking Midfielder"],
+    LAM: ["LAM", "Left Attacking Midfielder"], RAM: ["RAM", "Right Attacking Midfielder"],
+    LW: ["LW", "Left Winger"], RW: ["RW", "Right Winger"],
+    LF: ["LF", "Left Forward"], RF: ["RF", "Right Forward"],
+    CF: ["CF", "Center Forward"], ST: ["ST", "Striker"], SS: ["SS", "Second Striker"],
+    "LEFT WINGER": ["LW", "Left Winger"], "RIGHT WINGER": ["RW", "Right Winger"],
+    STRIKER: ["ST", "Striker"], "CENTER FORWARD": ["CF", "Center Forward"], "CENTRE FORWARD": ["CF", "Center Forward"],
+  };
+  if (direct[raw]) return { abbr: direct[raw][0], full: direct[raw][1] };
+  if (sideSuffix && direct[`${sideSuffix}${base}`]) {
+    const d = direct[`${sideSuffix}${base}`];
+    return { abbr: d[0], full: d[1] };
+  }
+  if (sideSuffix && (base === "CD" || base === "CB")) {
+    return sideSuffix === "L" ? { abbr: "LCB", full: "Left Center Back" } : { abbr: "RCB", full: "Right Center Back" };
+  }
+  if (sideSuffix && direct[base]) {
+    const d = direct[base];
+    return { abbr: `${sideSuffix}${d[0]}`, full: `${sideSuffix === "L" ? "Left" : "Right"} ${d[1]}` };
+  }
+  const generic: Record<string, [string, string]> = {
+    D: ["DF", "Defender"], DF: ["DF", "Defender"], DEFENDER: ["DF", "Defender"],
+    M: ["MF", "Midfielder"], MF: ["MF", "Midfielder"], MIDFIELDER: ["MF", "Midfielder"],
+    F: ["FW", "Forward"], FW: ["FW", "Forward"], FORWARD: ["FW", "Forward"],
+  };
+  if (!ctx) {
+    const g = generic[raw];
+    return g ? { abbr: g[0], full: g[1] } : { abbr: raw || "—", full: raw ? "Player" : "—" };
+  }
+  const { line, lines, index, size } = ctx;
+  const pick = (roles: [string, string][]) => {
+    const r = roles[Math.min(index, roles.length - 1)] ?? roles[roles.length - 1];
+    return { abbr: r[0], full: r[1] };
+  };
+  const GK: [string, string] = ["GK", "Goalkeeper"];
+  const LB: [string, string] = ["LB", "Left Back"];
+  const RB: [string, string] = ["RB", "Right Back"];
+  const CB: [string, string] = ["CB", "Center Back"];
+  const LWB: [string, string] = ["LWB", "Left Wing Back"];
+  const RWB: [string, string] = ["RWB", "Right Wing Back"];
+  const DMF: [string, string] = ["DMF", "Defensive Midfielder"];
+  const CM: [string, string] = ["CM", "Central Midfielder"];
+  const LM: [string, string] = ["LM", "Left Midfielder"];
+  const RM: [string, string] = ["RM", "Right Midfielder"];
+  const AM: [string, string] = ["AM", "Attacking Midfielder"];
+  const LW: [string, string] = ["LW", "Left Winger"];
+  const RW: [string, string] = ["RW", "Right Winger"];
+  const ST: [string, string] = ["ST", "Striker"];
+  if (line === 0) return pick([GK]);
+  if (line === 1) {
+    if (size <= 3) return pick([CB, CB, CB]);
+    if (size === 4) return pick([LB, CB, CB, RB]);
+    return pick([LWB, CB, CB, CB, RWB, CB]);
+  }
+  if (line === lines - 1) {
+    if (size === 1) return pick([ST]);
+    if (size === 2) return pick([ST, ST]);
+    if (size === 3) return pick([LW, ST, RW]);
+    if (size === 4) return pick([LW, ST, ST, RW]);
+    return pick([LW, ST, ST, ST, RW]);
+  }
+  const middleCount = Math.max(1, lines - 3);
+  const middleIndex = line - 2;
+  const isFirstMiddle = middleIndex === 0;
+  const isLastMiddle = middleIndex === middleCount - 1;
+  if (middleCount === 1) {
+    if (size === 1) return pick([DMF]);
+    if (size === 2) return pick([CM, CM]);
+    if (size === 3) return pick([CM, DMF, CM]);
+    if (size === 4) return pick([LM, CM, CM, RM]);
+    return pick([LWB, CM, DMF, CM, RWB, CM]);
+  }
+  if (isFirstMiddle) {
+    if (size === 1) return pick([DMF]);
+    if (size === 2) return pick([DMF, DMF]);
+    if (size === 3) return pick([CM, DMF, CM]);
+    if (size === 4) return pick([LWB, CM, CM, RWB]);
+    return pick([LWB, CM, DMF, CM, RWB]);
+  }
+  if (isLastMiddle) {
+    if (size === 1) return pick([AM]);
+    if (size === 2) return pick([AM, AM]);
+    if (size === 3) return pick([LW, AM, RW]);
+    if (size === 4) return pick([LM, AM, AM, RM]);
+    return pick([LW, AM, AM, AM, RW]);
+  }
+  if (size === 1) return pick([CM]);
+  if (size === 2) return pick([CM, CM]);
+  if (size === 3) return pick([LM, CM, RM]);
+  if (size === 4) return pick([LM, CM, CM, RM]);
+  return pick([LWB, CM, CM, CM, RWB]);
 }
 function formationLines(lu: TeamLineup): LineupPlayer[][] {
   const starters = lu.players.filter((p) => p.starter);
@@ -4977,6 +5145,7 @@ function MatchView({
   useEffect(() => { setTabState(initialTab); }, [initialTab]);
   const setTab = (t: MatchTab) => { setTabState(t); onTabChange?.(t); };
   const [lineups, setLineups] = useState<TeamLineup[]>([]);
+  const [teamCoaches, setTeamCoaches] = useState<Record<string, string>>({});
   const [predicted, setPredicted] = useState<TeamLineup[]>([]);
   const [rosterAbsences, setRosterAbsences] = useState<Injury[]>([]);
   const [lineupInfo, setLineupInfo] = useState<"stats" | "value" | "age" | "country">("stats");
@@ -5433,10 +5602,19 @@ function MatchView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picKey]);
 
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([match.home, match.away].map(async (t) => [normTeam(t.name), await fetchTeamCoach(t.name)] as const))
+      .then((pairs) => { if (alive) setTeamCoaches(Object.fromEntries(pairs.filter(([, n]) => n))); });
+    return () => { alive = false; };
+  }, [match.home.name, match.away.name]);
   const confirmedFor = (team: string) =>
     lineups.find((t) => normTeam(t.team) === normTeam(team) && t.players.some((pl) => pl.starter));
   const displayLineups: TeamLineup[] = [match.home, match.away]
-    .map((team) => confirmedFor(team.name) ?? predicted.find((t) => normTeam(t.team) === normTeam(team.name)) ?? null)
+    .map((team) => {
+      const lu = confirmedFor(team.name) ?? predicted.find((t) => normTeam(t.team) === normTeam(team.name)) ?? null;
+      return lu ? { ...lu, coach: lu.coach || teamCoaches[normTeam(team.name)] || "" } : null;
+    })
     .filter(Boolean) as TeamLineup[];
   const allConfirmed = displayLineups.length === 2 && displayLineups.every((t) => !t.predicted);
   const anyPredicted = displayLineups.some((t) => t.predicted);
@@ -5681,7 +5859,7 @@ function MatchView({
     const live = playerStats.find((x) => (p.id && x.id === p.id) || normTeam(x.name) === normTeam(p.name));
     const goals = g ? Number(g.goals) + (live?.goals ?? 0) : p.goals;
     const assists = a ? Number(a.goals) + (live?.assists ?? 0) : p.assists;
-    if (goals === undefined && assists === undefined) return p.pos;
+    if (goals === undefined && assists === undefined) return "";
     return `${goals ?? 0}G · ${assists ?? 0}A`;
   };
   const hashOf = (name: string) => [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
@@ -5775,16 +5953,16 @@ function MatchView({
   };
   const benchList = (lu: TeamLineup) => {
     const subs = lu.players.filter((pl) => !pl.starter);
-    const posName = (pos: string) => /^G/.test(pos) ? "Keeper" : /^(D|LB|RB|CB|CD|WB)/.test(pos) ? "Defender" : /^(F|LW|RW|ST|CF)/.test(pos) ? "Attacker" : "Midfielder";
     return (
       <div key={`bench-${lu.team}`} className="min-w-0">
         <p className="flex items-center justify-center gap-1.5 pb-2 text-xs font-extrabold text-zinc-500">{lu.logo ? <img src={lu.logo} alt="" className="h-4 w-4 object-contain" /> : null}{lu.team}</p>
         <div className="space-y-4">
           {subs.length > 0 ? subs.map((pl) => (
             <button type="button" key={`sub-${pl.jersey}-${pl.name}`} onClick={() => onPlayer?.({ id: pl.id, name: pl.name, team: lu.team, league: match.league })} className="flex w-full flex-col items-center text-center">
-              <span className="relative">{playerFace(lu, pl, 52)}{ratingBadge(pl)}</span>
-              <span className="mt-1.5 max-w-full truncate text-sm font-bold text-zinc-800">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}{eventIcons(pl) ? ` ${eventIcons(pl)}` : ""}</span>
-              <span className="text-xs text-zinc-400">{posName(pl.pos)}{playerSub(pl) !== pl.pos ? ` · ${playerSub(pl)}` : ""}</span>
+              <span className="relative">{playerFace(lu, pl, 52)}</span>
+              <span className="mt-1.5 max-w-full truncate text-sm font-bold text-zinc-800">{pl.captain ? "© " : ""}{pl.jersey ? `${pl.jersey} ` : ""}{pl.name.split(" ").slice(-1)[0]}</span>
+              <span className="text-xs font-bold text-zinc-500">{positionLabel(pl).abbr}</span>
+              {playerSub(pl) ? <span className="text-xs text-zinc-400">{playerSub(pl)}</span> : null}
             </button>
           )) : <p className="py-2 text-center text-sm text-zinc-400">Bench not in the feed yet.</p>}
         </div>
@@ -5794,21 +5972,28 @@ function MatchView({
 
 
 
-  const lineupChip = (lu: TeamLineup, p: LineupPlayer) => (
-    <button type="button" key={`lc-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[62px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[74px]" style={{ position: "absolute" }}>
-      <span className="relative">{playerFace(lu, p, 40)}{ratingBadge(p)}</span>
-      <span className="mt-0.5 w-full truncate text-[11px] leading-tight font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}{eventIcons(p) ? ` ${eventIcons(p)}` : ""}</span>
-      <span className="w-full truncate text-[10px] font-semibold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{playerSub(p)}</span>
+  const lineupChip = (lu: TeamLineup, p: LineupPlayer, ctx: { line: number; lines: number; index: number; size: number }) => {
+    const role = positionLabel(p, ctx);
+    return (
+    <button type="button" key={`lc-${lu.team}-${p.jersey}-${p.name}`} onClick={() => onPlayer?.({ id: p.id, name: p.name, team: lu.team, league: match.league })} className="flex w-[70px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[84px]" style={{ position: "absolute" }}>
+      <span className="relative">{playerFace(lu, p, 40)}</span>
+      <span className="mt-0.5 w-full truncate text-[11px] leading-tight font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{p.captain ? "© " : ""}{p.jersey ? `${p.jersey} ` : ""}{p.name.split(" ").slice(-1)[0]}</span>
+      <span className="mt-0.5 max-w-full rounded-md bg-black/55 px-1 py-0.5 text-[9px] leading-[1.1] font-extrabold text-white">{role.abbr}</span>
+      {playerSub(p) ? <span className="w-full truncate text-[10px] font-semibold text-emerald-50 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]">{playerSub(p)}</span> : null}
     </button>
-  );
+    );
+  };
   const lineupHalfPlayers = (lu: TeamLineup, side: 0 | 1) => {
     const lines = formationLines(lu);
     return lines.flatMap((line, li) => {
       const frac = lines.length <= 1 ? 0 : li / (lines.length - 1);
       const x = side === 0 ? 5 + frac * 40 : 95 - frac * 40;
       return line.map((pl, pi) => {
-        const y = line.length === 1 ? 50 : 10 + (pi / (line.length - 1)) * 80;
-        return <span key={`pos-${lu.team}-${pl.jersey}-${pl.name}`} className="absolute" style={{ left: `${x}%`, top: `${y}%` }}>{lineupChip(lu, pl)}</span>;
+        const across = line.length === 1 ? 50 : 10 + (pi / (line.length - 1)) * 80;
+        /* Away team attacks the other way, so its right side is at
+           the top of the pitch and its left side at the bottom. */
+        const y = side === 0 ? across : 100 - across;
+        return <span key={`pos-${lu.team}-${pl.jersey}-${pl.name}`} className="absolute" style={{ left: `${x}%`, top: `${y}%` }}>{lineupChip(lu, pl, { line: li, lines: lines.length, index: pi, size: line.length })}</span>;
       });
     });
   };
@@ -6419,7 +6604,7 @@ function MatchView({
                     <button key={key} type="button" onClick={() => setLineupInfo(key)} className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-extrabold whitespace-nowrap ${lineupInfo === key ? "bg-white text-emerald-900" : "bg-emerald-800/70 text-white hover:bg-emerald-800"}`}>{label}</button>
                   ))}
                 </div>
-                <div className="relative h-[540px] sm:h-[580px]">
+                <div className="relative h-[600px] sm:h-[640px]">
                   <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
                     <g fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="2.5">
                       <rect x="18" y="18" width="964" height="564" />
