@@ -5574,6 +5574,7 @@ function MatchView({
   const [summaryH2H, setSummaryH2H] = useState<H2HGame[]>([]);
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [matchStats, setMatchStats] = useState<MatchStat[]>([]);
+  const [matchOdds, setMatchOdds] = useState<{ home: string; draw: string; away: string } | null>(null);
   const [periodStats, setPeriodStats] = useState<{ first: MatchStat[]; second: MatchStat[] }>({ first: [], second: [] });
   const [statsHalf, setStatsHalf] = useState<"all" | "first" | "second">("all");
   const [statsCat, setStatsCat] = useState("Top");
@@ -5641,6 +5642,12 @@ function MatchView({
       setPeriodStats((prev) => { const next = parsePeriodStats(data, matchRef.current); return next.first.length ? next : prev; });
       setPlayerStats((prev) => { const next = parsePlayerStats(data); return next.length ? next : prev; });
       setKeyEvents(parseKeyEvents(data, matchRef.current));
+      { const pc = (data?.pickcenter ?? data?.header?.competitions?.[0]?.odds ?? [])[0];
+        const dec = (v: any) => { const n = Number(v); if (!Number.isFinite(n) || n === 0) return ""; return (n > 0 && n < 20 ? n : n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n)).toFixed(2); };
+        const oh = dec(pc?.homeTeamOdds?.moneyLine ?? pc?.homeTeamOdds?.summary);
+        const od = dec(pc?.drawOdds?.moneyLine ?? pc?.drawOdds?.summary);
+        const oa = dec(pc?.awayTeamOdds?.moneyLine ?? pc?.awayTeamOdds?.summary);
+        if (oh && od && oa) setMatchOdds({ home: oh, draw: od, away: oa }); }
       const hcomp = data?.header?.competitions?.[0];
       const hcs: any[] = hcomp?.competitors ?? [];
       const hh = hcs.find((c: any) => c.homeAway === "home") ?? hcs[0];
@@ -6140,11 +6147,11 @@ function MatchView({
     home: keyEvents.filter((e) => normTeam(e.team) === normTeam(match.home.name) && (e.x ?? 0) > 83).length,
     away: keyEvents.filter((e) => normTeam(e.team) === normTeam(match.away.name) && (e.x ?? 100) < 17).length,
   };
-  const factsRow = (label: string, home: string, away: string, homeNum: number, awayNum: number) => (
+  const factsRow = (label: string, home: string, away: string, homeNum: number, awayNum: number, light = false) => (
     <div className="flex items-center gap-2 py-1.5 text-sm">
-      <span className={`min-w-11 rounded-full px-2 py-0.5 text-center font-black tabular-nums ${homeNum > awayNum ? "text-white" : "text-zinc-200"}`} style={homeNum > awayNum ? { backgroundColor: `#${homeColor}`, color: teamTextOn(homeColor) } : undefined}>{home}</span>
-      <span className="flex-1 text-center text-zinc-300">{label}</span>
-      <span className={`min-w-11 rounded-full px-2 py-0.5 text-center font-black tabular-nums ${awayNum > homeNum ? "text-white" : "text-zinc-200"}`} style={awayNum > homeNum ? { backgroundColor: `#${awayColor}`, color: teamTextOn(awayColor) } : undefined}>{away}</span>
+      <span className={`min-w-11 rounded-full px-2 py-0.5 text-center font-black tabular-nums ${homeNum > awayNum ? "text-white" : light ? "text-zinc-900" : "text-zinc-200"}`} style={homeNum > awayNum ? { backgroundColor: `#${homeColor}`, color: teamTextOn(homeColor) } : undefined}>{home}</span>
+      <span className={`flex-1 text-center ${light ? "text-zinc-900" : "text-zinc-300"}`}>{label}</span>
+      <span className={`min-w-11 rounded-full px-2 py-0.5 text-center font-black tabular-nums ${awayNum > homeNum ? "text-white" : light ? "text-zinc-900" : "text-zinc-200"}`} style={awayNum > homeNum ? { backgroundColor: `#${awayColor}`, color: teamTextOn(awayColor) } : undefined}>{away}</span>
     </div>
   );
   const zoneShare = (() => {
@@ -6541,21 +6548,21 @@ function MatchView({
             {referee ? ` · Referee: ${referee}` : ""}
           </p>
         ) : null}
-        <div className="flex gap-1 overflow-x-auto bg-black/25 px-3 pt-2">
+        <div className={`flex gap-1 overflow-x-auto px-3 pt-2 ${(liveScore?.state ?? match.state) === "post" ? "bg-white" : "bg-black/25"}`}>
           {([
             ["facts", "Facts"],
             ["commentary", "Commentary"],
             ["lineup", "Lineup"],
             ["table", "Table"],
             ["stats", "Stats"],
-            ["h2h", "H2H"],
+            ["h2h", "Head-to-Head"],
           ] as [MatchTab, string][]).map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setTab(key)}
               className={`shrink-0 border-b-[3px] px-3 pb-2.5 text-sm font-extrabold whitespace-nowrap ${
-                tab === key ? "border-amber-400 text-white" : "border-transparent text-emerald-100/70 hover:text-white"
+                (liveScore?.state ?? match.state) === "post" ? (tab === key ? "border-zinc-900 text-zinc-900" : "border-transparent text-zinc-500 hover:text-zinc-900") : tab === key ? "border-amber-400 text-white" : "border-transparent text-emerald-100/70 hover:text-white"
               }`}
             >
               {label}
@@ -6579,7 +6586,89 @@ function MatchView({
                 <p className="mt-5 text-sm font-semibold text-zinc-300">+{Math.max(addedFirstHalf, 1)} minute{Math.max(addedFirstHalf, 1) === 1 ? "" : "s"} added</p>
               </section>
             ) : null}
-            {timeline.length > 0 ? (
+
+            {matchState === "post" ? (
+              <>
+                <a href="https://reffpa.com/L?tag=d_6558980m_97c_&site=6558980&ad=97" target="_blank" rel="sponsored noopener noreferrer" aria-label="1XBET odds. 18 plus, play responsibly" className="flex items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm">
+                  <img src={ONE_XBET_LOGO} alt="1XBET" className="h-6 w-auto shrink-0 rounded object-contain" />
+                  <span className="grid flex-1 grid-cols-3 gap-2 sm:gap-6">
+                    {([["1", matchOdds?.home], ["X", matchOdds?.draw], ["2", matchOdds?.away]] as [string, string | undefined][]).map(([k, v]) => (
+                      <span key={k} className="rounded-md bg-emerald-50 px-2 py-1.5 text-center text-sm font-bold text-zinc-700 tabular-nums">{k}{v ? <span className="ml-2 font-black text-emerald-700">{v}</span> : null}</span>
+                    ))}
+                  </span>
+                  <span className="hidden shrink-0 text-[10px] font-bold text-zinc-400 sm:block">AD · 18+</span>
+                </a>
+                {matchStats.length > 0 ? (
+                  <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+                    <div className="grid md:grid-cols-2">
+                      <div className="px-4 py-4 md:border-r md:border-zinc-100">
+                        <p className="text-center font-extrabold text-zinc-900">Momentum</p>
+                        <div className="relative mt-6">
+                          <div className="flex h-24 items-stretch gap-px">
+                            {momentum.map((v, i) => (
+                              <div key={i} className="flex flex-1 flex-col" title={`${i * 2}-${i * 2 + 2}'`}>
+                                <div className="flex flex-1 items-end">{v > 0 ? <span className="w-full rounded-t-sm" style={{ height: `${Math.max(4, (v / momentumMax) * 100)}%`, backgroundColor: `#${homeColor}` }} /> : null}</div>
+                                <div className="h-px bg-zinc-200" />
+                                <div className="flex flex-1 items-start">{v < 0 ? <span className="w-full rounded-b-sm" style={{ height: `${Math.max(4, (-v / momentumMax) * 100)}%`, backgroundColor: `#${awayColor}` }} /> : null}</div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="pointer-events-none absolute top-0 bottom-5 border-l border-dashed border-zinc-300" style={{ left: "50%" }} />
+                          {timeline.filter((e) => e.kind === "goal" || e.kind === "ownGoal").map((e, i) => (
+                            <span key={i} className="absolute -bottom-1 z-10 -translate-x-1/2 text-xs" style={{ left: `${Math.min(98, Math.max(2, (e.minute / 90) * 100))}%` }} title={`${e.player} ${e.clock}`}>⚽</span>
+                          ))}
+                        </div>
+                        <div className="mt-1 flex justify-between text-xs font-bold text-zinc-500"><span>0'</span><span>HT</span><span>FT</span></div>
+                      </div>
+                      <div className="border-t border-zinc-100 px-4 py-4 md:border-t-0">
+                        <p className="text-center font-extrabold text-zinc-900">Top stats</p>
+                        {possession ? (
+                          <div className="mt-4">
+                            <p className="text-center text-sm text-zinc-900">Ball possession</p>
+                            <div className="mt-1.5 flex h-8 overflow-hidden rounded-full text-sm font-black">
+                              <span className="flex items-center px-3" style={{ width: `${possession.homeNum}%`, backgroundColor: `#${homeColor}`, color: teamTextOn(homeColor) }}>{possession.home}</span>
+                              <span className="flex flex-1 items-center justify-end px-3" style={{ backgroundColor: `#${awayColor}`, color: teamTextOn(awayColor) }}>{possession.away}</span>
+                            </div>
+                          </div>
+                        ) : null}
+                        <div className="mt-2">
+                          {xgEstimate ? factsRow("Expected goals (xG)", xgEstimate.home.toFixed(2), xgEstimate.away.toFixed(2), xgEstimate.home, xgEstimate.away, true) : null}
+                          {statOfLabel("Total shots") ? factsRow("Total shots", statOfLabel("Total shots")!.home, statOfLabel("Total shots")!.away, statOfLabel("Total shots")!.homeNum, statOfLabel("Total shots")!.awayNum, true) : null}
+                          {touchesStat ? factsRow("Touches in opposition box", touchesStat.home, touchesStat.away, touchesStat.homeNum, touchesStat.awayNum, true)
+                            : touchesApprox && (touchesApprox.home > 0 || touchesApprox.away > 0) ? factsRow("Touches in opposition box", String(touchesApprox.home), String(touchesApprox.away), touchesApprox.home, touchesApprox.away, true) : null}
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => setTab("stats")} className="w-full border-t border-zinc-100 py-3 text-center text-sm font-extrabold text-zinc-900 hover:bg-zinc-50">All stats</button>
+                  </section>
+                ) : null}
+                {timeline.length > 0 ? (
+                  <section className="rounded-2xl bg-white px-4 py-4 shadow-sm sm:px-8">
+                    <p className="text-center font-extrabold text-zinc-900">Events</p>
+                    <div className="mx-auto mt-3 max-w-xl">
+                      {[...timeline].reverse().map((e, i) => {
+                        if (e.kind === "ht" || e.kind === "ft") return (
+                          <p key={i} className="py-2.5 font-black text-zinc-900">{e.kind === "ht" ? "HT" : "FT"} {e.score?.replace(" - ", " - ")}</p>
+                        );
+                        const icon = e.kind === "yellow" ? <span className="inline-block h-5 w-4 shrink-0 rounded-[3px] bg-amber-400" /> : e.kind === "red" ? <span className="inline-block h-5 w-4 shrink-0 rounded-[3px] bg-red-500" /> : e.kind === "sub" ? <span className="shrink-0 text-base">🔄</span> : e.kind === "missedPenalty" ? <span className="shrink-0 text-base">❌</span> : <span className="shrink-0 text-base">⚽</span>;
+                        const detail = e.detail.replace(/^Assist by /, "Assist by ");
+                        return (
+                          <div key={i} className="flex items-center gap-3 py-2">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-extrabold text-zinc-900 tabular-nums">{e.clock || `${e.minute}'`}</span>
+                            {icon}
+                            <span className="min-w-0">
+                              <span className="block truncate font-semibold text-zinc-900">{e.player}{e.score ? <> (<span className="text-emerald-600">{e.score.split(" - ")[0]}</span> - {e.score.split(" - ")[1]})</> : null}</span>
+                              {detail ? <span className="block truncate text-sm text-zinc-500">{detail}</span> : null}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null}
+              </>
+            ) : null}
+            {matchState !== "post" && timeline.length > 0 ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-3 shadow-sm">
                 {timeline.map((e, i) => {
                   if (e.kind === "ht" || e.kind === "ft") return (
@@ -6610,7 +6699,7 @@ function MatchView({
               </section>
             ) : null}
 
-            {matchStats.length > 0 ? (
+            {matchState !== "post" && matchStats.length > 0 ? (
               <section className="rounded-2xl bg-zinc-900 px-4 py-4 shadow-sm">
                 <p className="text-center font-extrabold text-white">Momentum</p>
                 <div className="relative mt-4">
