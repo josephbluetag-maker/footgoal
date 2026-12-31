@@ -5436,6 +5436,13 @@ function parsePlayerStats(data: any): PlayerStat[] {
       if (/^(G|D|LB|RB|CB|CD|LWB|RWB)/.test(row.pos) && conceded === 0) rating += 0.3;
       if (/^(D|LB|RB|CB|CD|LWB|RWB)/.test(row.pos) && conceded) rating -= conceded * 0.08;
       if (row.minutes > 0 && row.minutes < 20) rating = 6.0 + (rating - 6.0) * (0.4 + row.minutes / 50);
+      /* User rating rules (2026-12-31), all matches/leagues: a brace is
+         9.2, a hat-trick or more is a perfect 10.0, and a goal plus an
+         assist is 8.4. These are floors, so extra assists / a stronger
+         all-round game can still lift a player a little higher. */
+      if (row.goals >= 3) rating = 10.0;
+      else if (row.goals === 2) rating = Math.max(rating, 9.2 + row.assists * 0.2);
+      else if (row.goals === 1 && row.assists >= 1) rating = Math.max(rating, 8.4 + (row.assists - 1) * 0.3);
       row.rating = Math.round(Math.min(10, Math.max(4, rating)) * 10) / 10;
     }
   }
