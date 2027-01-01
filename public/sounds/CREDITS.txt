@@ -1,8 +1,3 @@
-Real referee whistle recordings, all CC0 1.0 (public domain, commercial use, no attribution required). Trimmed and loudness-normalized only.
-1. whistle-1-real-classic-referee: "Referee whistle blow, gymnasium" by SpliceSound. https://freesound.org/people/SpliceSound/sounds/218318/ via Wikimedia Commons https://commons.wikimedia.org/wiki/File:218318_splicesound_referee-whistle-blow-gymnasium.wav License CC0 1.0.
-2. whistle-2-real-football-kickoff: "Trillerpfeife / Whistle" by Musik-Fan, blown for a football kick-off. https://freesound.org/people/Musik-Fan/sounds/631849 License CC0 1.0.
-3. whistle-3-real-short-sharp: "Referee whistle sound.wav" by Rosa-Orenes256. https://freesound.org/people/Rosa-Orenes256/sounds/538422 License CC0 1.0.
-
 Owner's own FOOTGOAL whistles (supplied by site owner 2027-01-01, trimmed/normalized only):
 - footgoal-full-time-long-whistle.mp3 (from Full_Time___Long_Whistle.mp3, first long blow)
 - footgoal-foul-free-kick-double-whistle.mp3 (from Foul__Free_Kick_Double_Whistle.mp3)

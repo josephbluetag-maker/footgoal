@@ -3955,12 +3955,7 @@ const DEFAULT_SETTINGS: SiteSettings = {
   vapidPublicKey: "",
 };
 const GOAL_SOUNDS = [
-  { id: 5, name: "Drums + Chant", icon: "🥁" },
-  { id: 6, name: "Trumpet Fanfare", icon: "🎺" },
-  { id: 8, name: "Vuvuzela", icon: "📣" },
-  { id: 9, name: "Real Whistle 1 — Classic Referee", icon: "🏁" },
-  { id: 10, name: "Real Whistle 2 — Football Kickoff", icon: "🏁" },
-  { id: 11, name: "Real Whistle 3 — Short Sharp", icon: "🏁" },
+  { id: 0, name: "No sound", icon: "🔇" },
   { id: 12, name: "FOOTGOAL Whistle — Full Time (Long)", icon: "🏁" },
   { id: 13, name: "FOOTGOAL Whistle — Foul / Free Kick (Double)", icon: "🏁" },
   { id: 14, name: "FOOTGOAL Whistle — Match Start (Single)", icon: "🎺" },
@@ -3968,9 +3963,10 @@ const GOAL_SOUNDS = [
   { id: 16, name: "FOOTGOAL Missed Penalty — Disappointment", icon: "❌" },
 ];
 /* Per-event notification sounds the visitor picks in the ☰ menu.
-   Whistles are real recordings only: the owner's own FOOTGOAL whistles
-   (ids 12-14, defaults below) plus CC0 recordings (ids 9-11).
-   No synthesized/fake whistle. Saved in localStorage. */
+   Only the owner's own FOOTGOAL recordings (ids 12-16) plus No sound.
+   Drums/Trumpet/Vuvuzela/Real Whistle 1-3 removed 2027-01-01 at
+   owner's request; saved choices of removed ids fall back to the
+   per-event defaults below. Saved in localStorage. */
 const NOTIF_EVENTS: { key: NotifEvent; label: string; icon: string; def: number }[] = [
   { key: "goal", label: "Goal scored", icon: "⚽", def: 15 },
   { key: "missedPenalty", label: "Missed penalty", icon: "❌", def: 16 },
@@ -7517,199 +7513,27 @@ function MatchView({
 }
 
 
-/* Proper GOAL celebration sounds, all synthesized with WebAudio (no files):
-   1 Crowd Cheer        - filtered crowd-noise swell + claps
-   3 Stadium Roar       - deep roaring crowd + horn chord
-   4 Crowd Shouting     - many detuned "GOOOAL" voices over a crowd swell
-   5 Drums + Chant      - stadium drums with rhythmic chant voices
-   6 Trumpet Fanfare    - bright trumpet notes over cheering
-   9-11 Real CC0 referee whistle recordings (files)
-   12 FOOTGOAL Full Time long whistle (owner recording, file)
-   13 FOOTGOAL Foul/Free Kick double whistle (owner recording, file)
-   14 FOOTGOAL Match Start single whistle (owner recording, file)
-   15 FOOTGOAL Goal Celebration (owner recording, file, Goal default)
-   16 FOOTGOAL Missed Penalty Disappointment (owner recording, file, Missed Penalty default)
-   Fake synthesized crowd-cheer/stadium-roar/shouting equivalents removed.
-   8 Vuvuzela           - long buzzing vuvuzela chorus + crowd */
-function playGoalSound(ctx: AudioContext, variant: number) {
-  const t = ctx.currentTime;
-  const master = ctx.createGain();
-  master.gain.value = 0.9;
-  const comp = ctx.createDynamicsCompressor();
-  master.connect(comp).connect(ctx.destination);
-  const noiseBuffer = (seconds: number) => {
-    const buf = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * seconds), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < data.length; i++) {
-      const white = Math.random() * 2 - 1;
-      last = last * 0.72 + white * 0.28; // soften into crowd-like noise
-      data[i] = last * 2.2;
-    }
-    return buf;
-  };
-  const crowd = (seconds: number, freq: number, type: BiquadFilterType, peak: number, q = 0.7) => {
-    const src = ctx.createBufferSource();
-    src.buffer = noiseBuffer(seconds);
-    const filter = ctx.createBiquadFilter();
-    filter.type = type; filter.frequency.value = freq; filter.Q.value = q;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.exponentialRampToValueAtTime(peak, t + 0.18);
-    g.gain.setValueAtTime(peak, t + seconds * 0.45);
-    g.gain.exponentialRampToValueAtTime(0.001, t + seconds);
-    src.connect(filter).connect(g).connect(master);
-    src.start(t); src.stop(t + seconds);
-  };
-  const horn = (start: number, from: number, to: number, seconds: number, peak: number) => {
-    const osc = ctx.createOscillator(); osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(from, t + start);
-    osc.frequency.exponentialRampToValueAtTime(to, t + start + seconds * 0.7);
-    const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 1900;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t + start);
-    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.08);
-    g.gain.setValueAtTime(peak, t + start + seconds * 0.7);
-    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
-    osc.connect(filter).connect(g).connect(master);
-    osc.start(t + start); osc.stop(t + start + seconds + 0.05);
-  };
-  // A shouting voice: sawtooth pitch glide through two vowel formants.
-  const shout = (start: number, seconds: number, base: number, peak: number) => {
-    const osc = ctx.createOscillator(); osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(base * 0.85, t + start);
-    osc.frequency.exponentialRampToValueAtTime(base * 1.45, t + start + seconds * 0.35);
-    osc.frequency.exponentialRampToValueAtTime(base * 0.95, t + start + seconds);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t + start);
-    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.12);
-    g.gain.setValueAtTime(peak, t + start + seconds * 0.65);
-    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
-    for (const [freq, q, level] of [[720, 2.2, 1], [1180, 3, 0.55], [2600, 4, 0.22]] as const) {
-      const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = freq; bp.Q.value = q;
-      const fg = ctx.createGain(); fg.gain.value = level;
-      osc.connect(bp).connect(fg).connect(g);
-    }
-    g.connect(master);
-    osc.start(t + start); osc.stop(t + start + seconds + 0.05);
-  };
-  const drum = (start: number, peak: number, deep = 150) => {
-    const osc = ctx.createOscillator(); osc.type = "sine";
-    osc.frequency.setValueAtTime(deep, t + start);
-    osc.frequency.exponentialRampToValueAtTime(48, t + start + 0.22);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(peak, t + start);
-    g.gain.exponentialRampToValueAtTime(0.001, t + start + 0.3);
-    osc.connect(g).connect(master);
-    osc.start(t + start); osc.stop(t + start + 0.35);
-    const src = ctx.createBufferSource(); src.buffer = noiseBuffer(0.05);
-    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 2500;
-    const ng = ctx.createGain();
-    ng.gain.setValueAtTime(peak * 0.35, t + start);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + start + 0.05);
-    src.connect(hp).connect(ng).connect(master);
-    src.start(t + start); src.stop(t + start + 0.07);
-  };
-  const trumpet = (start: number, freq: number, seconds: number, peak: number) => {
-    const osc = ctx.createOscillator(); osc.type = "sawtooth"; osc.frequency.value = freq;
-    const vib = ctx.createOscillator(); vib.frequency.value = 5.5;
-    const vibGain = ctx.createGain(); vibGain.gain.value = freq * 0.008;
-    vib.connect(vibGain).connect(osc.frequency);
-    const lp = ctx.createBiquadFilter(); lp.type = "lowpass";
-    lp.frequency.setValueAtTime(1200, t + start);
-    lp.frequency.exponentialRampToValueAtTime(3200, t + start + 0.09);
-    lp.frequency.exponentialRampToValueAtTime(1800, t + start + seconds);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t + start);
-    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.05);
-    g.gain.setValueAtTime(peak, t + start + Math.max(0.06, seconds - 0.08));
-    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
-    osc.connect(lp).connect(g).connect(master);
-    osc.start(t + start); vib.start(t + start);
-    osc.stop(t + start + seconds + 0.05); vib.stop(t + start + seconds + 0.05);
-  };
-  const vuvuzela = (start: number, seconds: number, base: number, peak: number) => {
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t + start);
-    g.gain.exponentialRampToValueAtTime(peak, t + start + 0.15);
-    g.gain.setValueAtTime(peak, t + start + seconds * 0.8);
-    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
-    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2600;
-    lp.connect(g).connect(master);
-    for (const mult of [1, 2, 3, 4]) {
-      const osc = ctx.createOscillator(); osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(base * mult * 0.98, t + start);
-      osc.frequency.exponentialRampToValueAtTime(base * mult, t + start + 0.2);
-      const hg = ctx.createGain(); hg.gain.value = 1 / mult;
-      osc.connect(hg).connect(lp);
-      osc.start(t + start); osc.stop(t + start + seconds + 0.05);
-    }
-  };
-  if (variant === 4) {
-    crowd(3.4, 900, "bandpass", 0.6);
-    crowd(3.4, 1600, "bandpass", 0.35, 1.1);
-    // A whole stand shouting GOOOAL together, slightly out of sync.
-    for (let i = 0; i < 14; i++) {
-      shout(Math.random() * 0.25, 1.7 + Math.random() * 0.9, 150 + Math.random() * 190, 0.16);
-    }
-    shout(1.9, 1.1, 210, 0.2); shout(1.95, 1.1, 300, 0.16); shout(1.9, 1.1, 165, 0.18);
-  } else if (variant === 5) {
-    crowd(3.6, 800, "bandpass", 0.4);
-    const beat = 0.42;
-    for (let i = 0; i < 8; i++) {
-      drum(i * beat, i % 2 === 0 ? 0.75 : 0.5, i % 4 === 3 ? 190 : 150);
-      if (i % 2 === 0) { shout(i * beat, 0.34, 220, 0.17); shout(i * beat + 0.02, 0.34, 330, 0.13); }
-    }
-    drum(8 * beat, 0.85, 170);
-  } else if (variant === 6) {
-    crowd(3.2, 1000, "bandpass", 0.42);
-    trumpet(0, 523.25, 0.32, 0.2);
-    trumpet(0.34, 659.25, 0.32, 0.2);
-    trumpet(0.68, 783.99, 0.42, 0.22);
-    trumpet(1.12, 1046.5, 1.3, 0.24);
-    trumpet(1.12, 783.99, 1.3, 0.12);
-    trumpet(1.12, 659.25, 1.3, 0.1);
-  } else if (variant === 8) {
-    crowd(3.6, 850, "bandpass", 0.4);
-    vuvuzela(0, 3.2, 233, 0.2);
-    vuvuzela(0.12, 3.0, 247, 0.13);
-    vuvuzela(0.25, 2.8, 220, 0.11);
-  } else if (variant >= 9 && variant <= 16) {
-    // Real whistle recordings only, never synthesized: 9-11 CC0
-    // (see public/sounds/CREDITS.txt), 12-14 the owner's own FOOTGOAL
-    // whistles. Trimmed + loudness-normalized only.
-    const file = variant === 9 ? "whistle-1-real-classic-referee.mp3"
-      : variant === 10 ? "whistle-2-real-football-kickoff.mp3"
-      : variant === 11 ? "whistle-3-real-short-sharp.mp3"
-      : variant === 12 ? "footgoal-full-time-long-whistle.mp3"
-      : variant === 13 ? "footgoal-foul-free-kick-double-whistle.mp3"
-      : variant === 14 ? "footgoal-match-start-single-whistle.mp3"
-      : variant === 15 ? "footgoal-goal-celebration.mp3"
-      : "footgoal-missed-penalty-disappointment.mp3";
-    const audio = new Audio(WHISTLE_AUDIO[file] ?? `/sounds/${file}`);
-    audio.volume = 1;
-    void audio.play().catch(() => {});
-  } else if (variant === 3) {
-    crowd(3.2, 650, "lowpass", 0.75, 0.4);
-    crowd(3.2, 1100, "bandpass", 0.42);
-    horn(0.25, 261, 294, 2.2, 0.13);
-    horn(0.25, 329, 370, 2.2, 0.11);
-    horn(0.25, 392, 440, 2.2, 0.11);
-  } else {
-    crowd(2.6, 950, "bandpass", 0.55);
-    crowd(2.6, 1500, "bandpass", 0.3, 1.1);
-    // hand-claps sprinkled over the cheer
-    for (let i = 0; i < 26; i++) {
-      const at = 0.25 + Math.random() * 1.7;
-      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(0.06);
-      const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 1800;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.22, t + at);
-      g.gain.exponentialRampToValueAtTime(0.001, t + at + 0.06);
-      src.connect(hp).connect(g).connect(master);
-      src.start(t + at); src.stop(t + at + 0.08);
-    }
-  }
+/* Notification sounds: owner's own FOOTGOAL recordings only (files).
+   0  No sound
+   12 FOOTGOAL Full Time long whistle (owner recording)
+   13 FOOTGOAL Foul/Free Kick double whistle (owner recording)
+   14 FOOTGOAL Match Start single whistle (owner recording)
+   15 FOOTGOAL Goal Celebration (owner recording, Goal default)
+   16 FOOTGOAL Missed Penalty Disappointment (owner recording, default)
+   Removed 2027-01-01: Drums + Chant, Trumpet Fanfare, Vuvuzela,
+   Real Whistle 1/2/3 and all synthesized sounds. */
+function playGoalSound(_ctx: AudioContext, variant: number) {
+  if (variant === 0) return; // No sound
+  const file = variant === 12 ? "footgoal-full-time-long-whistle.mp3"
+    : variant === 13 ? "footgoal-foul-free-kick-double-whistle.mp3"
+    : variant === 14 ? "footgoal-match-start-single-whistle.mp3"
+    : variant === 15 ? "footgoal-goal-celebration.mp3"
+    : variant === 16 ? "footgoal-missed-penalty-disappointment.mp3"
+    : null;
+  if (!file) return; // removed/unknown id: stay silent, defaults remap on load
+  const audio = new Audio(WHISTLE_AUDIO[file] ?? `/sounds/${file}`);
+  audio.volume = 1;
+  void audio.play().catch(() => {});
 }
 /* Real FOOTGOAL whistle recordings (owner's own files, never synthesized):
    1 blow = Match Start single, 2 = Foul/Free Kick double,
@@ -10059,7 +9883,7 @@ export function FootGoal() {
           if (GOAL_SOUNDS.some((x) => x.id === v)) next[e.key] = v;
         }
         // Carry an older single goal-sound choice into the goal event.
-        if (!savedNotif.goal && GOAL_SOUNDS.some((x) => x.id === gs)) next.goal = gs;
+        if (savedNotif.goal === undefined && GOAL_SOUNDS.some((x) => x.id === gs)) next.goal = gs;
         return next;
       });
       const savedEnabled = JSON.parse(window.localStorage.getItem("footgoal-notification-enabled") ?? "{}") as Partial<Record<NotifEvent, boolean>>;
