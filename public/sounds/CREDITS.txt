@@ -7,3 +7,7 @@ Owner's own FOOTGOAL whistles (supplied by site owner 2027-01-01, trimmed/normal
 - footgoal-full-time-long-whistle.mp3 (from Full_Time___Long_Whistle.mp3, first long blow)
 - footgoal-foul-free-kick-double-whistle.mp3 (from Foul__Free_Kick_Double_Whistle.mp3)
 - footgoal-match-start-single-whistle.mp3 (from Match_Start___Single_Whistle.mp3)
+
+Owner's own FOOTGOAL event sounds (supplied 2027-01-01, trimmed/normalized only):
+- footgoal-goal-celebration.mp3 (from GOAL____Goal_Celebration_Sound.mp3) — Goal default
+- footgoal-missed-penalty-disappointment.mp3 (from MISSED_PENALTY__Disappointment_Sound_crowd_disappointment.mp3) — Missed Penalty default

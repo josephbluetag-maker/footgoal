@@ -3945,7 +3945,7 @@ const DEFAULT_SETTINGS: SiteSettings = {
   refreshSeconds: 1,
   liveRefreshSeconds: 1,
   soundDefault: true,
-  goalSound: 1,
+  goalSound: 15,
   disabledLeagues: [],
   adsEnabled: true,
   adsensePublisherId: "",
@@ -3955,9 +3955,6 @@ const DEFAULT_SETTINGS: SiteSettings = {
   vapidPublicKey: "",
 };
 const GOAL_SOUNDS = [
-  { id: 1, name: "Crowd Cheer", icon: "🎉" },
-  { id: 3, name: "Stadium Roar", icon: "🏟️" },
-  { id: 4, name: "Crowd Shouting GOOAL", icon: "📢" },
   { id: 5, name: "Drums + Chant", icon: "🥁" },
   { id: 6, name: "Trumpet Fanfare", icon: "🎺" },
   { id: 8, name: "Vuvuzela", icon: "📣" },
@@ -3967,14 +3964,16 @@ const GOAL_SOUNDS = [
   { id: 12, name: "FOOTGOAL Whistle — Full Time (Long)", icon: "🏁" },
   { id: 13, name: "FOOTGOAL Whistle — Foul / Free Kick (Double)", icon: "🏁" },
   { id: 14, name: "FOOTGOAL Whistle — Match Start (Single)", icon: "🎺" },
+  { id: 15, name: "FOOTGOAL Goal — Celebration", icon: "⚽" },
+  { id: 16, name: "FOOTGOAL Missed Penalty — Disappointment", icon: "❌" },
 ];
 /* Per-event notification sounds the visitor picks in the ☰ menu.
    Whistles are real recordings only: the owner's own FOOTGOAL whistles
    (ids 12-14, defaults below) plus CC0 recordings (ids 9-11).
    No synthesized/fake whistle. Saved in localStorage. */
 const NOTIF_EVENTS: { key: NotifEvent; label: string; icon: string; def: number }[] = [
-  { key: "goal", label: "Goal scored", icon: "⚽", def: 4 },
-  { key: "missedPenalty", label: "Missed penalty", icon: "❌", def: 13 },
+  { key: "goal", label: "Goal scored", icon: "⚽", def: 15 },
+  { key: "missedPenalty", label: "Missed penalty", icon: "❌", def: 16 },
   { key: "halfTime", label: "Half-time whistle", icon: "⏱️", def: 12 },
   { key: "fullTime", label: "Full-time whistle", icon: "🏁", def: 12 },
   { key: "yellowCard", label: "Yellow card", icon: "🟨", def: 13 },
@@ -7528,6 +7527,9 @@ function MatchView({
    12 FOOTGOAL Full Time long whistle (owner recording, file)
    13 FOOTGOAL Foul/Free Kick double whistle (owner recording, file)
    14 FOOTGOAL Match Start single whistle (owner recording, file)
+   15 FOOTGOAL Goal Celebration (owner recording, file, Goal default)
+   16 FOOTGOAL Missed Penalty Disappointment (owner recording, file, Missed Penalty default)
+   Fake synthesized crowd-cheer/stadium-roar/shouting equivalents removed.
    8 Vuvuzela           - long buzzing vuvuzela chorus + crowd */
 function playGoalSound(ctx: AudioContext, variant: number) {
   const t = ctx.currentTime;
@@ -7672,7 +7674,7 @@ function playGoalSound(ctx: AudioContext, variant: number) {
     vuvuzela(0, 3.2, 233, 0.2);
     vuvuzela(0.12, 3.0, 247, 0.13);
     vuvuzela(0.25, 2.8, 220, 0.11);
-  } else if (variant >= 9 && variant <= 14) {
+  } else if (variant >= 9 && variant <= 16) {
     // Real whistle recordings only, never synthesized: 9-11 CC0
     // (see public/sounds/CREDITS.txt), 12-14 the owner's own FOOTGOAL
     // whistles. Trimmed + loudness-normalized only.
@@ -7681,7 +7683,9 @@ function playGoalSound(ctx: AudioContext, variant: number) {
       : variant === 11 ? "whistle-3-real-short-sharp.mp3"
       : variant === 12 ? "footgoal-full-time-long-whistle.mp3"
       : variant === 13 ? "footgoal-foul-free-kick-double-whistle.mp3"
-      : "footgoal-match-start-single-whistle.mp3";
+      : variant === 14 ? "footgoal-match-start-single-whistle.mp3"
+      : variant === 15 ? "footgoal-goal-celebration.mp3"
+      : "footgoal-missed-penalty-disappointment.mp3";
     const audio = new Audio(WHISTLE_AUDIO[file] ?? `/sounds/${file}`);
     audio.volume = 1;
     void audio.play().catch(() => {});
