@@ -28,8 +28,14 @@ export const Route = createFileRoute("/")({
       { property: "og:title", content: "FOOTGOAL — Live Football Scores" },
       { property: "og:description", content: DESCRIPTION },
       { property: "og:type", content: "website" },
+      { property: "og:url", content: "https://footgoal.pages.dev/" },
+      { property: "og:image", content: "https://footgoal.pages.dev/icon-512.png" },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: "FOOTGOAL — Live Football Scores" },
+      { name: "twitter:description", content: DESCRIPTION },
+      { name: "twitter:image", content: "https://footgoal.pages.dev/icon-512.png" },
     ],
+    links: [{ rel: "canonical", href: "https://footgoal.pages.dev/" }],
   }),
   component: FootGoal,
 });
@@ -189,32 +195,31 @@ function loadTransfers(): Transfer[] {
    Admin news still shows above these; ESPN news follows. */
 const SEED_NEWS: Article[] = [
   {
-    id: "seed-boxing-day",
-    headline:
-      "Boxing Day football is here: Aston Villa vs Leeds, Tottenham vs Bournemouth, Hull vs Liverpool, Newcastle vs Man City",
+    id: "seed-live-today",
+    headline: "Live football today on FOOTGOAL: scores, fixtures and tables in Nigeria time",
     description:
-      "Four Premier League matches today, Saturday 26 December (Nigeria time): Aston Villa vs Leeds United 1:30pm, Tottenham Hotspur vs AFC Bournemouth 4:00pm, Hull City vs Liverpool 6:30pm, and Newcastle United vs Manchester City 9:00pm. Follow every goal live on FOOTGOAL.",
-    published: "2026-12-26T08:00:00+01:00",
-    url: "",
-    source: "FOOTGOAL",
-    category: "Premier League",
-  },
-  {
-    id: "seed-footgoal-live",
-    headline: "FOOTGOAL is live: live scores, goal alerts sharp sharp, Powered by JOETECH SOLUTIONS",
-    description:
-      "Your new home for live football scores, fixtures, tables, player stats, transfers and news — all in Nigeria time, with goal alerts that enter sharp sharp. FOOTGOAL, Powered by JOETECH SOLUTIONS.",
-    published: "2026-12-26T07:30:00+01:00",
+      "Follow today's matches live on FOOTGOAL — Premier League, Champions League, LaLiga, Bundesliga, Serie A, NPFL and more, with kickoff times in Nigeria time (WAT), goal alerts sharp sharp, lineups, tables and top scorers updated as the goals go in.",
+    published: new Date().toISOString(),
     url: "",
     source: "FOOTGOAL",
     category: "FOOTGOAL",
   },
   {
-    id: "seed-arsenal-top",
-    headline: "Premier League table: Arsenal top with 37 points as Boxing Day fixtures begin",
+    id: "seed-footgoal-live",
+    headline: "FOOTGOAL goal alerts: never miss a goal, red card or full-time result",
     description:
-      "Arsenal sit top of the Premier League table on 37 points going into the Boxing Day round. Check the full table, form and today's fixtures on FOOTGOAL.",
-    published: "2026-12-26T07:00:00+01:00",
+      "Star your favourite matches and teams, pick your goal sound, and let FOOTGOAL alert you sharp sharp — live scores, fixtures, tables, player stats, transfers and news, all in Nigeria time. FOOTGOAL, Powered by JOETECH SOLUTIONS.",
+    published: new Date().toISOString(),
+    url: "",
+    source: "FOOTGOAL",
+    category: "FOOTGOAL",
+  },
+  {
+    id: "seed-premier-league-table",
+    headline: "Premier League table, top scorers and form — updated live on FOOTGOAL",
+    description:
+      "Check the live Premier League table as matches are played, with form, top scorers, assists and today's fixtures on FOOTGOAL — every goal reflected in the standings as it happens.",
+    published: new Date().toISOString(),
     url: "",
     source: "FOOTGOAL",
     category: "Premier League",
@@ -4186,9 +4191,9 @@ function BettingPartnersCard() {
   );
 }
 
-type InfoPageKey = "about" | "contact" | "privacy" | "terms";
+export type InfoPageKey = "about" | "contact" | "privacy" | "terms";
 
-function InfoPage({
+export function InfoPage({
   page,
   onBack,
   onNavigate,
@@ -4441,6 +4446,58 @@ function InfoPage({
   );
 }
 
+
+/* Standalone shell for the real /privacy, /terms and /contact routes
+   (crawlable URLs for search engines and Google sign-in branding).
+   The in-app hash pages (#/page/privacy etc.) keep working unchanged. */
+export function InfoPageShell({ page }: { page: InfoPageKey }) {
+  const go = (p: InfoPageKey) => {
+    window.location.href =
+      p === "about" ? "/#/page/about" : `/${p}`;
+  };
+  return (
+    <div className="min-h-screen bg-zinc-100">
+      <header className="bg-[#0a3d2a] px-4 py-4 text-white">
+        <a href="/" className="mx-auto flex max-w-3xl items-center gap-2">
+          <img src="/icon-192.png" alt="" className="h-9 w-9 rounded-full" />
+          <span className="text-xl font-extrabold tracking-tight">
+            <span className="text-emerald-300">FOOT</span>GOAL ⚽
+          </span>
+          <span className="text-xs font-semibold text-emerald-100/80">
+            Live Football Scores
+          </span>
+        </a>
+      </header>
+      <InfoPage
+        page={page}
+        onBack={() => {
+          window.location.href = "/";
+        }}
+        onNavigate={go}
+      />
+      <footer className="px-4 pb-10 text-center text-sm text-zinc-500">
+        <nav
+          aria-label="Footer"
+          className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 font-semibold text-zinc-700"
+        >
+          <a href="/" className="hover:text-emerald-700">Matches</a>
+          <a href="/contact" className="hover:text-emerald-700">Contact</a>
+          <a href="/privacy" className="hover:text-emerald-700">Privacy Policy</a>
+          <a href="/terms" className="hover:text-emerald-700">Terms</a>
+        </nav>
+        <a
+          href="https://wa.me/2348105787940?text=Hello%20FOOTGOAL%2C%20I%20want%20to%20chat."
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Chat on WhatsApp Business"
+          className="mx-auto mt-5 block w-fit max-w-full rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-extrabold leading-snug text-[#042f24] ring-2 ring-[#042f24] sm:text-xs"
+        >
+          FOOTGOAL ⚽ Powered by JOETECH SOLUTIONS
+        </a>
+      </footer>
+    </div>
+  );
+}
 
 /* Team / player pages + calendar sync (real ESPN data only) */
 type TeamRef = { id?: string; name: string; logo?: string; league: LeagueCode };
@@ -11657,9 +11714,9 @@ export function FootGoal() {
             <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "eng.1", tab: "transfers" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Rumors</button>
             <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("tv")}>TV schedules</button>
             <button type="button" className="hover:text-emerald-700" onClick={() => openPage("about")}>About</button>
-            <button type="button" className="hover:text-emerald-700" onClick={() => openPage("contact")}>Contact</button>
-            <button type="button" className="hover:text-emerald-700" onClick={() => openPage("privacy")}>Privacy Policy</button>
-            <button type="button" className="hover:text-emerald-700" onClick={() => openPage("terms")}>Terms</button>
+            <a href="/contact" className="hover:text-emerald-700">Contact</a>
+            <a href="/privacy" className="hover:text-emerald-700">Privacy Policy</a>
+            <a href="/terms" className="hover:text-emerald-700">Terms</a>
             <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("faq")}>FAQ</button>
             <button type="button" className="hover:text-emerald-700" onClick={() => { setPage(null); setLeaguePage({ code: "fifa.world", tab: "overview" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>FIFA Rankings</button>
             <button type="button" className="hover:text-emerald-700" onClick={() => setInfo("predictor")}>Predictor</button>
