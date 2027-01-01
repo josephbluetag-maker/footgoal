@@ -11004,10 +11004,10 @@ export function FootGoal() {
                     ) : null}
                   </div>
                 ) : (
-                  <button type="button" onClick={signInWithGmail} className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-extrabold hover:bg-emerald-50">
+                  <><button type="button" onClick={signInWithGmail} className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-extrabold hover:bg-emerald-50">
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white font-black text-red-600 shadow-sm ring-1 ring-zinc-200">G</span>
-                    Sign in
-                  </button>
+                    Sign in with Gmail
+                  </button></>
                 )}
                 <div className="mt-1 rounded-xl bg-zinc-50 px-3 py-2.5">
                   {notifOpen ? (
@@ -11766,9 +11766,9 @@ export function FootGoal() {
                 <button type="button" onClick={() => void signOut()} className="rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-700 shadow-sm">Sign out</button>
               </div>
             ) : (
-              <button type="button" onClick={signInWithGmail} className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-200 py-3 font-extrabold text-zinc-800 shadow-sm">
+              <><button type="button" onClick={signInWithGmail} className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-200 py-3 font-extrabold text-zinc-800 shadow-sm">
                 <span className="font-black text-red-600">G</span> Sign in with Gmail
-              </button>
+              </button></>
             )}
             {isGmailAdmin ? (
               <button type="button" onClick={() => { setMoreOpen(false); setShowAdmin(true); }} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 py-3 font-black text-zinc-900 ring-1 ring-amber-600 shadow-sm">
