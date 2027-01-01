@@ -7,7 +7,7 @@
 // SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are provided automatically.
 // Deploy: supabase functions deploy push-sender --no-verify-jwt
 // Cron: every minute via pg_cron + pg_net (SQL in Admin > Push).
-// Each run loops checks every ~12s for ~50s, so closed-phone alerts
+// Each run loops checks every ~5s for ~55s, so closed-phone alerts
 // are not delayed up to a full minute by the cron cadence alone.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -123,7 +123,7 @@ async function claimEvent(key: string, data: unknown): Promise<boolean> {
 
 type Ev = { key: string; type: string; title: string; body: string; url: string; league: string; teams: string[]; news?: boolean };
 
-async function runOnce() {
+async function runOnce(fast = false) {
   const subs: Sub[] = await sbGet("push_subscriptions?select=endpoint,data&limit=5000");
   const active = subs.filter((s) => s.data?.prefs?.enabled !== false && s.data?.keys?.p256dh);
   const existing: unknown[] = await sbGet("push_events?select=id&limit=1");
@@ -134,7 +134,7 @@ async function runOnce() {
 
   await Promise.all(LEAGUES.map(async ([code, leagueName]) => {
     try {
-      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${code}/scoreboard?_=${Date.now()}`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
       if (!res.ok) return;
       const data = await res.json();
       for (const e of data.events ?? []) {
@@ -182,7 +182,7 @@ async function runOnce() {
   }));
 
   // Substitutions / penalties / lineups from summaries of watched matches.
-  const watched = watchedSummaries.filter((m) =>
+  const watched = fast ? [] : watchedSummaries.filter((m) =>
     active.some((s) => teamMatch(s.data.prefs.teams ?? [], m.home) || teamMatch(s.data.prefs.teams ?? [], m.away)
       || (s.data.prefs.leagues ?? []).includes(m.league)),
   ).slice(0, 24);
@@ -215,7 +215,7 @@ async function runOnce() {
   }));
 
   // Breaking news (recent, clearly major headlines only).
-  try {
+  if (!fast) try {
     const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/news?limit=20", { cache: "no-store", signal: AbortSignal.timeout(5000) });
     if (res.ok) {
       const data = await res.json();
@@ -233,10 +233,10 @@ async function runOnce() {
   } catch { /* ignore */ }
 
   let sent = 0, claimed = 0;
-  for (const ev of events) {
-    if (!(await claimEvent(ev.key, { type: ev.type, title: ev.title }))) continue;
+  await Promise.all(events.map(async (ev) => {
+    if (!(await claimEvent(ev.key, { type: ev.type, title: ev.title }))) return;
     claimed++;
-    if (seeding) continue;
+    if (seeding) return;
     const targets = active.filter((s) => {
       const prefs = s.data.prefs;
       if (prefs.events?.[ev.type] === false) return false;
@@ -253,7 +253,7 @@ async function runOnce() {
         }
       } catch { /* one bad subscription never blocks the rest */ }
     }));
-  }
+  }));
   return { ok: true, seeding, subscribers: active.length, events: events.length, claimed, sent };
 }
 
@@ -266,15 +266,16 @@ Deno.serve(async (req) => {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) {
     return new Response(JSON.stringify({ error: "VAPID secrets not set" }), { status: 500 });
   }
-  // Loop inside the minute: check at ~0/12/24/36/48s. Event claiming
+  // Loop inside the minute: check every ~5s. Event claiming
   // dedupes across checks, so no duplicate alerts. Stop before the
   // next cron minute to avoid overlapping runs.
-  const deadline = Date.now() + 50_000;
+  const deadline = Date.now() + 55_000;
   let checks = 0, sent = 0, claimed = 0, last: Awaited<ReturnType<typeof runOnce>> | null = null;
   for (;;) {
-    last = await runOnce();
+    const cycleStart = Date.now();
+    last = await runOnce(checks % 3 !== 0); // goal-fast cycles skip summaries/news
     checks++; sent += last.sent; claimed += last.claimed;
-    const wait = 12_000;
+    const wait = Math.max(250, 5_000 - (Date.now() - cycleStart));
     if (Date.now() + wait > deadline) break;
     await new Promise((r) => setTimeout(r, wait));
   }

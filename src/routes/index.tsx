@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { WHISTLE_AUDIO } from "../whistle-data";
 
 const DESCRIPTION =
   "FOOTGOAL — live football scores, fixtures, results and league tables. Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League and NPFL, updated every second while matches are live.";
@@ -3955,29 +3956,34 @@ const DEFAULT_SETTINGS: SiteSettings = {
 };
 const GOAL_SOUNDS = [
   { id: 1, name: "Crowd Cheer", icon: "🎉" },
-  { id: 2, name: "Whistle+Horn", icon: "📯" },
   { id: 3, name: "Stadium Roar", icon: "🏟️" },
   { id: 4, name: "Crowd Shouting GOOAL", icon: "📢" },
   { id: 5, name: "Drums + Chant", icon: "🥁" },
   { id: 6, name: "Trumpet Fanfare", icon: "🎺" },
-  { id: 7, name: "Referee Whistle", icon: "🏁" },
   { id: 8, name: "Vuvuzela", icon: "📣" },
+  { id: 9, name: "Real Whistle 1 — Classic Referee", icon: "🏁" },
+  { id: 10, name: "Real Whistle 2 — Football Kickoff", icon: "🏁" },
+  { id: 11, name: "Real Whistle 3 — Short Sharp", icon: "🏁" },
+  { id: 12, name: "FOOTGOAL Whistle — Full Time (Long)", icon: "🏁" },
+  { id: 13, name: "FOOTGOAL Whistle — Foul / Free Kick (Double)", icon: "🏁" },
+  { id: 14, name: "FOOTGOAL Whistle — Match Start (Single)", icon: "🎺" },
 ];
 /* Per-event notification sounds the visitor picks in the ☰ menu.
-   Defaults: goal = Crowd Shouting, missed penalty / cards = Whistle+Horn,
-   half/full-time = Referee Whistle. Saved in localStorage. */
+   Whistles are real recordings only: the owner's own FOOTGOAL whistles
+   (ids 12-14, defaults below) plus CC0 recordings (ids 9-11).
+   No synthesized/fake whistle. Saved in localStorage. */
 const NOTIF_EVENTS: { key: NotifEvent; label: string; icon: string; def: number }[] = [
   { key: "goal", label: "Goal scored", icon: "⚽", def: 4 },
-  { key: "missedPenalty", label: "Missed penalty", icon: "❌", def: 2 },
-  { key: "halfTime", label: "Half-time whistle", icon: "⏱️", def: 7 },
-  { key: "fullTime", label: "Full-time whistle", icon: "🏁", def: 7 },
-  { key: "yellowCard", label: "Yellow card", icon: "🟨", def: 2 },
-  { key: "redCard", label: "Red card", icon: "🟥", def: 2 },
-  { key: "substitution", label: "Substitution", icon: "🔄", def: 7 },
-  { key: "kickoff", label: "Kickoff / 15 min", icon: "🎺", def: 7 },
-  { key: "penalty", label: "Penalty", icon: "⚽", def: 2 },
-  { key: "lineup", label: "Starting lineups", icon: "📋", def: 7 },
-  { key: "breakingNews", label: "Breaking news", icon: "🚨", def: 2 },
+  { key: "missedPenalty", label: "Missed penalty", icon: "❌", def: 13 },
+  { key: "halfTime", label: "Half-time whistle", icon: "⏱️", def: 12 },
+  { key: "fullTime", label: "Full-time whistle", icon: "🏁", def: 12 },
+  { key: "yellowCard", label: "Yellow card", icon: "🟨", def: 13 },
+  { key: "redCard", label: "Red card", icon: "🟥", def: 13 },
+  { key: "substitution", label: "Substitution", icon: "🔄", def: 14 },
+  { key: "kickoff", label: "Kickoff / 15 min", icon: "🎺", def: 14 },
+  { key: "penalty", label: "Penalty", icon: "⚽", def: 13 },
+  { key: "lineup", label: "Starting lineups", icon: "📋", def: 14 },
+  { key: "breakingNews", label: "Breaking news", icon: "🚨", def: 14 },
 ];
 const DEFAULT_NOTIF_ENABLED: Record<NotifEvent, boolean> = Object.fromEntries(
   NOTIF_EVENTS.map((e) => [e.key, true]),
@@ -7514,12 +7520,14 @@ function MatchView({
 
 /* Proper GOAL celebration sounds, all synthesized with WebAudio (no files):
    1 Crowd Cheer        - filtered crowd-noise swell + claps
-   2 Whistle+Horn       - referee whistle blasts, then a rising stadium horn
    3 Stadium Roar       - deep roaring crowd + horn chord
    4 Crowd Shouting     - many detuned "GOOOAL" voices over a crowd swell
    5 Drums + Chant      - stadium drums with rhythmic chant voices
    6 Trumpet Fanfare    - bright trumpet notes over cheering
-   7 Referee Whistle    - three whistle blows + crowd
+   9-11 Real CC0 referee whistle recordings (files)
+   12 FOOTGOAL Full Time long whistle (owner recording, file)
+   13 FOOTGOAL Foul/Free Kick double whistle (owner recording, file)
+   14 FOOTGOAL Match Start single whistle (owner recording, file)
    8 Vuvuzela           - long buzzing vuvuzela chorus + crowd */
 function playGoalSound(ctx: AudioContext, variant: number) {
   const t = ctx.currentTime;
@@ -7563,20 +7571,6 @@ function playGoalSound(ctx: AudioContext, variant: number) {
     g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
     osc.connect(filter).connect(g).connect(master);
     osc.start(t + start); osc.stop(t + start + seconds + 0.05);
-  };
-  const whistle = (start: number, seconds: number) => {
-    const osc = ctx.createOscillator(); osc.type = "sine"; osc.frequency.value = 2350;
-    const lfo = ctx.createOscillator(); lfo.frequency.value = 32;
-    const lfoGain = ctx.createGain(); lfoGain.gain.value = 190;
-    lfo.connect(lfoGain).connect(osc.frequency);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t + start);
-    g.gain.exponentialRampToValueAtTime(0.16, t + start + 0.03);
-    g.gain.setValueAtTime(0.16, t + start + seconds - 0.04);
-    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
-    osc.connect(g).connect(master);
-    osc.start(t + start); lfo.start(t + start);
-    osc.stop(t + start + seconds + 0.05); lfo.stop(t + start + seconds + 0.05);
   };
   // A shouting voice: sawtooth pitch glide through two vowel formants.
   const shout = (start: number, seconds: number, base: number, peak: number) => {
@@ -7673,26 +7667,30 @@ function playGoalSound(ctx: AudioContext, variant: number) {
     trumpet(1.12, 1046.5, 1.3, 0.24);
     trumpet(1.12, 783.99, 1.3, 0.12);
     trumpet(1.12, 659.25, 1.3, 0.1);
-  } else if (variant === 7) {
-    crowd(2.6, 950, "bandpass", 0.45);
-    whistle(0, 0.3); whistle(0.45, 0.3); whistle(0.9, 1.0);
   } else if (variant === 8) {
     crowd(3.6, 850, "bandpass", 0.4);
     vuvuzela(0, 3.2, 233, 0.2);
     vuvuzela(0.12, 3.0, 247, 0.13);
     vuvuzela(0.25, 2.8, 220, 0.11);
-  } else if (variant === 2) {
-    whistle(0, 0.32); whistle(0.42, 0.42);
-    crowd(2.2, 1000, "bandpass", 0.32);
-    horn(0.85, 370, 740, 1.25, 0.2);
-    horn(0.85, 554, 1108, 1.25, 0.1);
+  } else if (variant >= 9 && variant <= 14) {
+    // Real whistle recordings only, never synthesized: 9-11 CC0
+    // (see public/sounds/CREDITS.txt), 12-14 the owner's own FOOTGOAL
+    // whistles. Trimmed + loudness-normalized only.
+    const file = variant === 9 ? "whistle-1-real-classic-referee.mp3"
+      : variant === 10 ? "whistle-2-real-football-kickoff.mp3"
+      : variant === 11 ? "whistle-3-real-short-sharp.mp3"
+      : variant === 12 ? "footgoal-full-time-long-whistle.mp3"
+      : variant === 13 ? "footgoal-foul-free-kick-double-whistle.mp3"
+      : "footgoal-match-start-single-whistle.mp3";
+    const audio = new Audio(WHISTLE_AUDIO[file] ?? `/sounds/${file}`);
+    audio.volume = 1;
+    void audio.play().catch(() => {});
   } else if (variant === 3) {
     crowd(3.2, 650, "lowpass", 0.75, 0.4);
     crowd(3.2, 1100, "bandpass", 0.42);
     horn(0.25, 261, 294, 2.2, 0.13);
     horn(0.25, 329, 370, 2.2, 0.11);
     horn(0.25, 392, 440, 2.2, 0.11);
-    whistle(0.05, 0.3);
   } else {
     crowd(2.6, 950, "bandpass", 0.55);
     crowd(2.6, 1500, "bandpass", 0.3, 1.1);
@@ -7709,32 +7707,16 @@ function playGoalSound(ctx: AudioContext, variant: number) {
     }
   }
 }
-/* Referee whistle, synthesized: 1 long blow = kickoff, 2 = half-time,
-   3 = full-time. */
-function playWhistle(ctx: AudioContext, blows: number) {
-  const t = ctx.currentTime;
-  const master = ctx.createGain();
-  master.gain.value = 0.9;
-  master.connect(ctx.destination);
-  const blow = (start: number, seconds: number) => {
-    const osc = ctx.createOscillator(); osc.type = "sine"; osc.frequency.value = 2350;
-    const osc2 = ctx.createOscillator(); osc2.type = "triangle"; osc2.frequency.value = 3140;
-    const lfo = ctx.createOscillator(); lfo.frequency.value = 34;
-    const lfoGain = ctx.createGain(); lfoGain.gain.value = 210;
-    lfo.connect(lfoGain).connect(osc.frequency);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t + start);
-    g.gain.exponentialRampToValueAtTime(0.22, t + start + 0.03);
-    g.gain.setValueAtTime(0.22, t + start + Math.max(0.05, seconds - 0.05));
-    g.gain.exponentialRampToValueAtTime(0.001, t + start + seconds);
-    const g2 = ctx.createGain(); g2.gain.value = 0.35;
-    osc.connect(g); osc2.connect(g2).connect(g); g.connect(master);
-    osc.start(t + start); osc2.start(t + start); lfo.start(t + start);
-    osc.stop(t + start + seconds + 0.05); osc2.stop(t + start + seconds + 0.05); lfo.stop(t + start + seconds + 0.05);
-  };
-  if (blows <= 1) blow(0, 0.85);
-  else if (blows === 2) { blow(0, 0.35); blow(0.5, 0.7); }
-  else { blow(0, 0.3); blow(0.45, 0.3); blow(0.9, 0.95); }
+/* Real FOOTGOAL whistle recordings (owner's own files, never synthesized):
+   1 blow = Match Start single, 2 = Foul/Free Kick double,
+   3+ = Full Time long. */
+function playWhistle(_ctx: AudioContext, blows: number) {
+  const file = blows <= 1 ? "footgoal-match-start-single-whistle.mp3"
+    : blows === 2 ? "footgoal-foul-free-kick-double-whistle.mp3"
+    : "footgoal-full-time-long-whistle.mp3";
+  const audio = new Audio(WHISTLE_AUDIO[file] ?? `/sounds/${file}`);
+  audio.volume = 1;
+  void audio.play().catch(() => {});
 }
 function testGoalSound(variant: number) {
   try {
@@ -10454,12 +10436,84 @@ export function FootGoal() {
     if (!onlyCodes || sweep) lastFullLoadRef.current = Date.now();
     for (const l of leagues) loadInFlightRef.current.add(l.code);
     try {
+    const dayKey = ymd(day);
+    if (prevDayRef.current !== dayKey) { prevDayRef.current = dayKey; prevRef.current = new Map(); }
+    // Alert the moment THIS league lands — never wait for slowest league.
+    const detectAlerts = (matches: Match[]) => {
+      for (const m of matches) {
+        const prev = prevRef.current.get(m.id);
+        if (!prev) continue;
+        const home = Number(m.home.score ?? 0);
+        const away = Number(m.away.score ?? 0);
+        const score = `${m.home.name} ${home} - ${away} ${m.away.name}`;
+        const favHome = isFavTeamName(favTeamsRef.current, m.home.name);
+        const favAway = isFavTeamName(favTeamsRef.current, m.away.name);
+        const favMatch = favHome || favAway;
+        const followedTeams = followedList("footgoal-followed-teams");
+        const followedLeagues = followedList("footgoal-followed-leagues");
+        const watched =
+          favMatch ||
+          favoritesRef.current.includes(favKey(m)) ||
+          matchPageRef.current?.id === m.id ||
+          followedLeagues.includes(m.league) ||
+          followedTeams.includes(normTeam(m.home.name)) ||
+          followedTeams.includes(normTeam(m.away.name));
+        if (watched && home + away > prev.home + prev.away) {
+          const last = m.goals[m.goals.length - 1];
+          const scorerFav = last ? isFavTeamName(favTeamsRef.current, last.team) : false;
+          if (favMatch && scorerFav) {
+            pushAlert("goal", "⭐⚽ GOOAL! YOUR TEAM SCORES!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
+          } else if (favMatch) {
+            pushAlert("red", "⚽ Goal against your team", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
+          } else {
+            pushAlert("goal", "⚽ GOAL!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
+          }
+        }
+        if (watched && m.yellowCards.length > prev.yellows) {
+          const card = m.yellowCards[m.yellowCards.length - 1];
+          const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
+          pushAlert(
+            "yellow",
+            favMatch && cardFav ? "🟨 YELLOW CARD — YOUR TEAM!" : "🟨 YELLOW CARD!",
+            card ? `${score} · ${card.player} ${card.minute}` : score,
+            m.id,
+            0,
+            "yellowCard",
+            `${m.id}|yellow|${m.yellowCards.length}`,
+          );
+        }
+        if (watched && m.redCards.length > prev.reds) {
+          const card = m.redCards[m.redCards.length - 1];
+          const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
+          pushAlert(
+            "red",
+            favMatch && cardFav ? "🟥 RED CARD — YOUR TEAM!" : "🟥 RED CARD!",
+            card ? `${score} · ${card.player} ${card.minute}` : score,
+            m.id,
+            0,
+            "redCard",
+            `${m.id}|red|${m.redCards.length}`,
+          );
+        }
+        if (watched && prev.state === "pre" && m.state === "in") {
+          pushAlert("whistle", favMatch ? "⭐🎺 KICKOFF! YOUR TEAM IS PLAYING" : "🎺 KICKOFF!", `${m.home.name} vs ${m.away.name} has started`, m.id, 1, "kickoff", `${m.id}|kickoff`);
+        }
+        const isHT = (d: string, n: string) => /half ?time|^HT$/i.test(d) || /HALFTIME/i.test(n);
+        if (watched && m.state === "in" && isHT(m.detail, m.statusName ?? "") && !isHT(prev.detail, prev.statusName)) {
+          pushAlert("whistle", "🎺 HALF-TIME", score, m.id, 0, "halfTime", `${m.id}|ht`);
+        }
+        if (watched && prev.state === "in" && m.state === "post") {
+          pushAlert("ft", favMatch ? "⭐🏁 FULL TIME — YOUR TEAM" : "🏁 FULL TIME", score, m.id, 0, "fullTime", `${m.id}|ft|${home}-${away}`);
+        }
+      }
+      for (const m of matches) prevRef.current.set(m.id, { home: Number(m.home.score ?? 0), away: Number(m.away.score ?? 0), state: m.state, yellows: m.yellowCards.length, reds: m.redCards.length, detail: m.detail, statusName: m.statusName ?? "" });
+    };
     const results = await Promise.allSettled(
       leagues.map(async (l) => {
         const ctrl = new AbortController();
         const killer = setTimeout(() => ctrl.abort(), 4500);
         const res = await fetch(
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/${l.code}/scoreboard?dates=${ymd(day)}`,
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/${l.code}/scoreboard?dates=${ymd(day)}&_=${Date.now()}`,
           { cache: "no-store", signal: ctrl.signal },
         ).finally(() => clearTimeout(killer));
         if (!res.ok) throw new Error(String(res.status));
@@ -10467,6 +10521,7 @@ export function FootGoal() {
         const matches = parseMatches(data, l.code, Date.now());
         // Show each league the moment it lands instead of waiting for
         // the slowest league, so scores/clocks sync with other apps.
+        detectAlerts(matches);
         setByLeague((prev) => ({ ...prev, [l.code]: matches }));
         setUpdated(fmtTime(new Date().toISOString()));
         return [l.code, matches] as const;
@@ -10492,90 +10547,6 @@ export function FootGoal() {
       } else if (ok === leagues.length) {
         loadFailuresRef.current = 0;
       }
-      const dayKey = ymd(day);
-      const fresh = leagues.flatMap((l) => next[l.code] ?? []);
-      if (prevDayRef.current === dayKey && prevRef.current.size > 0) {
-        for (const m of fresh) {
-          const prev = prevRef.current.get(m.id);
-          if (!prev) continue;
-          const home = Number(m.home.score ?? 0);
-          const away = Number(m.away.score ?? 0);
-          const score = `${m.home.name} ${home} - ${away} ${m.away.name}`;
-          const favHome = isFavTeamName(favTeamsRef.current, m.home.name);
-          const favAway = isFavTeamName(favTeamsRef.current, m.away.name);
-          const favMatch = favHome || favAway;
-          const followedTeams = followedList("footgoal-followed-teams");
-          const followedLeagues = followedList("footgoal-followed-leagues");
-          const watched =
-            favMatch ||
-            favoritesRef.current.includes(favKey(m)) ||
-            matchPageRef.current?.id === m.id ||
-            followedLeagues.includes(m.league) ||
-            followedTeams.includes(normTeam(m.home.name)) ||
-            followedTeams.includes(normTeam(m.away.name));
-          if (watched && home + away > prev.home + prev.away) {
-            const last = m.goals[m.goals.length - 1];
-            const scorerFav = last ? isFavTeamName(favTeamsRef.current, last.team) : false;
-            if (favMatch && scorerFav) {
-              pushAlert("goal", "⭐⚽ GOOAL! YOUR TEAM SCORES!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
-            } else if (favMatch) {
-              pushAlert("red", "⚽ Goal against your team", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
-            } else {
-              pushAlert("goal", "⚽ GOAL!", last ? `${score} · ${last.player} ${last.minute}` : score, m.id, 0, "goal", `${m.id}|goal|${home}-${away}`);
-            }
-          }
-          if (watched && m.yellowCards.length > prev.yellows) {
-            const card = m.yellowCards[m.yellowCards.length - 1];
-            const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
-            pushAlert(
-              "yellow",
-              favMatch && cardFav ? "🟨 YELLOW CARD — YOUR TEAM!" : "🟨 YELLOW CARD!",
-              card ? `${score} · ${card.player} ${card.minute}` : score,
-              m.id,
-              0,
-              "yellowCard",
-              `${m.id}|yellow|${m.yellowCards.length}`,
-            );
-          }
-          if (watched && m.redCards.length > prev.reds) {
-            const card = m.redCards[m.redCards.length - 1];
-            const cardFav = card ? isFavTeamName(favTeamsRef.current, card.team) : false;
-            pushAlert(
-              "red",
-              favMatch && cardFav ? "🟥 RED CARD — YOUR TEAM!" : "🟥 RED CARD!",
-              card ? `${score} · ${card.player} ${card.minute}` : score,
-              m.id,
-              0,
-              "redCard",
-              `${m.id}|red|${m.redCards.length}`,
-            );
-          }
-          if (watched && prev.state === "pre" && m.state === "in") {
-            pushAlert("whistle", favMatch ? "⭐🎺 KICKOFF! YOUR TEAM IS PLAYING" : "🎺 KICKOFF!", `${m.home.name} vs ${m.away.name} has started`, m.id, 1, "kickoff", `${m.id}|kickoff`);
-          }
-          const isHT = (d: string, n: string) => /half ?time|^HT$/i.test(d) || /HALFTIME/i.test(n);
-          if (watched && m.state === "in" && isHT(m.detail, m.statusName ?? "") && !isHT(prev.detail, prev.statusName)) {
-            pushAlert("whistle", "🎺 HALF-TIME", score, m.id, 0, "halfTime", `${m.id}|ht`);
-          }
-          if (watched && prev.state === "in" && m.state === "post") {
-            pushAlert("ft", favMatch ? "⭐🏁 FULL TIME — YOUR TEAM" : "🏁 FULL TIME", score, m.id, 0, "fullTime", `${m.id}|ft|${home}-${away}`);
-          }
-        }
-      }
-      const mergedPrev = prevDayRef.current === dayKey && onlyCodes ? new Map(prevRef.current) : new Map();
-      for (const m of fresh) {
-        mergedPrev.set(m.id, {
-          home: Number(m.home.score ?? 0),
-          away: Number(m.away.score ?? 0),
-          state: m.state,
-          yellows: m.yellowCards.length,
-          reds: m.redCards.length,
-          detail: m.detail,
-          statusName: m.statusName ?? "",
-        });
-      }
-      prevDayRef.current = dayKey;
-      prevRef.current = mergedPrev;
       setByLeague((prev) => (onlyCodes ? { ...prev, ...next } : next));
       setError("");
       setUpdated(fmtTime(new Date().toISOString()));
@@ -10615,9 +10586,9 @@ export function FootGoal() {
         else lastFullLoadRef.current = now;
       } else if (hotCodes.length > 0) void load(hotCodes);
     };
-    // Minimum 2s hot poll: still sharp after ESPN publishes, far less
-    // 429/backoff risk than hammering every second from every phone.
-    const t = setInterval(() => tick(), Math.max(2, settings.liveRefreshSeconds ?? 1) * 1000);
+    // 1s hot poll for live leagues only; in-flight guard + backoff
+    // stop overlap/429 hammering. Cache-buster beats ESPN max-age cache.
+    const t = setInterval(() => tick(), Math.max(1, settings.liveRefreshSeconds ?? 1) * 1000);
     const onWake = () => { if (document.visibilityState === "visible") tick(true); };
     document.addEventListener("visibilitychange", onWake);
     window.addEventListener("focus", onWake);
@@ -11169,6 +11140,7 @@ export function FootGoal() {
                               setSoundOn(true);
                               try { window.localStorage.setItem("footgoal-sound", "on"); } catch { /* ignore */ }
                               interactedRef.current = true;
+                              testGoalSound(v);
                             }}
                             className="min-w-0 flex-1 rounded-full border border-zinc-300 bg-white px-2 py-1.5 text-xs font-bold text-zinc-900 focus:outline-none"
                           >
