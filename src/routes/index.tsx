@@ -9521,6 +9521,12 @@ export function FootGoal() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const isGmailAdmin = isAdminEmail(authUser?.email);
   const [authNotice, setAuthNotice] = useState("");
+  const [emailCodeEmail, setEmailCodeEmail] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [emailCodeSent, setEmailCodeSent] = useState(false);
+  const [emailCodeBusy, setEmailCodeBusy] = useState(false);
+  const [emailCodeMsg, setEmailCodeMsg] = useState("");
+  const [googleOpening, setGoogleOpening] = useState(false);
   const [mobileView, setMobileView] = useState<"matches" | "leagues" | "news">("matches");
   const [moreOpen, setMoreOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -9818,11 +9824,113 @@ export function FootGoal() {
       );
       return;
     }
+    setGoogleOpening(true);
     const redirectTo = window.location.origin + window.location.pathname;
     window.location.href =
       `${SUPABASE_URL}/auth/v1/authorize?provider=google` +
       `&redirect_to=${encodeURIComponent(redirectTo)}`;
   }, []);
+
+
+  const sendEmailCode = useCallback(async () => {
+    const email = emailCodeEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setEmailCodeMsg("Enter a correct email address."); return; }
+    if (!SUPABASE_ON) { setEmailCodeMsg("Email sign-in is not switched on yet."); return; }
+    setEmailCodeBusy(true); setEmailCodeMsg("");
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/otp`, {
+        method: "POST",
+        headers: { apikey: SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ email, create_user: true }),
+      });
+      if (!res.ok) throw new Error("send failed");
+      setEmailCodeSent(true);
+      setEmailCodeMsg("Code sent. Check your email inbox.");
+    } catch { setEmailCodeMsg("Could not send the code. Please try again."); }
+    setEmailCodeBusy(false);
+  }, [emailCodeEmail]);
+
+  const verifyEmailCode = useCallback(async () => {
+    const email = emailCodeEmail.trim().toLowerCase();
+    const token = emailCode.trim();
+    if (!/^\d{6}$/.test(token)) { setEmailCodeMsg("Enter the 6-digit code from your email."); return; }
+    setEmailCodeBusy(true); setEmailCodeMsg("");
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
+        method: "POST",
+        headers: { apikey: SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "email", email, token }),
+      });
+      const data = (await res.json()) as Record<string, unknown>;
+      if (!res.ok || typeof data.access_token !== "string") throw new Error("verify failed");
+      const user = data.user && typeof data.user === "object"
+        ? authUserFrom(data.user as Record<string, unknown>)
+        : await sbFetchUser(data.access_token);
+      if (!user) throw new Error("no user");
+      const session: AuthSession = {
+        accessToken: data.access_token,
+        refreshToken: typeof data.refresh_token === "string" ? data.refresh_token : "",
+        expiresAt: typeof data.expires_at === "number" ? data.expires_at : Math.floor(Date.now() / 1000) + (typeof data.expires_in === "number" ? data.expires_in : 3600),
+        user,
+      };
+      try { window.localStorage.setItem(KEY_AUTH_SESSION, JSON.stringify(session)); } catch { /* ignore */ }
+      setAuthUser(user);
+      setMenuOpen(false); setMoreOpen(false);
+      if (isAdminEmail(user.email)) { setShowAdmin(true); setAuthNotice(`Welcome, ${user.name}! Admin dashboard opened.`); }
+      else setAuthNotice(`Welcome, ${user.name}! You are signed in.`);
+    } catch { setEmailCodeMsg("That code did not work. Check it and try again."); }
+    setEmailCodeBusy(false);
+  }, [emailCodeEmail, emailCode]);
+
+  /* Email-code + Google sign-in card, styled like the reference:
+     clean dark card, email/code above, OR divider, white Google button. */
+  const renderSignInCard = () => (
+    <div className="mt-1 rounded-2xl border border-[#8a6a3b]/60 bg-[#140d07] p-4 text-[#e8d5b5] shadow-xl">
+      <label className="block text-xs font-bold tracking-wide text-[#d8c39a]" htmlFor="fg-email-code-email">Email address</label>
+      <input
+        id="fg-email-code-email"
+        type="email"
+        autoComplete="email"
+        value={emailCodeEmail}
+        onChange={(e) => setEmailCodeEmail(e.target.value)}
+        placeholder="you@example.com"
+        className="mt-1.5 w-full rounded-xl border border-[#6b5433] bg-[#1e150c] px-4 py-3 text-sm font-semibold text-white placeholder:text-[#9a8663] focus:border-[#c9a227] focus:outline-none"
+      />
+      <button type="button" disabled={emailCodeBusy} onClick={() => void sendEmailCode()} className="mt-3 w-full rounded-xl bg-[#c9a227] px-4 py-3 text-sm font-extrabold text-[#140d07] transition hover:bg-[#dbb63a] disabled:opacity-60">
+        {emailCodeBusy && !emailCodeSent ? "Sending code…" : emailCodeSent ? "Send code again" : "Send code to my email"}
+      </button>
+      {emailCodeSent ? (
+        <>
+          <label className="mt-4 block text-xs font-bold tracking-wide text-[#d8c39a]" htmlFor="fg-email-code">6-digit code</label>
+          <input
+            id="fg-email-code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={emailCode}
+            onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, ""))}
+            placeholder="123456"
+            className="mt-1.5 w-full rounded-xl border border-[#6b5433] bg-[#1e150c] px-4 py-3 text-center text-lg font-extrabold tracking-[0.35em] text-white placeholder:text-[#9a8663] focus:border-[#c9a227] focus:outline-none"
+          />
+          <button type="button" disabled={emailCodeBusy} onClick={() => void verifyEmailCode()} className="mt-3 w-full rounded-xl bg-[#c9a227] px-4 py-3 text-sm font-extrabold text-[#140d07] transition hover:bg-[#dbb63a] disabled:opacity-60">
+            {emailCodeBusy ? "Verifying…" : "Verify code & sign in"}
+          </button>
+        </>
+      ) : null}
+      {emailCodeMsg ? <p className="mt-3 text-sm font-semibold text-[#d8c39a]">{emailCodeMsg}</p> : null}
+      <div className="my-4 flex items-center gap-3" aria-hidden="true">
+        <span className="h-px flex-1 bg-[#8a6a3b]/70" />
+        <span className="text-xs font-bold tracking-[0.2em] text-[#d8c39a]">OR</span>
+        <span className="h-px flex-1 bg-[#8a6a3b]/70" />
+      </div>
+      <button type="button" onClick={signInWithGmail} className="flex w-full items-center justify-center gap-3 rounded-[14px] bg-white px-4 py-3.5 text-[15px] font-extrabold text-zinc-900 shadow transition hover:bg-zinc-100">
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z"/></svg>
+        Sign up / Sign in with Google
+      </button>
+      {googleOpening ? <p className="mt-3 text-sm font-semibold text-[#d8c39a]">Opening Google sign-in…</p> : null}
+    </div>
+  );
+
 
   const signOut = useCallback(async () => {
     const saved = lsGet<AuthSession | null>(KEY_AUTH_SESSION, null);
@@ -11004,10 +11112,7 @@ export function FootGoal() {
                     ) : null}
                   </div>
                 ) : (
-                  <><button type="button" onClick={signInWithGmail} className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-extrabold hover:bg-emerald-50">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white font-black text-red-600 shadow-sm ring-1 ring-zinc-200">G</span>
-                    Sign in with Gmail
-                  </button></>
+                  <>{renderSignInCard()}</>
                 )}
                 <div className="mt-1 rounded-xl bg-zinc-50 px-3 py-2.5">
                   {notifOpen ? (
@@ -11766,9 +11871,7 @@ export function FootGoal() {
                 <button type="button" onClick={() => void signOut()} className="rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-700 shadow-sm">Sign out</button>
               </div>
             ) : (
-              <><button type="button" onClick={signInWithGmail} className="flex w-full items-center justify-center gap-2 rounded-2xl border border-zinc-200 py-3 font-extrabold text-zinc-800 shadow-sm">
-                <span className="font-black text-red-600">G</span> Sign in with Gmail
-              </button></>
+              <>{renderSignInCard()}</>
             )}
             {isGmailAdmin ? (
               <button type="button" onClick={() => { setMoreOpen(false); setShowAdmin(true); }} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 py-3 font-black text-zinc-900 ring-1 ring-amber-600 shadow-sm">
